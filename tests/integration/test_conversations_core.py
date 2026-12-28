@@ -352,6 +352,7 @@ async def test_deleting_a_meeting_removes_its_conversation_and_every_row_of_it(
     assert links == 0
 
 
+@pytest.mark.usefixtures("no_ai_instance")
 async def test_deleting_a_project_removes_its_conversations(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:

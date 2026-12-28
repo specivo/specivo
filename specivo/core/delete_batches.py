@@ -20,6 +20,10 @@ def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _and(conditions: str) -> str:
+    return f" AND {conditions}" if conditions else ""
+
+
 @dataclass(frozen=True)
 class ForeignKey:
     child: str
@@ -55,12 +59,13 @@ class Batch:
     table: str
     predicate: str
     clear: tuple[str, ...] = ()
+    picker: str | None = None
 
     def statement(self) -> str:
         table = f"{_quote(self.schema)}.{_quote(self.table)}"
         # Names are quoted catalog identifiers. Predicates are composed here or are
         # static expressions supplied by the purge service; values are bound.
-        picked = (
+        picked = self.picker or (
             f"SELECT r.tableoid, r.ctid FROM {table} AS r WHERE {self.predicate} "  # noqa: S608
             f"LIMIT :batch_size FOR UPDATE"
         )
@@ -129,21 +134,23 @@ class Cascade:
             return f"r.{_quote(self.scope)} = :project_id"
         return " OR ".join(self._matches(fk) for fk in self.paths[table])
 
-    def _matches(self, fk: ForeignKey, parent_predicate: str | None = None) -> str:
+    def _matches(self, fk: ForeignKey) -> str:
         if fk.parent == self.root and fk.referenced == (self.scope,):
             return f"r.{_quote(fk.columns[0])} = :project_id"
         refs = ", ".join(f"r.{_quote(name)}" for name in fk.referenced)
-        parent = f"{_quote(self.schema)}.{_quote(fk.parent)}"
-        predicate = parent_predicate if parent_predicate is not None else self.predicate(fk.parent)
-        return fk.matches(f"SELECT {refs} FROM {parent} AS r WHERE {predicate}")  # noqa: S608
+        parent = self._table(fk.parent)
+        return fk.matches(f"SELECT {refs} FROM {parent} AS r WHERE {self.predicate(fk.parent)}")  # noqa: S608
 
-    def _path_predicates(self, table: str) -> Iterator[str]:
+    def _table(self, table: str) -> str:
+        return f"{_quote(self.schema)}.{_quote(table)}"
+
+    def _paths_to(self, table: str) -> Iterator[tuple[ForeignKey, ...]]:
         if table == self.root:
-            yield self.predicate(table)
+            yield ()
             return
         for fk in sorted(self.paths[table], key=lambda path: path.parent != self.root):
-            for predicate in self._path_predicates(fk.parent):
-                yield self._matches(fk, predicate)
+            for path in self._paths_to(fk.parent):
+                yield (*path, fk)
 
     def cleanup(self, table: str) -> tuple[Batch, ...]:
         """Run reference updates before deleting the owning row so they are bounded too."""
@@ -157,25 +164,57 @@ class Cascade:
         return self._delete_batch(table, self.predicate(table), handled_child)
 
     def deletes(self, table: str) -> Iterator[Batch]:
-        """One indexed path at a time for tables where combining paths scans unrelated rows."""
-        for predicate in self._path_predicates(table):
-            yield self._delete_batch(table, predicate, None)
+        """Walk one indexed path at a time, starting from the project rather than the leaf table."""
+        conditions = " AND ".join(self._leaf_conditions(table, None, indexed=True))
+        for path in self._paths_to(table):
+            yield Batch(self.schema, table, conditions, picker=self._pick_path(path, conditions))
+
+    def _pick_path(self, path: tuple[ForeignKey, ...], conditions: str) -> str:
+        steps = [self._lateral_step(fk, i, conditions if i == len(path) else None) for i, fk in enumerate(path, 1)]
+        joins = " ".join(steps)
+        return (
+            f"SELECT leaf.tableoid, leaf.ctid FROM {self._table(self.root)} AS p0 {joins} "  # noqa: S608
+            f"WHERE p0.{_quote(self.scope)} = :project_id LIMIT :batch_size"
+        )
+
+    def _lateral_step(self, fk: ForeignKey, step: int, leaf_conditions: str | None) -> str:
+        parent = f"p{step - 1}"
+        match = " AND ".join(
+            f"r.{_quote(column)} = {parent}.{_quote(ref)}"
+            for column, ref in zip(fk.columns, fk.referenced, strict=True)
+        )
+        table = self._table(fk.child)
+        # Keep each join parameterised by its scoped parent. Flattening the
+        # path allows a merge or hash join to scan the entire child table.
+        if leaf_conditions is None:
+            return f"CROSS JOIN LATERAL (SELECT r.* FROM {table} AS r WHERE {match} OFFSET 0) AS p{step}"  # noqa: S608
+        return (
+            f"CROSS JOIN LATERAL (SELECT r.tableoid, r.ctid FROM {table} AS r "  # noqa: S608
+            f"WHERE {match}{_and(leaf_conditions)} LIMIT :batch_size FOR UPDATE) AS leaf"
+        )
 
     def _delete_batch(self, table: str, predicate: str, handled_child: tuple[str, tuple[str, ...]] | None) -> Batch:
-        conditions = [f"({predicate})"]
-        conditions.extend(
-            self._no_dependent(fk)
+        conditions = [f"({predicate})", *self._leaf_conditions(table, handled_child)]
+        return Batch(self.schema, table, " AND ".join(conditions))
+
+    def _leaf_conditions(
+        self, table: str, handled_child: tuple[str, tuple[str, ...]] | None, *, indexed: bool = False
+    ) -> Iterator[str]:
+        return (
+            self._no_dependent(fk, indexed=indexed)
             for fk in self.foreign_keys
             if fk.parent == table and fk.child != table and (fk.child, fk.columns) != handled_child
         )
-        return Batch(self.schema, table, " AND ".join(conditions))
 
-    def _no_dependent(self, fk: ForeignKey) -> str:
-        table = f"{_quote(self.schema)}.{_quote(fk.child)}"
+    def _no_dependent(self, fk: ForeignKey, *, indexed: bool) -> str:
+        table = self._table(fk.child)
         matches = " AND ".join(
             f"child.{_quote(column)} = r.{_quote(ref)}" for column, ref in zip(fk.columns, fk.referenced, strict=True)
         )
-        return f"NOT EXISTS (SELECT 1 FROM {table} AS child WHERE {matches})"  # noqa: S608
+        # The path batches probe each candidate's FK index, so a large
+        # unrelated project's dependent rows never enter the anti-join.
+        fence = " OFFSET 0" if indexed else ""
+        return f"NOT EXISTS (SELECT 1 FROM {table} AS child WHERE {matches}{fence})"  # noqa: S608
 
     async def direct_dependent(self, session: AsyncSession, project_id: int) -> str | None:
         """Check again before a final delete in case a dependency appeared during the purge."""

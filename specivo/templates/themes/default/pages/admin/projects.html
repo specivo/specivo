@@ -35,26 +35,26 @@
   <section class="card sp-card-pad sp-mb-md" aria-labelledby="project-purges-heading">
     <h2 class="sp-card-h3" style="font-size: var(--sp-font-size-lg);" id="project-purges-heading">{% trans %}Projects being deleted{% endtrans %}</h2>
     <div class="sp-table-scroll">
-      <table class="sp-table">
-        <thead>
-          <tr>
-            <th scope="col">{% trans %}Key{% endtrans %}</th>
-            <th scope="col">{% trans %}Deletion requested{% endtrans %}</th>
-            <th scope="col">{% trans %}Last attempt{% endtrans %}</th>
-            <th scope="col">{% trans %}Attempts{% endtrans %}</th>
-            <th scope="col">{% trans %}Rows removed{% endtrans %}</th>
-            <th scope="col">{% trans %}Last error{% endtrans %}</th>
+      <table class="sp-table sp-project-purge-table" role="table">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">{% trans %}Key{% endtrans %}</th>
+            <th scope="col" role="columnheader">{% trans %}Deletion requested{% endtrans %}</th>
+            <th scope="col" role="columnheader">{% trans %}Last attempt{% endtrans %}</th>
+            <th scope="col" role="columnheader">{% trans %}Attempts{% endtrans %}</th>
+            <th scope="col" role="columnheader">{% trans %}Rows removed{% endtrans %}</th>
+            <th scope="col" role="columnheader">{% trans %}Last error{% endtrans %}</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {% for purge in project_purges %}
-          <tr>
-            <th scope="row"><bdi>{{ purge.key }}</bdi></th>
-            <td>{{ purge.deleting_at | localdt(user.timezone) }}</td>
-            <td>{{ purge.attempted_at | localdt(user.timezone) if purge.attempted_at else _('Never') }}</td>
-            <td>{{ purge.attempts }}</td>
-            <td>{{ purge.removed }}</td>
-            <td>{{ purge.error or '—' }}</td>
+          <tr role="row">
+            <th scope="row" role="rowheader"><bdi>{{ purge.key }}</bdi></th>
+            <td role="cell" data-label="{{ _('Deletion requested') }}"><span>{{ purge.deleting_at | localdt(user.timezone) }}</span></td>
+            <td role="cell" data-label="{{ _('Last attempt') }}"><span>{{ purge.attempted_at | localdt(user.timezone) if purge.attempted_at else _('Never') }}</span></td>
+            <td role="cell" data-label="{{ _('Attempts') }}"><span>{{ purge.attempts }}</span></td>
+            <td role="cell" data-label="{{ _('Rows removed') }}"><span>{{ purge.removed }}</span></td>
+            <td role="cell" data-label="{{ _('Last error') }}"><span>{{ purge.error or '—' }}</span></td>
           </tr>
           {% endfor %}
         </tbody>

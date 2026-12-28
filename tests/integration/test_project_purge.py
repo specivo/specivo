@@ -13,6 +13,7 @@ from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
+from specivo.core.delete_batches import Cascade
 from specivo.core.exceptions import NotFoundError
 from specivo.core.utils import utcnow
 from specivo.mcp.tools.wiki import _read_wiki
@@ -319,15 +320,24 @@ async def _children(session: AsyncSession, project: Project) -> tuple[int, int, 
 
 
 async def _cascade_counts(session: AsyncSession, project_id: int) -> dict[str, int]:
-    plan = await project_purge.core_plan(session)
+    core = await project_purge.core_plan(session)
+    conv = await Cascade.load(session, "conv", "conversations", "project_id")
+    scoped = {
+        ("conv", batch.table): "r.project_id = :project_id"
+        for batch in await conversations.project_purge_batches(session)
+        if batch.table not in conv.paths and not batch.clear
+    }
+    for plan in (core, conv):
+        scoped.update({(plan.schema, table): plan.predicate(table) for table in plan.order})
     return {
-        table: int(
+        f"{schema}.{table}": int(
             await session.scalar(
-                text(f'SELECT count(*) FROM "{table}" AS r WHERE {plan.predicate(table)}'), {"project_id": project_id}
+                text(f'SELECT count(*) FROM "{schema}"."{table}" AS r WHERE {predicate}'),
+                {"project_id": project_id},
             )
             or 0
         )
-        for table in plan.order
+        for (schema, table), predicate in scoped.items()
     }
 
 
@@ -357,6 +367,7 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
     try:
         async with factory.begin() as session:
             target, neighbour, actor = await _seed(session)
+            await conversations.create(session, kind="chat", project_id=neighbour.id, access="members")
             issue_id = await session.scalar(select(Issue.id).where(Issue.project_id == target.id).limit(1))
             mail = InboundMessage(
                 project_id=target.id,
@@ -424,6 +435,7 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
                 await session.execute(delete(InboundMessage).where(InboundMessage.id == mail_id))
             for project in (target, neighbour):
                 if project is not None and (row := await session.get(Project, project.id)) is not None:
+                    await conversations.purge_project(session, project.id)
                     await session.delete(row)
             if actor is not None:
                 await session.execute(delete(User).where(User.id == actor.id))

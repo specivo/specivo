@@ -117,7 +117,7 @@ async def delivery_settings(session: AsyncSession) -> tuple[bool, str]:
     rows = await session.execute(
         select(Setting.key, Setting.value).where(Setting.key.in_((ENABLED_SETTING_KEY, _PURGE_CACHE_GENERATION)))
     )
-    values = dict(rows.tuples().all())
+    values = {key: value for key, value in rows}
     return _is_on(values.get(ENABLED_SETTING_KEY)), values.get(_PURGE_CACHE_GENERATION) or "0"
 
 

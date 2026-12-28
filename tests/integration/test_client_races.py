@@ -203,8 +203,21 @@ async def test_a_home_that_moves_while_the_old_or_the_new_one_is_deleted(cast: C
         data = ClientUpdate(home_project=cast.keys[1], lock_version=made.lock_version)
         return _clients.update(session, made.key, data, admin)
 
-    ends = await cast.together(move, remove)  # the delete waits, for the client or for its new home
-    await project_purge.purge(cast.engine, ends[1])
+    if deleted == 1:
+        # The request waits for the project that is becoming the home.
+        _, removed = await cast.together(move, remove)
+    else:
+        # The request can hide the old home while the move still holds the client lock.
+        async with (
+            AsyncSession(cast.engine) as moving,
+            AsyncSession(cast.engine) as deleting,
+        ):
+            await move(moving, await moving.get_one(User, cast.admin_id))
+            admin = await deleting.get_one(User, cast.admin_id)
+            removed = await asyncio.wait_for(remove(deleting, admin), TIMEOUT)
+            await deleting.commit()
+            await moving.commit()
+    await project_purge.purge(cast.engine, removed)
     async with AsyncSession(cast.engine) as session:
         home = await session.scalar(
             select(Project.key).join(Client, Client.home_project_id == Project.id).where(Client.id == made.id)
