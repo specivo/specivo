@@ -4,7 +4,7 @@
   so answers and links still find it, but its text reads ``[deleted]``. No
   word of it stays in this schema: its attachments and reactions go, and the
   texts in its history, the originals its redactions kept and the redactions'
-  own text with them (``transcript_redaction.forget_deleted``). Old row
+  own text with them (``purge.forget_history``). Old row
   versions, the WAL and backups are out of reach, as for a purged redaction.
 - :func:`hide`: a redaction of the whole message, reason ``source_deleted``;
   a signed-in administrator can still read it.
@@ -47,6 +47,7 @@ from specivo.conversations.services import (
     transcript_redaction,
 )
 from specivo.conversations.services.ingest_hooks import IngestedMessage
+from specivo.conversations.services.purge import forget_history
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 
@@ -91,7 +92,7 @@ async def purge(session: AsyncSession, conversation: Conversation, passage: Pass
         details={"origin": origin},
     )
     await session.flush()
-    await transcript_redaction.forget_deleted(session, conversation, passage.number, actor)
+    await forget_history(session, conversation, {passage.number}, DELETED_PLACEHOLDER, actor.id)
     await message_attachments.remove(session, passage)
     await message_reactions.remove(session, passage)
     if passage.external_id is not None:

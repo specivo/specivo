@@ -12,6 +12,7 @@ from fastapi import APIRouter
 
 from specivo.api.v1.admin.agent_issues import router as admin_agent_issues_router
 from specivo.api.v1.admin.audit import router as admin_audit_router
+from specivo.api.v1.admin.conversation_erasure import router as admin_conversation_erasure_router
 from specivo.api.v1.admin.conversation_notices import router as admin_conversation_notices_router
 from specivo.api.v1.admin.conversation_retention import router as admin_conversation_retention_router
 from specivo.api.v1.admin.email import router as admin_email_router
@@ -185,6 +186,7 @@ api_router.include_router(inbound_mail_router)
 api_router.include_router(admin_mail_sources_router)
 api_router.include_router(admin_conversation_notices_router)
 api_router.include_router(admin_conversation_retention_router)
+api_router.include_router(admin_conversation_erasure_router)
 api_router.include_router(admin_inbound_mail_router)
 api_router.include_router(admin_user_mail_router)
 api_router.include_router(journal_mail_router)

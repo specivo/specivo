@@ -255,6 +255,24 @@ that the sender is nobody Specivo knows, and nothing maps them by itself until t
 - An external participant named only in a chat for its members is hidden from everybody who may not
   open that chat.
 
+### People who do not want to be recorded
+
+When somebody tells the bot not to record them, for example with `/norecord`, the bot passes it on:
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/conversation-sources/3/identities/501/preferences/ \
+  -H "Authorization: Bearer $BOT_KEY" -H "Content-Type: application/json" \
+  -d '{"do_not_record": true}'
+```
+
+From then on nothing that account sends in any chat of the source is stored: its messages, edits and reactions are
+answered `dropped` with the reason `do_not_record`. What was stored before stays, and deletions still
+count. `{"do_not_record": false}` records the person again. The answer says what holds now: for somebody
+who was [erased](../install/configuration.md#erasure-requests) and blocked it stays `true`, whatever the bot sends.
+
+Send this only for the account that asked. An administrator signed in with a browser can set the same with `PUT` on the
+same address, and only there can `false` also lift the block of an erased person.
+
 ## What the bot service sends
 
 Every call uses the API key of the source's service account. For any other account, administrators
@@ -271,6 +289,7 @@ included, the source does not exist there (404). `{chat}` is the chat's id at th
 | `GET /api/v1/conversation-sources/{id}/notice/` | [The recording notice](#the-recording-notice) to post, in the language `lang` |
 | `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. The answer has `user_display_name`, the name of the Specivo user the account belongs to now |
 | `POST /api/v1/conversation-sources/{id}/links/check/` | The same body, before linking. The answer has only `user_display_name`, the name of the user whose code it is. The code is not used up |
+| `POST /api/v1/conversation-sources/{id}/identities/{external_user_id}/preferences/` | Whether a person [wants to be recorded](#people-who-do-not-want-to-be-recorded) |
 
 The bot should ask before it links. It checks the code, shows the name in the private chat where the code
 was sent, and links the account only after the sender says yes. Somebody who was given another person's
@@ -363,7 +382,7 @@ The answer is 200 with one result per event, in the same order:
 | `updated` | A higher version replaced the message, or the deletion, reaction, member or notice event was applied |
 | `duplicate` | This is stored already. Nothing changed |
 | `stale` | Something newer is stored already. Nothing changed |
-| `dropped` | Not stored. `reason` is `too_old_for_retention` (older than the [chat is kept](../install/configuration.md#conversation-retention)), `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, `before_notice` (written before the chat was [told that it is recorded](#the-recording-notice)), or `unknown_message` (a reaction to a message Specivo does not have) |
+| `dropped` | Not stored. `reason` is `too_old_for_retention` (older than the [chat is kept](../install/configuration.md#conversation-retention)), `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, `before_notice` (written before the chat was [told that it is recorded](#the-recording-notice)), `do_not_record` (the sender [does not want to be recorded](#people-who-do-not-want-to-be-recorded)), `erased_person` (the sender was [erased](../install/configuration.md#erasure-requests) and is not recorded any more), or `unknown_message` (a reaction to a message Specivo does not have) |
 | `paused` | Not stored, because the chat or its source is paused, the chat is archived, or it has no recording notice yet; `reason` says which. Keep the event, do not move the cursor past it, and send it again later. For an archived chat [you need not wait](#while-a-chat-or-its-source-is-paused) |
 | `invalid` | The event is wrong; `errors` names the fields. The other events are stored. Unknown fields count as wrong |
 
@@ -472,7 +491,8 @@ Hiding or deleting the message does not change the issue, so Specivo says which 
 `issues` names the issues you may see, `hidden_count` counts the others: somebody who can open them has to
 look. `quote_copy` is `copied` when the messages were copied, and `unknown` when the issue was made
 without them but its title or description may repeat them. An issue stays in the list when you
-change its description, because its history still shows the old one. Only deleting the issue removes the words.
+change its description, because its history still shows the old one. Deleting the issue removes the words, and so does
+[erasing the person](../install/configuration.md#erasure-requests) who wrote them.
 
 ## What is recorded
 

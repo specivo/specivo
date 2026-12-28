@@ -140,7 +140,7 @@ async def test_a_redacted_meeting_is_refused(
     async def redacted(_session: AsyncSession, _conversation_id: int) -> bool:
         return True
 
-    monkeypatch.setattr(meeting_jobs.conversations, "has_redactions", redacted)
+    monkeypatch.setattr(meeting_jobs.conversations, "withholds_recording", redacted)
     for kind in ("transcribe", "convert"):
         resp = await submit(client, world, "author", number, kind)
         assert resp.status_code == 409 and resp.json()["errors"][0]["code"] == "redacted_meeting"

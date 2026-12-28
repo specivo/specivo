@@ -130,6 +130,12 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.conversations.apply_conversation_retention",
                 "schedule": crontab(minute=CONVERSATION_RETENTION_AT.minute, hour=CONVERSATION_RETENTION_AT.hour),
             },
+            # Confirmed requests to erase a person (also queued by the confirmation).
+            "run-conversation-erasures": {
+                "task": "specivo.tasks.conversations.run_conversation_erasures",
+                "schedule": 600.0,
+                "options": {"expires": 590},
+            },
             "purge-wiki-trash": {
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",
                 "schedule": 86400,  # daily

@@ -153,6 +153,8 @@ class Batch:
     paused: str | None
     #: Whether the source's chats have to be told before they are recorded (``chat_notice``).
     notice_required: bool
+    #: The accounts whose events are not stored, and why (``erasure_blocks``).
+    unrecorded: dict[str, str]
     #: The threads the batch names, by their id at the source.
     threads: dict[str, int]
     #: The accounts that did something in the batch.
@@ -249,15 +251,22 @@ async def set_key(batch: Batch, external_id: str, **values: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
+def sender_of(event: AnyEvent) -> str | None:
+    """The account an event comes from; a deletion and a notice name none."""
+    if isinstance(event, DeleteEvent | NoticeEvent) or event.sender is None:
+        return None
+    return event.sender.external_user_id
+
+
+def senders(events: Sequence[AnyEvent]) -> set[str]:
+    return {account for event in events if (account := sender_of(event)) is not None}
+
+
 async def known_speakers(
     session: AsyncSession, chat: Conversation, events: Sequence[AnyEvent]
 ) -> tuple[dict[str, Account], dict[str, Retired], dict[str, datetime]]:
     """Of the accounts that wrote *events*: ``speakers``, ``retired`` and ``periods`` of :class:`Batch`."""
-    accounts = {
-        e.sender.external_user_id
-        for e in events
-        if not isinstance(e, DeleteEvent | NoticeEvent) and e.sender is not None
-    }
+    accounts = senders(events)
     known: dict[str, Account] = {}
     retired: dict[str, Retired] = {}
     if not accounts:

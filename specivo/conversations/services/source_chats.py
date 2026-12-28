@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import (
+    FACT_TITLE_ERASED,
     KIND_CHAT,
     ORIGIN_PERSON,
     ROLE_OWNER,
@@ -241,6 +242,8 @@ async def _update_facts(
     source = await ingest_access.open_source(session, source.id, actor, lock_for="send")
     chat = await ingest_access.open_chat(session, source, external_chat_id, actor, locked=True)
     known = chat.source_facts
+    if known.get(FACT_TITLE_ERASED):
+        sent = {name: value for name, value in sent.items() if name != "title"}
     facts = {**known, **sent}
     if facts == known:
         return chat

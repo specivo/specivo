@@ -88,6 +88,7 @@ EVENT_NOTICE_POSTED = "conversation_notice_posted"
 EVENT_ACCOUNT_LINKED = "chat_account_linked"
 EVENT_ACCOUNT_UNLINKED = "chat_account_unlinked"
 EVENT_LINK_CODE_CHECKED = "chat_link_code_checked"
+EVENT_DO_NOT_RECORD_CHANGED = "chat_account_do_not_record_changed"
 
 CODE_NOT_REVIEWABLE = "not_reviewable"
 

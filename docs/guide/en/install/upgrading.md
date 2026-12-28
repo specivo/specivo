@@ -218,6 +218,12 @@ good. Meeting transcripts are kept unless you set a limit. To keep chats longer,
 and `celery-beat` with the upgrade. A downgrade removes legal holds and the days set for single
 chats; what has expired stays deleted.
 
+### Erasure requests (migration `0260`)
+
+An administrator can [erase one person](configuration.md#erasure-requests) from chats and meetings.
+Restart `celery-worker` and `celery-beat` with the upgrade, because they do the work. A downgrade deletes the
+reports and the blocks, so erased people are recorded again; it brings no erased text back.
+
 ## Upgrading to 0.22.0
 
 ### Images from other sites are blocked

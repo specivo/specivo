@@ -203,6 +203,14 @@ class AuditEvent(StrEnum):
     # A bot service asked whose a link code is, before linking: ``user_id``; never a name, the code or the
     # account's id at the source.
     CHAT_LINK_CODE_CHECKED = "chat_link_code_checked"
+    # Whether an account of a chat source is recorded changed: ``identity_id``, ``do_not_record`` and ``by``
+    # (``user``: the person told the bot, or ``administrator``); never the account's id at the source.
+    CHAT_ACCOUNT_DO_NOT_RECORD_CHANGED = "chat_account_do_not_record_changed"
+    # An administrator confirmed the erasure of a person's data, and it ended (``status``: ``done`` or
+    # ``failed``, with ``error``): how many accounts, the ids of external participants, ``block`` and counts;
+    # never a name, an account's id or text.
+    CONVERSATION_ERASURE_REQUESTED = "conversation_erasure_requested"
+    CONVERSATION_ERASURE_COMPLETED = "conversation_erasure_completed"
     # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
     CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
     # Chat messages were deleted, by a person here (``origin`` ``person``) or in the chat (``source``, with
@@ -988,6 +996,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CHAT_ACCOUNT_LINKED,
             AuditEvent.CHAT_ACCOUNT_UNLINKED,
             AuditEvent.CHAT_LINK_CODE_CHECKED,
+            AuditEvent.CHAT_ACCOUNT_DO_NOT_RECORD_CHANGED,
+            AuditEvent.CONVERSATION_ERASURE_REQUESTED,
+            AuditEvent.CONVERSATION_ERASURE_COMPLETED,
             AuditEvent.CONVERSATION_PASSAGE_REDACTED,
             AuditEvent.CONVERSATION_PASSAGE_DELETED,
             AuditEvent.CONVERSATION_REQUEST_DISMISSED,

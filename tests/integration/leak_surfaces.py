@@ -528,6 +528,10 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/conversation-sources/{}/chats/{}/cursor/"): SOURCE_REASON,
     ("GET", "/api/v1/projects/{project_key}/links/rebuild/status/"): "the same counts as links.stats, which is swept",
     ("GET", "/api/v1/admin/links/rebuild/status/"): "administrators only",
+    (
+        "GET",
+        "/api/v1/admin/conversations/erasure-requests/{}/",
+    ): "administrators only; refs and counts, no text",
     ("GET", "/api/v1/admin/conversations/retention/"): "administrators only; settings and counts, no titles or text",
     ("GET", "/api/v1/admin/meeting-media/reprobe/"): "administrators only; an instance-wide count, no meeting data",
     (

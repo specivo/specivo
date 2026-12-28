@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictStr
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StrictStr
 
 from specivo.conversations.schemas.ingest import ExternalId
 from specivo.conversations.schemas.people import ExternalParticipantOut, ParticipantUserOut
@@ -123,3 +123,18 @@ class SourceAccountOut(BaseModel):
     username: str | None
     user: ParticipantUserOut
     verified_at: datetime
+
+
+class RecordingPreferenceIn(BaseModel):
+    """Whether what an account sends is stored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    do_not_record: StrictBool = Field(description="True: nothing the account sends from now on is stored")
+
+
+class RecordingPreferenceOut(BaseModel):
+    external_user_id: str
+    do_not_record: bool = Field(
+        description="What holds now: the account of an erased person stays unrecorded whatever the bot asks for"
+    )
