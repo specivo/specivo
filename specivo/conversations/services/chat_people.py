@@ -31,6 +31,8 @@ from specivo.conversations.schemas.speaker import SpeakerMappingIn
 from specivo.conversations.services.speaker_names import people_of, speaker_out
 from specivo.conversations.services.speaker_roles import speaker_roles
 from specivo.conversations.services.speaker_service import SpeakerService
+from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 
 if TYPE_CHECKING:
@@ -63,6 +65,18 @@ async def list_people(
     return await _people_out(session, chat, reader, list(rows)), total
 
 
+async def get_person(session: AsyncSession, chat: Conversation, speaker_id: int, reader: User) -> ChatPersonOut:
+    """One speaker of the chat; 404 for a speaker of another one."""
+    speaker = await session.scalar(
+        select(Speaker)
+        .where(Speaker.id == speaker_id, Speaker.conversation_id == chat.id)
+        .execution_options(populate_existing=True)
+    )
+    if speaker is None:
+        raise NotFoundError(_("Speaker not found"))
+    return await _person_out(session, chat, speaker, reader)
+
+
 async def map_person(
     session: AsyncSession, chat: Conversation, speaker_id: int, data: ChatPersonIn, actor: User
 ) -> ChatPersonOut:
@@ -75,11 +89,15 @@ async def map_person(
             await ports.people().lock_users(session, {user_id})
     speaker = await _speakers.map(session, chat, speaker_id, SpeakerMappingIn(**data.model_dump()), actor)
     await session.refresh(speaker)
+    return await _person_out(session, chat, speaker, actor)
+
+
+async def _person_out(session: AsyncSession, chat: Conversation, speaker: Speaker, reader: User) -> ChatPersonOut:
     written = _written(Passage.speaker_id == speaker.id)
     count, first, last = (
         await session.execute(select(written.c.count, written.c.first, written.c.last))
     ).one_or_none() or (0, None, None)
-    return (await _people_out(session, chat, actor, [(speaker, count, first, last)]))[0]
+    return (await _people_out(session, chat, reader, [(speaker, count, first, last)]))[0]
 
 
 def _written(which: Any) -> Any:
@@ -123,6 +141,7 @@ async def _people_out(
                 role=roles[speaker.id],
                 verified=account is not None and account.user_id is not None and account.user_id == speaker.user_id,
                 is_bot=speaker.is_bot,
+                do_not_record=(account is not None and account.do_not_record) if may_map else None,
                 last_passage_number=last,
                 ended_at=speaker.retired_at,
                 joined_at=speaker.joined_at,

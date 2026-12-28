@@ -43,6 +43,9 @@ class ChatPersonOut(SpeakerOut):
     role: SpeakerRole = Field(description="staff: mapped to a member of the project; client: everybody else")
     verified: bool = Field(description="Whether the mapped user proved that the account is theirs")
     is_bot: bool
+    do_not_record: bool | None = Field(
+        description="Whether what the account sends is left out on its owner's wish; null without the manage right"
+    )
     last_passage_number: int | None
     ended_at: datetime | None = Field(
         description="When the account was linked or unlinked: its later messages belong to another entry of the list"

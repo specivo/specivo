@@ -59,6 +59,18 @@ async def list_for_assignee(
     return await _page(session, reader, [Request.assignee_id == reader.id], filters, offset, limit)
 
 
+async def open_counts(session: AsyncSession, conversation_ids: Collection[int]) -> dict[int, int]:
+    """How many open requests each chat has that has some; the caller checked that the reader may open them."""
+    if not conversation_ids:
+        return {}
+    rows = await session.execute(
+        select(Request.conversation_id, func.count())
+        .where(id_in(Request.conversation_id, conversation_ids), Request.status == OPEN)
+        .group_by(Request.conversation_id)
+    )
+    return dict(rows.tuples().all())
+
+
 async def _page(
     session: AsyncSession, reader: User, where: list[Any], filters: RequestFilters, offset: int, limit: int
 ) -> tuple[list[RequestOut], int]:
