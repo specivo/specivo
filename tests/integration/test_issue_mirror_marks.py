@@ -24,6 +24,7 @@ from specivo.models.repository import RepositoryDelivery
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import budget, deletions
 from specivo.services.issue_mirror import comments as comments_service
+from specivo.services.issue_mirror.settings import restart
 from specivo.services.issue_mirror.work import MirrorWork, busy, find_mark
 from specivo.services.repository_hooks import process_delivery
 from tests.fixtures.forge_hooks import REPO, comment_payload
@@ -462,6 +463,15 @@ async def test_the_search_for_a_deletion_reads_its_index(client, db_session, mir
         nodes = await plan_of(db_session, statement, parameters, seqscan_off=True)
         (scan,) = [node for node in nodes if node.get("Index Name") == "ix_repository_deliveries_deletions"]
         assert "'id'" in scan["Index Cond"]
+
+
+async def test_taking_back_marks_uses_the_index_of_rows_without_an_issue(client, db_session, mirror):
+    first = (await _two(client, db_session, mirror))[A]
+    with recorded(db_session, "UPDATE mirrored_issues SET applied") as statements:
+        await restart(db_session, first)
+    ((statement, parameters),) = statements
+    nodes = await plan_of(db_session, statement, parameters, seqscan_off=True)
+    assert "ix_mirrored_issues_without_issue" in [node.get("Index Name") for node in nodes]
 
 
 async def test_deletions_have_a_rate_limit_of_their_own():

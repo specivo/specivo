@@ -37,7 +37,7 @@ _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 #: it only keeps the delta log (which every report also reads) short.
 _AI_USAGE_COMPACT_INTERVAL_SECONDS = 60
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
-_REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
+_REPOSITORY_SWEEP_INTERVAL_SECONDS = 60
 # Mirrors specivo.services.audit_throttle.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS = 120
 # Mirrors specivo.tasks.valkey_memory.CHECK_INTERVAL_SECONDS; a literal for the same reason.
@@ -259,6 +259,7 @@ celery_app.config_from_object(
             "sweep-repository-deliveries": {
                 "task": "specivo.tasks.repositories.sweep_repository_deliveries",
                 "schedule": _REPOSITORY_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _REPOSITORY_SWEEP_INTERVAL_SECONDS - 5},
             },
             # Suggested links from the embeddings: recomputed per project once a day, on top of the
             # incremental updates queued whenever an issue or page is embedded again.

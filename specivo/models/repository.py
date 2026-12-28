@@ -190,7 +190,7 @@ class RepositoryDelivery(Base):
         Index(
             "ix_repository_deliveries_deletions",
             "integration_id",
-            text("(payload -> 'issue' ->> 'id')"),
+            text("((payload -> 'issue') ->> 'id')"),
             postgresql_where=text("payload ->> 'action' = 'deleted'"),
         ),
     )

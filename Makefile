@@ -6,7 +6,7 @@
        install sync lock help download-model backfill-embeddings embedding-models eval-search rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup reprobe-media issue-trees reindex-fts import-data \
        build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso \
-       bench-up bench-generate bench-run bench-concurrency bench-compare bench-reset bench-down
+       bench-up bench-generate bench-run bench-concurrency bench-mirror bench-compare bench-reset bench-down
 
 # Load environment from .env (if it exists). The shell environment overrides it.
 # .env is the only settings file: docker compose reads it for substitution and
@@ -492,6 +492,9 @@ bench-run:  ## Time the service calls per reader, warm and cold, into bench/resu
 
 bench-concurrency:  ## Simulated users over HTTP against the app (ARGS='--users 30 --duration 60 --into FILE')
 	$(RUN) python -m bench concurrency $(ARGS)
+
+bench-mirror:  ## Load check of issue mirroring on an empty bench database (ARGS='--plans-only --out FILE')
+	$(RUN) python -m bench mirror $(ARGS)
 
 bench-compare:  ## Diff two result files, exit 1 on a regression (A=old.json B=new.json ARGS='--threshold 0.25')
 	@test -n "$(A)" -a -n "$(B)" || (echo "Usage: make bench-compare A=old.json B=new.json" && exit 1)
