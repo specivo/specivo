@@ -74,6 +74,8 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.channels.base import NotificationChannel, NotificationPayload
 from specivo.services.mail_reply_settings import ReplyTokenSettings, get_reply_token_settings
+from specivo.services.notification_email_chats import ChatMail
+from specivo.services.notification_email_chats import build as build_chat_mails
 from specivo.services.notification_email_payload import IssueMail, MailEvent, build_payload
 from specivo.services.notification_email_payload import issue_url as issue_url
 from specivo.services.permission_service import Permission, clear_role_cache, projects_granting
@@ -216,15 +218,17 @@ async def claim_due(
     if not rows:
         return claim
 
-    mails = await build_mails(session, rows, now=now)
+    mails: dict[int, tuple[str, str | None, IssueMail | ChatMail]] = {}
+    mails |= await build_mails(session, rows, now=now)
+    mails |= await build_chat_mails(session, [r for r in rows if r.conversation_id is not None and wants_mail(r)])
     for row in rows:
-        mail = mails.get(row.id)
-        if mail is None:
+        found = mails.get(row.id)
+        if found is None:
             continue
-        to_email, language, issue_mail = mail
+        to_email, language, mail = found
         try:
             with recipient_locale(language):
-                payload = build_payload(issue_mail)
+                payload = build_payload(mail) if isinstance(mail, IssueMail) else mail.payload()
         except Exception:  # one row that cannot be rendered must not hold back the others
             logger.exception("Could not render the notification mail of row %s; it is skipped", row.id)
             continue

@@ -2,7 +2,7 @@
 
 Create Date: 2026-12-28
 Revision ID: 0254
-Revises: 0253
+Revises: 0255
 
 Touches only schema ``conv``:
 
@@ -27,7 +27,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0254"
-down_revision = "0253"
+down_revision = "0255"
 branch_labels = None
 depends_on = None
 

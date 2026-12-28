@@ -8,7 +8,7 @@ thread make one request. The rule itself is
 mapped later changes no request there is.
 
 - Messages of bots, system messages and deleted ones are left out.
-- ``backfill`` brings old history: a message older than the project's gap
+- ``backfill`` brings old history: a message that would be overdue by now
   neither opens nor extends a request.
 - A project that wants requests marked by hand gets none here; those marked
   are still extended and answered.
@@ -34,7 +34,7 @@ from specivo.conversations.models.passage import STATE_DELETED, STATE_LIVE, Pass
 from specivo.conversations.models.request import DISMISSED, LINKED, MESSAGE_REMOVED, OPEN, Request
 from specivo.conversations.models.source import MODE_BACKFILL
 from specivo.conversations.ports import RequestRules
-from specivo.conversations.services import request_bursts
+from specivo.conversations.services import request_bursts, request_reminders
 from specivo.conversations.services.ingest_batch import Batch, Reaction
 from specivo.conversations.services.request_bursts import Message
 from specivo.conversations.services.speaker_roles import speaker_roles
@@ -78,7 +78,7 @@ async def follow_deleted(session: AsyncSession, chat: Conversation, numbers: Col
         return False
     rules = await rules_of(session, chat.project_id)
     changed = [await drop_deleted(session, chat, r, rules) for r in requests if r.status != LINKED]
-    await session.flush()
+    await request_reminders.settle(session, requests)
     return any(changed)
 
 
@@ -86,7 +86,7 @@ async def drop_deleted(session: AsyncSession, chat: Conversation, request: Reque
     """Take deleted messages out of a request without an issue; whether that changed it."""
     left = await messages_of(session, chat, request)
     if left:
-        return request_bursts.shrink(request, left, rules)
+        return request_bursts.shrink(request, left, rules, datetime.now(UTC))
     if request.status == DISMISSED:
         return False
     request_bursts.dismiss(request, MESSAGE_REMOVED, None)
@@ -98,8 +98,8 @@ async def _follow_messages(
 ) -> bool:
     clients, staff = await said(session, chat, Passage.number.in_(numbers)) if numbers else ([], [])
     if mode == MODE_BACKFILL:
-        since = datetime.now(UTC) - rules.gap
-        clients = [m for m in clients if m.occurred_at >= since]
+        now = datetime.now(UTC)
+        clients = [m for m in clients if rules.after(m.occurred_at, rules.gap) >= now]
     if not clients and not staff:
         return False
     answers = await _answers_since(session, chat, clients) if clients else []
@@ -118,7 +118,7 @@ async def _follow_messages(
     for request in requests[len(known) :]:
         request.conversation_id, request.project_id = chat.id, chat.project_id
         session.add(request)
-    await session.flush()
+    await request_reminders.settle(session, requests)
     return changed
 
 
@@ -139,7 +139,7 @@ async def _follow_reactions(
         if reaction.number in messages
         for request in requests
     ]
-    await session.flush()
+    await request_reminders.settle(session, requests)
     return any(answered)
 
 

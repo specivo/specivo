@@ -176,6 +176,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.conversations.sweep_conversation_orphans",
                 "schedule": crontab(minute=50, hour=2),
             },
+            # Client requests of chats that wait too long: who is responsible is told, then the managers.
+            "sweep-request-gaps": {
+                "task": "specivo.tasks.conversations.sweep_request_gaps",
+                "schedule": 300.0,
+            },
             # The media worker says again what it found (the report expires without it), so the
             # admin dashboard and the probe sweep know a media worker is there.
             "refresh-media-tools-report": {

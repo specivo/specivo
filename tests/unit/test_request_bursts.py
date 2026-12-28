@@ -121,7 +121,8 @@ def test_a_reopened_request_waits_from_then_on() -> None:
     now = at(600)
     bursts.reopen(request, now, RULES)
     assert (request.status, request.due_at, request.answered_at) == (OPEN, now + RULES.gap, None)
-    assert (request.answered_number, request.reminder_level, request.reminded_at) == (None, 0, None)
+    # ``reminded_at`` stays until ``settle`` has closed what people were told.
+    assert (request.answered_number, request.reminder_level, request.reminded_at) == (None, 0, at(2))
     # An answer sent before that is not one; a later one is.
     run("s3@3", requests=[request])
     assert request.status == OPEN
@@ -146,12 +147,12 @@ def test_an_issue_and_its_removal() -> None:
     [request] = run("c1 c2")
     bursts.link(request, 7)
     assert (request.status, request.issue_id) == (LINKED, 7)
-    bursts.unlink(request)
+    bursts.unlink(request, at(3), RULES)
     assert (request.status, request.issue_id) == (OPEN, None)
     bursts.link(request, 7)
     run("s3", requests=[request])
     assert (request.status, request.answered_number) == (LINKED, 3)
-    bursts.unlink(request)
+    bursts.unlink(request, at(4), RULES)
     assert request.status == ANSWERED
 
 
@@ -183,8 +184,8 @@ def test_a_reaction_answers_once_the_burst_is_over(minute: int, answers: bool) -
 
 def test_a_deleted_message_leaves_the_burst() -> None:
     [request] = run("c1 c2 c3")
-    assert bursts.shrink(request, [said("c2")[0], said("c3")[0]], RULES)
+    assert bursts.shrink(request, [said("c2")[0], said("c3")[0]], RULES, at(9))
     assert (request.first_number, request.opened_at, request.due_at) == (2, at(2), at(2) + RULES.gap)
-    assert bursts.shrink(request, [said("c2")[0]], RULES)
+    assert bursts.shrink(request, [said("c2")[0]], RULES, at(9))
     assert (request.first_number, request.last_number, request.last_at) == (2, 2, at(2))
-    assert not bursts.shrink(request, [said("c2")[0]], RULES)
+    assert not bursts.shrink(request, [said("c2")[0]], RULES, at(9))

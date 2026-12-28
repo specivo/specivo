@@ -877,7 +877,8 @@ issue, and nothing is sent for a notification the person already read. A job tha
 sends the delayed mail. The bundled `celery-beat` and `celery-worker` containers run it without any
 change. If you run your own beat scheduler, or a worker that does not read the default `celery` queue,
 make sure the task `specivo.tasks.notifications.sweep_notification_emails` is scheduled every minute and consumed; otherwise only the
-immediate mail is sent.
+immediate mail is sent. Reminders of [client requests](../integrations/client-requests.md#reminders)
+need `specivo.tasks.conversations.sweep_request_gaps` every five minutes.
 
 Mail goes only to people who can open the issue, so the subject of a private issue never reaches
 anyone else. Someone mentioned with `@username` gets a mail saying so; if they also watch the issue

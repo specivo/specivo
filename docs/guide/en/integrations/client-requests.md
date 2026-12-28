@@ -16,7 +16,7 @@ time to answer counts from that one.
 - Everybody who is not staff is a client: also a sender nobody mapped.
   [Who is who in a chat](chat-sources.md#who-is-who-in-a-chat) says who counts as staff.
 - Messages of bots and system messages are ignored.
-- When a source sends old history (`backfill`), messages older than the time to answer open nothing.
+- When a source sends old history (`backfill`), messages that would be overdue already open nothing.
 
 | Status | Meaning |
 |---|---|
@@ -45,11 +45,62 @@ A person with **Manage project settings** sets them with `PATCH /api/v1/projects
 | `conversation_request_rule` | `every_client_message` (default), or `marked_only`: only messages somebody marks become requests |
 | `request_requires_issue` | Whether an answered request still needs an issue. Default `false` |
 | `staff_reaction_answers` | Whether a staff reaction is an answer. Default `false` |
-| `request_gap_hours` | Hours until a request without an answer is overdue. Default 4 |
-| `request_issue_gap_hours` | Hours until an answered request without an issue is overdue, where one is needed. Default 24 |
+| `request_gap_hours` | Working hours until a request without an answer is overdue, from 0.25 to 240. Default 4 |
+| `request_issue_gap_hours` | Working hours until an answered request without an issue is overdue, where one is needed. The same bounds. Default 24 |
+| `working_hours` | When your team works, see below |
 
-Hours are plain hours, with nights and weekends. New hours apply from the next request, answer or
-reopening on.
+### Working hours
+
+Only working hours count. Without any setting these are Monday to Friday, 09:00 to 18:00, in the time
+zone your administrator set for the instance (**Administration → Settings**). A request from Friday at
+17:00 with 4 hours to answer is due on Monday at 12:00.
+
+```json
+{"working_hours": {
+  "timezone": "Asia/Bangkok",
+  "weekdays": [1, 2, 3, 4, 5],
+  "start": "09:00", "end": "18:00",
+  "holidays": ["2026-12-10", "2026-12-31"]
+}}
+```
+
+- `weekdays`: 1 is Monday, 7 is Sunday.
+- `start` and `end` are the same on every working day, at least an hour apart. A shift over midnight is
+  not possible; `"24:00"` is the end of the day.
+- `holidays`: up to 400 days without working hours.
+- `timezone`: leave it out, or send `null`, for the instance's.
+
+The object replaces the one there was: a field you leave out goes back to its default.
+
+When you change the hours or the working hours, the requests that wait get new due times. Those that
+are overdue by the new rule are not reported at once, but after another full time to answer. If you
+turn on `request_requires_issue`, nobody is told of requests answered long ago.
+
+## Reminders
+
+Every five minutes Specivo looks for requests that wait too long, and sends a
+[notification](../notifications/index.md):
+
+| When | Who is told |
+|---|---|
+| The request is overdue | The person it is assigned to. If there is none, the owners of the chat; without owners, its other members |
+| It waited twice the time | Everybody with **Manage conversations** in the project who may open the chat |
+
+- Only people who may open the chat are told, and only they see and count the notification later. An AI
+  agent gets one only if the person it works for may open the chat too. An administrator without a role
+  in the project is not told.
+- One notification covers all overdue requests of a chat. It names the chat, never what was written.
+  It cannot open the chat yet, because chats have no page of their own so far.
+- When somebody answers, links or dismisses a request, it leaves the notification. After the last one
+  the notification is **Done**.
+- If you assign a request after its first reminder, the new person is not told again.
+- After a reminder that came late, for example because the server was down, the second one comes a full
+  time to answer later.
+- Nobody is told while the chat is paused or archived, its source is paused, or the project is closed or
+  archived.
+
+Reminders follow the category **Mentions and assignments** of your
+[notification settings](../notifications/settings.md), also for e-mail.
 
 ## Read requests
 

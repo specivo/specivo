@@ -11,11 +11,16 @@ their times that say what lies between; the numbers name the two ends.
 - ``waiting_since``: from when the gap counts: ``opened_at``, or when a person
   marked or reopened it. ``due_at`` is that plus the project's gap, and once
   answered plus the longer gap until it needs an issue, which counts only in
-  a project that asks for one.
+  a project that asks for one. Gaps are working hours of the project.
 - ``dismiss_reason``: what the person wrote, or ``message_removed`` when the
   messages were deleted; never in an audit row.
-- ``reminder_level``, ``reminded_at``: for the reminders; nothing writes them
-  yet but a reopening, which resets them.
+- ``remind_at``: when somebody is told next; NULL when nobody is. Usually
+  ``due_at``, then twice the gap.
+- ``reminder_level``: 0, 1 when the people responsible were told, 2 when the
+  managers were too; back to 0 when the wait ends or begins again.
+  ``reminded_at``: when last. At level 0 it says that people still have
+  notifications of a wait that is over; the same transaction closes them
+  (``request_reminders.settle``).
 
 ``project_id`` repeats the conversation's, for the indexes of the lists.
 """
@@ -55,6 +60,9 @@ REQUEST_ORIGINS: tuple[str, ...] = (ORIGIN_RULE, "person", "agent", "llm", "unkn
 MESSAGE_REMOVED = "message_removed"
 REASON_MAX = 500
 
+#: ``reminder_level``.
+NOT_REMINDED, REMINDED, ESCALATED = 0, 1, 2
+
 #: Check constraint SQL, shared by the model and the migration.
 SPAN_CHECK_SQL = "opened_at <= last_at"
 ANSWERED_CHECK_SQL = "status <> 'answered' OR answered_at IS NOT NULL"
@@ -82,6 +90,8 @@ class Request(Base, TimestampMixin, LockVersionMixin):
         Index("ix_requests_conversation_thread_status", "conversation_id", "thread_id", "status"),
         Index("ix_requests_status_due_at", "status", "due_at"),
         Index("ix_requests_project_status", "project_id", "status"),
+        # The sweep's only question.
+        Index("ix_requests_remind_at", "remind_at", postgresql_where=text("remind_at IS NOT NULL")),
         # Soft references (no foreign key): a core delete clears them by these (soft_references).
         *(
             Index(f"ix_requests_{name}", name, postgresql_where=text(f"{name} IS NOT NULL"))
@@ -116,6 +126,7 @@ class Request(Base, TimestampMixin, LockVersionMixin):
     dismiss_reason: Mapped[str | None] = mapped_column(String(REASON_MAX), nullable=True)
     reminder_level: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0, server_default=text("0"))
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     origin: Mapped[str] = mapped_column(String(12), nullable=False, default="unknown", server_default=text("'unknown'"))
     origin_detail: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

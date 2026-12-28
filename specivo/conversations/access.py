@@ -180,6 +180,16 @@ async def visible_ids(session: AsyncSession, user: User, ids: Iterable[int]) -> 
     return set(await session.scalars(select(Conversation.id).where(id_in(Conversation.id, wanted), clause)))
 
 
+async def visible_by_ids(session: AsyncSession, user: User, ids: Iterable[int]) -> dict[int, Conversation]:
+    """The conversations among *ids* that *user* may open, by id."""
+    wanted = set(ids)
+    if not wanted:
+        return {}
+    clause = await visible_conversations_clause(session, user)
+    rows = await session.scalars(select(Conversation).where(id_in(Conversation.id, wanted), clause))
+    return {row.id: row for row in rows}
+
+
 async def visible_ids_of_client(
     session: AsyncSession, user: User, client_id: int, project_ids: Iterable[int]
 ) -> set[int]:
