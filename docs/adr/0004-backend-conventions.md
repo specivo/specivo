@@ -158,7 +158,14 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   text of redactions, attachments, reactions). A new table or index that stores words of a message is
   emptied there or through `register_after_change`, and `test_chat_message_changes.py`, which searches every
   text column of `conv` and `public` for the deleted words, has to store something in it first. An edit
-  from a source never reaches a message with a redaction.
+  from a source never reaches a message with a redaction. The one exception is `conv.history_import_files`:
+  the export file of an open import of older history, as bytes that nobody can read through the
+  application. It is deleted in the transaction that ends the import (`history_import_rows.end`), after a
+  day at the latest, and an erasure ends the imports of its sources.
+- **Older history from a file** takes the bot's way into a chat (`ingest.store_history`), so every rule about
+  what stays out holds for it. Whoever brings the file can have written it, so it only adds messages: it
+  changes no message, account name, member or request. What the source says about such a message
+  (`message_keys.imported`) replaces it.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.

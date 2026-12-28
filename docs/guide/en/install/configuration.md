@@ -1871,6 +1871,10 @@ The block of an erased account depends on this install's `SECRET_KEY` and on the
 erased, and only a keyed hash of it stays. After a change of the key, or when the same platform is connected as a new
 source, Specivo cannot recognise the account and records it again. Ask for the erasure or set "do not record" again then.
 
+Use `block` also when somebody may later [import an old export](../integrations/chat-sources.md#import-older-history) of
+the chat. A deleted message does not come back from a file, but messages Specivo never had would be stored,
+also those from a time when the person was not recorded.
+
 ### 2. Confirm
 
 `POST /api/v1/admin/conversations/erasure-requests/{id}/confirm/` with `{"phrase": "ERASE 12"}`, the
@@ -1881,7 +1885,9 @@ nothing is erased. `details.held` names the conversations in projects you may ma
 counts all of them. Clear the hold, then confirm again.
 
 A Celery worker does the rest in the background. If it is stopped, it goes on within ten minutes. From the
-confirmation on, nothing new from the accounts is stored, and until the erasure ends no legal hold can be set on
+confirmation on, nothing new from the accounts is stored.
+[Imports of older history](../integrations/chat-sources.md#import-older-history) in chats of the same sources end, and
+their files are deleted. Until the erasure ends, no legal hold can be set on
 the conversations it is about, and nobody can map a speaker there, edit the transcript, or redact text. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
 
 ### 3. Read the report
