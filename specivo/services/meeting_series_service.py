@@ -33,9 +33,9 @@ service does the rest:
   participants, topics and speaker memory go.
 
 Writes to an existing series (update, delete, materialise) run the "on behalf of" guard, then take the
-series' row lock and check again under it that the writer (and an agent's
-person) may still open the series (``meeting_series_access.recheck_under_lock``:
-404 as for a series they may not open). They are audited (``meeting_series_*``:
+series' row lock and recheck access for the writer and an agent's person
+(``meeting_series_access.recheck_under_lock``). A hidden series returns 404.
+A visible series whose write permission was revoked returns 403. They are audited (``meeting_series_*``:
 ids, visibility and field names; never the name or title), with the principal
 (``on_behalf_of`` or ``autonomous``). Participants and topics carry the
 writer's provenance.
