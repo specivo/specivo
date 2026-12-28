@@ -5,7 +5,8 @@
 .sp-table { width: 100%; border-collapse: collapse; }
 .sp-table th { text-align: left; padding: var(--sp-space-sm) var(--sp-space-lg); font-size: var(--sp-font-size-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sp-text-muted); border-bottom: 1px solid var(--sp-border); white-space: nowrap; }
 .sp-table td { padding: var(--sp-space-md) var(--sp-space-lg); font-size: var(--sp-font-size-sm); border-bottom: 1px solid var(--sp-border); vertical-align: middle; }
-.sp-table tr:last-child td { border-bottom: none; }
+.sp-table tr:last-child td,
+.sp-table tbody tr:last-child th { border-bottom: none; }
 .sp-table tr:hover { background: var(--sp-bg-input); }
 
 @media (max-width: 640px) {
