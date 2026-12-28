@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, func, select, text, update
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
 from specivo.conversations import ports
@@ -24,6 +25,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.services import acting_principal, project_purge
+from specivo.services.api_key_service import ApiKeyService
 from specivo.services.passage_link_rules import link_conversation
 from specivo.testing.factories.project import ProjectFactory
 from specivo.testing.factories.user import AdminUserFactory
@@ -235,6 +237,74 @@ async def test_a_write_checks_membership_and_permission_again_under_the_lock(
             await service.delete(db_session, row, actor)
     after = (await call(client, world, "author", "GET", chat(world, 1))).json()
     assert (after["title"], after["members"]) == (made["title"], made["members"])
+
+
+@pytest.mark.serial
+@pytest.mark.parametrize(
+    ("status", "demote", "by_key", "allowed"),
+    [
+        ("active", True, False, False),
+        ("locked", False, False, False),
+        ("deactivated", False, True, False),
+        ("locked", False, True, True),
+    ],
+    ids=["admin-demoted", "session-locked", "key-deactivated", "key-locked"],
+)
+async def test_chat_write_rechecks_account_changes_committed_while_waiting(
+    db_engine: AsyncEngine, status: str, demote: bool, by_key: bool, allowed: bool
+) -> None:
+    make = async_sessionmaker(db_engine, expire_on_commit=False)
+    project = ProjectFactory.build(modules=("conversations",))
+    admin = AdminUserFactory.build()
+    async with make.begin() as setup:
+        setup.add_all((project, admin))
+        await setup.flush()
+        row = await conversations.create(setup, kind="chat", project_id=project.id, title="Original title")
+        key, _ = await ApiKeyService().create_key(setup, admin.id, "Chat writer")
+
+    try:
+        async with make() as writer, make() as editor:
+            await editor.get_one(Conversation, row.id, with_for_update=True)
+            account = await editor.get_one(User, admin.id)
+            account.status = status
+            account.is_admin = not demote
+            await editor.flush()
+
+            actor = await writer.get_one(User, admin.id)
+            assert actor.is_admin and actor.status == "active"
+            target = await conversations.get(writer, row.id)
+            backend = await writer.scalar(text("SELECT pg_backend_pid()"))
+            assert backend is not None
+            channel = (
+                acting_principal.bound(acting_principal.resolve(actor, key))
+                if by_key
+                else acting_principal.for_user(actor.id)
+            )
+            data = ConversationUpdate(title="Revised title", lock_version=target.lock_version)
+            with channel:
+                writing = asyncio.create_task(conversations.ConversationService().update(writer, target, data, actor))
+            try:
+                await wait_on_lock(db_engine, backend)
+                await editor.commit()
+                if allowed:
+                    assert (await asyncio.wait_for(writing, timeout=5)).title == data.title
+                    await writer.commit()
+                else:
+                    with pytest.raises(NotFoundError):
+                        await asyncio.wait_for(writing, timeout=5)
+                    await writer.rollback()
+                stored = await writer.scalar(select(Conversation.title).where(Conversation.id == row.id))
+                assert stored == (data.title if allowed else row.title)
+            finally:
+                if not writing.done():
+                    writing.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await writing
+    finally:
+        async with make.begin() as cleanup:
+            await clean_conversations(cleanup, project.id)
+            await cleanup.execute(delete(Project).where(Project.id == project.id))
+            await cleanup.execute(delete(User).where(User.id == admin.id))
 
 
 async def test_audit_rows_and_events_hold_no_words(

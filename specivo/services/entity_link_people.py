@@ -49,7 +49,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Select, false, func, literal, or_, select, true, union
+from sqlalchemy import Select, false, func, literal, select, true, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
@@ -58,6 +58,7 @@ from specivo.models.project import Project
 from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.services import private_note_access
 from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
 from specivo.services.entity_link_speakers import KIND_SPOKE_IN, SpeakerReader
 
@@ -298,7 +299,7 @@ class PeopleReader:
         self.session: AsyncSession = hubs.session
         self.user: User = hubs.user
         self._enabled: dict[str, list[int]] = {}
-        self._private_notes: list[int] | None = None
+        self._private_notes: ColumnElement[bool] | None = None
         self._entries_loaded = False
         self._entries: ColumnElement[bool] | None = None
         self._statuses: bool | None = None
@@ -338,19 +339,12 @@ class PeopleReader:
         return await describe_people(self.session, ids, statuses=await self.statuses_visible())
 
     async def _readable_notes(self) -> ColumnElement[bool]:
-        """Journals the reader may read: not private, their own, or in a project granting *View private notes*."""
+        """Journals the reader may count, with note rights loaded for the enabled projects in one batch."""
         if self._private_notes is None:
-            from specivo.services.permission_service import Permission, projects_granting
-
             ids = await self.enabled_projects(KIND_COMMENTED)
-            projects = list((await self.session.execute(select(Project).where(Project.id.in_(ids)))).scalars())
-            granted = await projects_granting(self.session, self.user, projects, Permission.VIEW_PRIVATE_NOTES)
-            self._private_notes = sorted(granted)
-        return or_(
-            Journal.is_private.is_(False),
-            Journal.user_id == self.user.id,
-            Journal.project_id.in_(self._private_notes),
-        )
+            grants = await private_note_access.grants_for_projects(self.session, self.user, ids)
+            self._private_notes = grants.clause()
+        return self._private_notes
 
     async def _readable_entries(self) -> ColumnElement[bool] | None:
         """The time entries the reader may read (``view_time_entries``); None: every one."""

@@ -90,6 +90,7 @@ from sqlalchemy import (
     values,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.constants import RESOLVE_REFS_MAX
 from specivo.core.exceptions import ValidationError
@@ -628,11 +629,12 @@ async def _comments(
         return {}
     # Decided for every project of the anchored items, private notes found or not: a hidden note costs
     # what a missing one does.
-    allowed = await _private_note_projects(session, reader, {items[r.item].home for r in refs})
+    from specivo.services.private_note_access import grants_for_projects
+
+    grants = await grants_for_projects(session, reader, {items[r.item].home for r in refs})
     entries = await _readable_entries(
         session,
-        reader,
-        allowed,
+        grants.clause(),
         on_issue={(items[r.item].id, _anchor(r)[1]) for r in refs if r.type == ISSUE},
         on_page={(items[r.item].id, _anchor(r)[1]) for r in refs if r.type == WIKI_PAGE},
     )
@@ -650,17 +652,12 @@ async def _comments(
 
 async def _readable_entries(
     session: AsyncSession,
-    reader: User,
-    allowed: set[int],
+    readable: ColumnElement[bool],
     *,
     on_issue: set[tuple[int, int]],
     on_page: set[tuple[int, int]],
 ) -> _Entries:
-    """The journal entries of ``(issue id, sequence)`` and ``(page id, sequence)`` pairs that *reader* may read.
-
-    One statement for the entries; a private note needs *View private notes*
-    in its project (*allowed*) or to be the reader's own, as on the issue page.
-    """
+    """The readable journal entries keyed by the parent item and sequence, in one statement."""
     conditions = [
         tuple_(column, Journal.sequence).in_(sorted(pairs))
         for column, pairs in ((Journal.issue_id, on_issue), (Journal.wiki_page_id, on_page))
@@ -674,27 +671,14 @@ async def _readable_entries(
                 Journal.sequence,
                 Journal.id,
                 func.coalesce(Journal.edited_at, Journal.created_at).label("at"),
-                Journal.project_id,
-                (Journal.is_private & (Journal.user_id != reader.id)).label("others_private"),
-            ).where(or_(*conditions))
+            ).where(or_(*conditions), readable)
         )
     ).all()
     entries: _Entries = {}
     for row in rows:
-        if not row.others_private or row.project_id in allowed:
-            key = (ISSUE, row.issue_id) if row.issue_id is not None else (WIKI_PAGE, row.wiki_page_id)
-            entries[(*key, row.sequence)] = (row.id, row.at)
+        key = (ISSUE, row.issue_id) if row.issue_id is not None else (WIKI_PAGE, row.wiki_page_id)
+        entries[(*key, row.sequence)] = (row.id, row.at)
     return entries
-
-
-async def _private_note_projects(session: AsyncSession, reader: User, project_ids: set[int]) -> set[int]:
-    """The projects of *project_ids* in which *reader* may read every private note."""
-    from specivo.services.permission_service import Permission, projects_granting
-
-    if not project_ids:
-        return set()
-    projects = (await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars()
-    return await projects_granting(session, reader, list(projects), Permission.VIEW_PRIVATE_NOTES)
 
 
 async def _passages(session: AsyncSession, refs: list[ItemRef], items: dict[ItemRef, _Found]) -> dict[ItemRef, _Found]:
