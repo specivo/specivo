@@ -22,6 +22,8 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.api_key_scope import admin_reaches, is_global_admin
+from specivo.services.entity_link_clients import frontier_client_edges
+from specivo.services.entity_link_conversations import ConversationEdges, frontier_conversation_edges
 from specivo.services.entity_link_decisions import DecisionEdges, frontier_decision_edges
 from specivo.services.entity_link_kinds import KIND_SIMILAR
 from specivo.services.entity_link_meetings import (
@@ -69,14 +71,17 @@ class GraphReader:
         self.hubs = HubReader(session, user)
         self.decisions = DecisionEdges(self.hubs)
         self.meetings = MeetingEdges(self.decisions)
+        self.conversations = ConversationEdges(self.decisions)
 
     async def batched_edges(
         self, frontier: Sequence[NodeKey], direction: str, kinds: frozenset[str], cap: int
     ) -> list[_RawEdge]:
-        """The edges read in batches for a whole frontier: people, decisions and meetings."""
+        """The edges read in batches for a whole frontier: people, clients, decisions, meetings and chats."""
         edges = await frontier_people_edges(self.hubs, frontier, direction, kinds, cap)
+        edges.extend(await frontier_client_edges(self.hubs, frontier, direction, kinds, cap))
         edges.extend(await frontier_decision_edges(self.decisions, frontier, direction, kinds, cap))
         edges.extend(await frontier_meeting_edges(self.meetings, frontier, direction, kinds, cap))
+        edges.extend(await frontier_conversation_edges(self.conversations, frontier, kinds, cap))
         return edges
 
     async def filter(self, edges: list[_RawEdge]) -> list[_RawEdge]:

@@ -9,7 +9,7 @@ answer says:
   else (issues: ``IssueService.visible_issues_clause``; wiki pages:
   ``view_wiki`` with the wiki module on; meetings:
   ``meeting_visibility.visible_meetings_clause``, which binds an agent to the
-  person it works for; a comment anchor also needs the note to be readable,
+  person it works for; chats: ``conversations.access``, likewise; a comment anchor also needs the note to be readable,
   a passage anchor the passage to exist; decisions: ``view_issues`` or
   ``view_wiki`` in their project, ``decision_access``; attachments, commits
   and pull requests through the item they belong to, see below);
@@ -106,6 +106,7 @@ from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, It
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
+    CONVERSATION,
     DECISION,
     ISSUE,
     MEETING,
@@ -150,11 +151,12 @@ class _Found:
     """A visible item: its ref now, its page, when it last changed, and what its anchors are read by."""
 
     ref: ItemRef
-    url: str
+    # None for an item without a page (a chat).
+    url: str | None
     # None for an item with no change time of its own (a commit SHA known only from issue metadata).
     updated_at: datetime | None
     id: int
-    # Issues and pages: the project (private notes); meetings: the conversation (passages).
+    # Issues and pages: the project (private notes); meetings and chats: the conversation (passages).
     home: int
 
 
@@ -682,23 +684,46 @@ async def _readable_entries(
 
 
 async def _passages(session: AsyncSession, refs: list[ItemRef], items: dict[ItemRef, _Found]) -> dict[ItemRef, _Found]:
-    """Passage anchors (``meeting:ACME/12#p41``) of meetings the reader may open: the passage exists."""
+    """Passage anchors (``meeting:ACME/12#p41``, ``chat:ACME/7#p34``) of what the reader may open: it exists."""
     from specivo.conversations import api as conversations
 
     if not refs:
         return {}
-    times = await conversations.passage_times_by_number(
-        session,
-        conversations.KIND_MEETING,
-        [(items[r.item].home, _anchor(r)[1]) for r in refs],
-    )
+    times: dict[tuple[int, int], datetime] = {}
+    for node_type, kind in ((MEETING, conversations.KIND_MEETING), (CONVERSATION, conversations.KIND_CHAT)):
+        wanted = [(items[ref.item].home, _anchor(ref)[1]) for ref in refs if ref.type == node_type]
+        times |= await conversations.passage_times_by_number(session, kind, wanted)
     out: dict[ItemRef, _Found] = {}
     for ref in refs:
         item = items[ref.item]
         number = _anchor(ref)[1]
         if (item.home, number) in times:
             current = ItemRef(item.ref.type, item.ref.project_key, item.ref.key, ref.anchor)
-            out[ref] = _Found(current, f"{item.url}#p{number}", times[(item.home, number)], item.id, item.home)
+            url = f"{item.url}#p{number}" if item.url is not None else None
+            out[ref] = _Found(current, url, times[(item.home, number)], item.id, item.home)
+    return out
+
+
+async def _conversations(
+    session: AsyncSession, reader: User, refs: list[ItemRef], keys: dict[str, KeyedProject]
+) -> dict[ItemRef, _Found]:
+    """Chats by project and number that the reader (and the person an agent works for) may open.
+
+    A chat changes with its messages: ``updated_at`` is its latest message, or the latest edit of one.
+    """
+    from specivo.conversations import api as conversations
+
+    asked = {ref: (keys.get(str(ref.project_key), _NO_PROJECT), ref.key) for ref in refs}
+    pairs = {(project.id, number) for project, number in asked.values()}
+    found = await conversations.chat_graph.visible_by_number(session, reader, pairs)
+    edits = await conversations.transcript_changed_at(
+        session, conversations.KIND_CHAT, {chat.id for chat in found.values()}
+    )
+    out: dict[ItemRef, _Found] = {}
+    for ref, (project, number) in asked.items():
+        if (chat := found.get((project.id, number))) is not None:
+            updated_at = max(chat.last_message_at or chat.created_at, edits.get(chat.id, chat.created_at))
+            out[ref] = _Found(ItemRef(CONVERSATION, project.key, number), None, updated_at, chat.id, chat.id)
     return out
 
 
@@ -716,6 +741,7 @@ _RESOLVERS: dict[str, _Resolver] = {
     ISSUE: _issues,
     WIKI_PAGE: _wiki_pages,
     MEETING: _meetings,
+    CONVERSATION: _conversations,
     DECISION: _decisions,
     ATTACHMENT: _attachments,
     COMMIT: _commits,

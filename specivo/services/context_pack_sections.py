@@ -6,7 +6,7 @@ Section    Share Items
 specs       35 % wiki pages (needs the wiki module in the root's project)
 decisions   15 % decisions of the decision log
 issues      25 % issues (needs issue tracking in the root's project)
-passages    15 % quotes of meetings that discussed the root (``context_pack_passages``)
+passages    15 % quotes of meetings and chats about the root (``context_pack_passages``)
 glossary     5 % concepts the root mentions (curated ones always, extracted ones
                  with concept extraction on, as the link graph shows them)
 people       5 % people ranked over the neighbourhood (``who_knows.rank_people``)
@@ -32,7 +32,7 @@ from specivo.services.context_pack_excerpt import excerpt_of
 from specivo.services.context_pack_gather import Candidate
 from specivo.services.context_pack_model import PackContext, PackItem, Section, register_section
 from specivo.services.entity_link_concepts import NODE_CONCEPT
-from specivo.services.entity_link_types import DECISION, ISSUE, MEETING, WIKI_PAGE
+from specivo.services.entity_link_types import CONVERSATION, DECISION, ISSUE, MEETING, WIKI_PAGE
 
 SPECS = "specs"
 DECISIONS = "decisions"
@@ -125,7 +125,7 @@ async def collect_issues(ctx: PackContext) -> list[PackItem]:
 
 
 async def collect_passages(ctx: PackContext) -> list[PackItem]:
-    """Quotes of the meetings that discussed the root, for meetings the reader may open."""
+    """Quotes of the meetings and chats linked to the root, for those the reader may open."""
     from specivo.services.context_pack_passages import collect
 
     return await collect(ctx)
@@ -140,8 +140,8 @@ async def collect_glossary(ctx: PackContext) -> list[PackItem]:
 
 
 def neighbourhood_items(ctx: PackContext, limit: int = PEOPLE_NEIGHBOURHOOD) -> list[Any]:
-    """The root and its best *limit* linked issues, pages and meetings: whose people the people section ranks."""
-    linked = ranked(ctx, ctx.hood.of_type(ISSUE, WIKI_PAGE, MEETING))
+    """The root and its best *limit* linked issues, pages, meetings and chats: whose people the people section ranks."""
+    linked = ranked(ctx, ctx.hood.of_type(ISSUE, WIKI_PAGE, MEETING, CONVERSATION))
     return [ctx.root, *(candidate.key for _score, candidate in linked[:limit])]
 
 

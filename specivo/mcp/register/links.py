@@ -24,7 +24,9 @@ from specivo.services.entity_link_refs import MAX_REF_CHARS
 @mcp.tool(
     user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_get_links"],
-    summary=("Read links around an issue, page, decision, meeting or hub. Filter by edge or time; to= finds a path."),
+    summary=(
+        "Read links around an issue, page, decision, meeting, chat or hub. Filter by edge or time; to= finds a path."
+    ),
     params={
         "ref": "ACME-12, wiki:ACME/slug, decision:ACME/3, tag:ACME/x, version:ACME/1.2, user:login.",
         "direction": "'in' (what points here), 'out' (what it links to) or 'both'.",
@@ -46,9 +48,9 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
         Field(
             description=(
                 "An issue (ACME-12), a wiki page (wiki:ACME/<slug>), a decision (decision:ACME/<number>), a "
-                "meeting (meeting:ACME/<number>), or a structured node: tag:ACME/<name>, "
+                "meeting (meeting:ACME/<number>), a chat (chat:ACME/<number>), or a structured node: tag:ACME/<name>, "
                 "component:ACME/<value>, metadata:ACME/<key>/<value>, version:ACME/<name>, sprint:ACME/<name>, "
-                "user:<login>, or an extracted concept: concept:ACME/<name>."
+                "user:<login>, client:<key>, or an extracted concept: concept:ACME/<name>."
             )
         ),
     ],
@@ -84,7 +86,9 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
                 "Decisions: decision_link (label implemented_by, documented_in or relates), decided_in, supersedes. "
                 "Structured nodes: tagged, in_component, in_metadata, targets_version, in_sprint, assigned_to; "
                 "people (only where the project switched them on, count in label): authored, commented, edited, "
-                "logged_time. "
+                "logged_time, spoke_in, wrote_in. "
+                "Meetings and chats: discussed_in, requested_in (a chat the issue was asked for in), with quote; "
+                "clients: with_client, client_of. "
                 "Naming a structured-node kind also expands those nodes at depth 2. typed_link: a link someone "
                 "made by accepting a suggestion. similar: suggested links, only when named (or with "
                 "include_suggestions). mentions (or concept): concepts extracted by the project's AI provider "

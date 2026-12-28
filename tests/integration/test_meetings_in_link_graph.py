@@ -307,9 +307,9 @@ async def test_mcp_lines_quote_the_meeting_in_a_block_only_for_a_participant(
 
     participant = world.user("participant")
     shown = split_marked("\n".join(await _link_lines(db_session, participant, ("issue", issue.id))))
-    meetings = [line for line in shown.outside if line.startswith("Meetings: ")]
+    meetings = [line for line in shown.outside if line.startswith("Conversations: ")]
     assert len(meetings) == 1 and meeting_ref in meetings[0] and SECRET in meetings[0]
-    quotes = [b for b in shown.blocks if b.label == "meeting quotes"]
+    quotes = [b for b in shown.blocks if b.label == "conversation quotes"]
     assert len(quotes) == 1 and PHRASE in "\n".join(quotes[0].lines)
     assert all(PHRASE not in line for line in shown.outside)
 
@@ -326,7 +326,7 @@ async def test_mcp_lines_quote_the_meeting_in_a_block_only_for_a_participant(
         with acting_principal.as_account(reader):
             lines = "\n".join(await _link_lines(db_session, reader, ("issue", issue.id)))
             outs = [await _get_links(db_session, reader, ref, format=fmt) for fmt in ("json", "compact")]
-        for text in (SECRET, PHRASE, meeting_ref, "Meetings:"):
+        for text in (SECRET, PHRASE, meeting_ref, "Conversations:"):
             assert text not in lines, (who, text, lines)
         for out in outs:
             for text in (SECRET, PHRASE, meeting_ref):

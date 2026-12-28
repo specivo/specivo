@@ -39,8 +39,9 @@ class ContextPackItemOut(BaseModel):
     citation: dict[str, Any] | None = Field(
         None,
         description=(
-            "For a passage: the meeting (meeting:ACME/12), its start, the excerpt's passages (p34-p36, p40), "
-            "the first passage's speaker and time, and whether the transcript is verified"
+            "For a quote: the meeting (meeting:ACME/12) or, as conversation, the chat (chat:ACME/7), its date, "
+            "the excerpt's passages (p34-p36, p40), the first one's speaker and time, and whether the transcript "
+            "is verified (null for a chat)"
         ),
     )
 
