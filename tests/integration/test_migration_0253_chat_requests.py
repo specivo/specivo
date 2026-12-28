@@ -30,6 +30,7 @@ def _exercise(connection: Connection) -> None:
     connection.execute(insert, {"c": chat, "p": _PROJECT})
     count = text("SELECT count(*) FROM conv.requests WHERE project_id = :p")
     with Operations.context(MigrationContext.configure(connection)):
+        connection.execute(text("DROP TABLE conv.request_suggestions"))  # 0262 brings it, and goes first
         migration["downgrade"]()
         assert connection.execute(text("SELECT to_regclass('conv.requests')")).scalar_one() is None
         migration["upgrade"]()

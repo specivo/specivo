@@ -48,6 +48,7 @@ from specivo.conversations.ids import id_lower_bound, month_bounds
 from specivo.conversations.models.conversation import Conversation, MessageKey
 from specivo.conversations.models.passage import Passage, PassageRedaction, PassageRevision, PassageRevisionOriginal
 from specivo.conversations.models.request import Request
+from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.conversations.models.source import IngestBatch
 from specivo.conversations.services import erasure, excerpt_hooks, index, partitions, retention
 from specivo.conversations.services.conversation_service import announce_write
@@ -378,6 +379,12 @@ class _Run:
         return requests, keys, batches
 
     async def _forget_requests(self, conversation_ids: Sequence[int], floor: datetime) -> int:
+        """Requests, and suggestions about messages, that ended before *floor*; how many requests."""
+        await self._delete(
+            delete(RequestSuggestion).where(
+                id_in(RequestSuggestion.conversation_id, conversation_ids), RequestSuggestion.last_at < floor
+            )
+        )
         over = id_in(Request.conversation_id, conversation_ids), Request.last_at < floor
         found = await self.session.execute(select(Request.conversation_id, Request.id).where(*over))
         by_chat: dict[int, list[int]] = {}

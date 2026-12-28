@@ -32,7 +32,7 @@ from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
-from specivo.services import agent_write_guard, project_reach
+from specivo.services import agent_write_guard, project_reach, request_suggestion_settings
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
 from specivo.services.chat_request_reminders import after_settings_change
@@ -542,8 +542,10 @@ class ProjectService:
             clear_role_cache(session)
         if data.color is not None:
             project.color = data.color
-        settings_changes = build_settings_changes(data) | await _concept_extraction_changes(
-            session, project, data, actor
+        settings_changes = (
+            build_settings_changes(data)
+            | await _concept_extraction_changes(session, project, data, actor)
+            | await request_suggestion_settings.settings_change(session, project, data, actor)
         )
         if settings_changes:
             before = project.settings  # replaced by a new dict, never changed in place

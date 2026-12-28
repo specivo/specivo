@@ -24,7 +24,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, exists, or_, select
+from sqlalchemy import ColumnElement, Select, and_, exists, literal, or_, select, tuple_, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
@@ -40,6 +40,8 @@ from specivo.conversations.services.request_bursts import Message
 from specivo.conversations.services.speaker_roles import speaker_roles
 
 ORIGIN_SYSTEM = "system"
+#: The first and the last of some messages of one thread, by time.
+type Span = tuple[Message, Message]
 
 
 async def rules_of(session: AsyncSession, project_id: int) -> RequestRules:
@@ -193,15 +195,69 @@ async def said(
 
 async def messages_of(session: AsyncSession, chat: Conversation, request: Request) -> list[Message]:
     """The messages of *request* that are still there, by time: what clients wrote, and who asked, whoever that is."""
-    clients, staff = await said(
-        session,
-        chat,
-        Passage.id >= id_lower_bound(request.opened_at),
-        Passage.thread_id == request.thread_id,
-        Passage.occurred_at.between(request.opened_at, request.last_at),
+    return (await messages_by_request(session, chat, [request]))[request.id]
+
+
+async def messages_by_request(
+    session: AsyncSession, chat: Conversation, requests: Sequence[Request], *, most: int | None = None
+) -> dict[int, list[Message]]:
+    """:func:`messages_of` for several requests at once, by their ids; of the first *most* messages in each."""
+    if not requests:
+        return {}
+    within = [
+        and_(
+            Passage.id >= id_lower_bound(r.opened_at),
+            Passage.thread_id == r.thread_id,
+            Passage.occurred_at.between(r.opened_at, r.last_at),
+        )
+        for r in requests
+    ]
+    if most is None:
+        clients, staff = await said(session, chat, or_(*within))
+    else:
+        first = [_by_people(chat, span).order_by(Passage.occurred_at, Passage.number).limit(most) for span in within]
+        numbers = await session.scalars(union_all(*(select(part.subquery().c.number) for part in first)))
+        clients, staff = await said(session, chat, Passage.number.in_(set(numbers)))
+    return {r.id: _theirs(r, clients, staff) for r in requests}
+
+
+def _by_people(chat: Conversation, *where: ColumnElement[bool]) -> Select[int]:
+    """The numbers of the messages people wrote that are still there."""
+    return (
+        select(Passage.number)
+        .join(Speaker, Speaker.id == Passage.speaker_id)
+        .where(
+            Passage.kind == chat.kind,
+            Passage.conversation_id == chat.id,
+            *still_said(),
+            Speaker.is_bot.is_(False),
+            *where,
+        )
     )
-    theirs = [m for m in staff if m.speaker_id == request.requester_speaker_id]
-    return sorted((m for m in (*clients, *theirs) if request_bursts.covers(request, m)), key=lambda m: m.place)
+
+
+async def interrupted(session: AsyncSession, chat: Conversation, runs: Sequence[Sequence[Message]]) -> set[int]:
+    """The positions of those *runs* (messages of one thread, by time) with somebody else's word between them."""
+    parts = []
+    for position, run in enumerate(runs):
+        first, last = run[0], run[-1]
+        between = _by_people(
+            chat,
+            Passage.id >= id_lower_bound(first.occurred_at),
+            Passage.thread_id == first.thread_id,
+            Passage.occurred_at.between(first.occurred_at, last.occurred_at),
+            tuple_(Passage.occurred_at, Passage.number) > tuple_(literal(first.occurred_at), literal(first.number)),
+            tuple_(Passage.occurred_at, Passage.number) < tuple_(literal(last.occurred_at), literal(last.number)),
+            Passage.number.not_in([m.number for m in run]),
+        )
+        if len(run) > 1:
+            parts.append(select(literal(position)).where(between.exists()))
+    return set(await session.scalars(union_all(*parts))) if parts else set()
+
+
+def _theirs(request: Request, clients: Sequence[Message], staff: Sequence[Message]) -> list[Message]:
+    asked = [m for m in staff if m.speaker_id == request.requester_speaker_id]
+    return sorted((m for m in (*clients, *asked) if request_bursts.covers(request, m)), key=lambda m: m.place)
 
 
 async def covering(session: AsyncSession, chat: Conversation, messages: Sequence[Message]) -> list[Request]:
@@ -211,6 +267,21 @@ async def covering(session: AsyncSession, chat: Conversation, messages: Sequence
     since, until = min(m.occurred_at for m in messages), max(m.occurred_at for m in messages)
     requests = await _requests(session, chat, Request.last_at >= since, Request.opened_at <= until)
     return [r for r in requests if any(request_bursts.covers(r, m) for m in messages)]
+
+
+async def overlapping(session: AsyncSession, chat: Conversation, spans: Sequence[Span]) -> list[Request]:
+    """The requests that share time with one of *spans*, in its thread."""
+    if not spans:
+        return []
+    near = [
+        and_(
+            Request.thread_id == first.thread_id,
+            Request.last_at >= first.occurred_at,
+            Request.opened_at <= last.occurred_at,
+        )
+        for first, last in spans
+    ]
+    return await _requests(session, chat, or_(*near))
 
 
 async def _around(session: AsyncSession, chat: Conversation, since: datetime | None) -> list[Request]:

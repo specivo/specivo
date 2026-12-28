@@ -46,7 +46,9 @@ here (:func:`register_ports`).
   one waits too long
   (:mod:`~specivo.conversations.services.request_reminders`), and the excerpts of
   whole messages that link them to issues
-  (:mod:`~specivo.conversations.services.chat_excerpts`).
+  (:mod:`~specivo.conversations.services.chat_excerpts`). Suggestions about
+  them (:mod:`~specivo.conversations.services.request_suggestions`), and what a
+  model reads for one (:func:`suggestion_material`).
 - **Chats for the link graph**: the ones a reader may open, their quotes and
   who wrote in them (:mod:`~specivo.conversations.services.graph_reads`).
 - **What was said** in the chats of clients, in numbers
@@ -116,6 +118,9 @@ from specivo.conversations.models.excerpt import MAX_PARTS as EXCERPT_MAX_PARTS
 from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import ERASED_PERSON, ERASED_PLACEHOLDER, REDACTED_PLACEHOLDER
+from specivo.conversations.models.request import Request as ChatRequest
+from specivo.conversations.models.request_suggestion import RequestSuggestion
+from specivo.conversations.models.source import MODE_BACKFILL
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
     EVENT_TRANSCRIPT_IMPORT_REFUSED,
@@ -175,6 +180,7 @@ from specivo.conversations.services import (
     erasure_subject,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
     notice_texts,
+    request_suggestions,
     retention,
 )
 from specivo.conversations.services import graph_reads as chat_graph
@@ -284,6 +290,10 @@ from specivo.conversations.services.passage_reads import (
 )
 from specivo.conversations.services.passage_revisions import RevisionReader, transcript_changed_at
 from specivo.conversations.services.redaction_undo import can_undo as can_undo_redaction
+from specivo.conversations.services.request_suggestion_reads import Material as SuggestionMaterial
+from specivo.conversations.services.request_suggestion_reads import material as suggestion_material
+from specivo.conversations.services.request_suggestion_reads import request_vector
+from specivo.conversations.services.request_suggestions import Proposed as SuggestedRequest
 from specivo.conversations.services.retention import MonthPlan
 from specivo.conversations.services.retention_run import Failure as RetentionFailure
 from specivo.conversations.services.retention_run import Result as RetentionResult
@@ -427,6 +437,7 @@ __all__ = [
     "AfterIngest",
     "Audience",
     "IngestedMessage",
+    "MODE_BACKFILL",
     "SourceService",
     "create_connect_code",
     "ingest_batch_group",
@@ -563,6 +574,13 @@ __all__ = [
     "chat_request_list",
     "chat_request_report",
     "chat_requests",
+    "ChatRequest",
+    "RequestSuggestion",
+    "SuggestedRequest",
+    "SuggestionMaterial",
+    "request_suggestions",
+    "request_vector",
+    "suggestion_material",
     "RequestRules",
     "TargetRef",
     "register_deleted",

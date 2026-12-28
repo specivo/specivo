@@ -199,7 +199,8 @@ The **Concept extraction (AI)** card on the **General** tab has:
   included, is sent to this provider and to no other. The key is stored encrypted and is never
   shown again; leave the field empty to keep it (it is dropped when the URL moves to another
   server). Setting the provider needs an administrator signed in; an API key cannot change it.
-  **Remove AI provider** also switches the extraction off. Setting or removing a provider is
+  **Remove AI provider** also switches the extraction and the automatic
+  [suggestions in chats](../integrations/client-requests.md#suggestions-of-an-ai) off. Setting or removing a provider is
   recorded in the audit log. Project managers see only the provider's server, not the full URL.
 - **Extract concepts with this AI provider**: the switch. It needs a provider and the *Manage
   project* permission. The nightly runs are logged as AI usage of whoever switched it on, as long

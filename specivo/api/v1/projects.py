@@ -52,6 +52,7 @@ from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_purge import request_purge
 from specivo.services.project_service import Principal, ProjectService
 from specivo.services.provenance import agent_confirm_allowed
+from specivo.services.request_suggestion_settings import suggests_by_itself
 from specivo.services.search_impressions import project_allows as search_impressions_allowed
 from specivo.services.search_impressions import project_setting as search_impressions_setting
 from specivo.services.security_audit_service import MemberAction, SecurityAuditService
@@ -170,6 +171,7 @@ def _detail_settings(project) -> dict[str, Any]:
         "ai_usage_payer_default": project_payer_default(settings),
         "reply_by_email": project_reply_by_email(settings),
         "working_hours": working_hours(settings),
+        "conversation_suggestions_auto": suggests_by_itself(settings),
         **request_settings(settings),
     }
 
