@@ -362,6 +362,13 @@ class CorePeople:
     ) -> int:
         return (await _externals.find_or_create(session, project_id, name, actor, viewers)).id
 
+    async def users_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
+        wanted = " ".join(name.split()).lower()
+        named = or_(_collapsed(User.display_name) == wanted, func.lower(User.login) == wanted)
+        clauses = [await visible_users_clause(session, viewer) for viewer in viewers]
+        stmt = select(User.id).where(named, real_users_clause(), *(c for c in clauses if c is not None))
+        return set(await session.scalars(stmt))
+
     async def externals_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
         stmt = select(ExternalParticipant.id).where(func.lower(ExternalParticipant.name) == name.strip().lower())
         for viewer in viewers:

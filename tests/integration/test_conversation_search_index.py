@@ -237,6 +237,10 @@ async def test_every_review_step_of_a_transcript_is_followed(
     resp = await call(client, world, "author", "DELETE", f"{world.base}{number}/passages/3/")
     assert resp.status_code in (200, 204), resp.text
     assert await now() == ["We ship\nMonday.", "Priya signs.", "Done."]
+    # Without what Priya said, Alex goes on.
+    resp = await call(client, world, "author", "DELETE", f"{world.base}{number}/passages/2/")
+    assert resp.status_code in (200, 204), resp.text
+    assert await now() == ["We ship\nMonday.\nDone."]
 
 
 async def test_importing_again_replaces_the_chunks(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
@@ -341,6 +345,35 @@ async def test_what_was_stored_before_the_index_is_indexed_by_itself_once(
     versions = await db_session.scalars(select(Conversation.search_index_version).where(Conversation.id.in_(ids)))
     assert set(versions) == {SEARCH_INDEX_VERSION}
     assert await conversation_index_backfill.run(db_session) == 0
+
+
+async def test_a_conversation_that_cannot_be_indexed_stops_no_other(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await write(client, world, source, said("1", "The harbour crane"))
+    chat_row = await conversation_of(db_session, source)
+    number = await meeting_with(client, world, ("Alex", "The harbour budget"))
+    meeting = await meeting_row(db_session, world, number)
+    assert chat_row is not None and chat_row.id < meeting.id
+    first, second = chat_row.id, meeting.id
+    await db_session.execute(
+        update(Conversation).where(Conversation.id.in_([first, second])).values(search_index_version=0)
+    )
+    await db_session.commit()
+    rebuild = conversations.rebuild_search_index
+
+    async def broken(session: AsyncSession, row: Conversation) -> None:
+        if row.id == first:
+            raise ValueError("bad row")
+        await rebuild(session, row)
+
+    monkeypatch.setattr(conversation_index_backfill.conversations, "rebuild_search_index", broken)
+    with pytest.raises(RuntimeError, match="1 conversations"):
+        await conversation_index_backfill.run(db_session)
+    versions = await db_session.execute(
+        select(Conversation.id, Conversation.search_index_version).where(Conversation.id.in_([first, second]))
+    )
+    assert dict(versions.tuples().all()) == {first: 0, second: SEARCH_INDEX_VERSION}
 
 
 async def test_a_new_search_language_makes_the_words_of_conversations_again(

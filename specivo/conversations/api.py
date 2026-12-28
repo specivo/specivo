@@ -148,7 +148,6 @@ from specivo.conversations.search import by_meaning as search_by_meaning
 from specivo.conversations.search import by_words as search_by_words
 from specivo.conversations.search import details as search_hit_details
 from specivo.conversations.search import resolve as resolve_search
-from specivo.conversations.search import searchable_projects
 from specivo.conversations.services import (
     chat_accounts,
     chat_excerpts,
@@ -310,6 +309,7 @@ from specivo.conversations.services.transcript_text import (
 )
 from specivo.conversations.services.vector_store import TABLE as EMBEDDINGS_TABLE
 from specivo.conversations.services.vector_store import ChunkKey
+from specivo.conversations.services.vector_store import analyze as analyze_search_tables
 from specivo.conversations.services.vector_store import count_lacking as count_chunks_to_embed
 from specivo.conversations.services.vector_store import ensure_index as ensure_vector_index
 from specivo.conversations.services.vector_store import forget_model as forget_embedding_model
@@ -338,6 +338,7 @@ __all__ = [
     "chunks_to_embed",
     "count_chunks_to_embed",
     "ensure_vector_index",
+    "analyze_search_tables",
     "forget_embedding_model",
     "next_chunks_to_embed",
     "rebuild_search_index",
@@ -347,7 +348,6 @@ __all__ = [
     "search_by_meaning",
     "search_by_words",
     "search_hit_details",
-    "searchable_projects",
     "store_embeddings",
     "unindexed_conversations",
     "ACCESS_MEMBERS",

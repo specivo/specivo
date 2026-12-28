@@ -121,7 +121,8 @@ def parse_filters(
 
 
 def _name(value: str | None) -> str | None:
-    return ((value or "").strip()[:_NAME_MAX]) or None
+    # PostgreSQL takes no NUL in a text.
+    return (value or "").replace("\x00", "").strip()[:_NAME_MAX] or None
 
 
 def _conversation(ref: str) -> tuple[str, str, int]:
@@ -177,12 +178,12 @@ class PassageSearch:
         wanted = await cls._filters(session, kinds, filters, project_ids)
         if wanted is None:
             return None
-        projects = await conversations.searchable_projects(session, user, wanted)
-        parsed = _ParsedQuery.parse(query)
-        branches = await search_keyword.language_branches(session, parsed, sorted(projects))
-        resolved = await conversations.resolve_search(session, user, wanted) if branches else None
+        async with search_keyword.bounded(session):
+            resolved = await conversations.resolve_search(session, user, wanted)
         if resolved is None:
             return None
+        parsed = _ParsedQuery.parse(query)
+        branches = await search_keyword.language_branches(session, parsed, list(resolved.project_ids))
         languages = tuple(
             conversations.SearchLanguage(b.cfg_oid, tuple(b.project_ids) if b.project_ids is not None else None)
             for b in branches
@@ -203,9 +204,8 @@ class PassageSearch:
         if filters.conversation is not None:
             kind, key, number = filters.conversation
             project = (await resolve_project_keys(session, [key])).get(key.upper())
-            if project is None:
-                return None
-            conversation = (kind, project.id, number)
+            # No project has the id 0: an unknown key goes the way of one the reader may not see.
+            conversation = (kind, project.id if project is not None else 0, number)
         if not kinds:
             return None
         return conversations.SearchFilters(
@@ -225,8 +225,13 @@ class PassageSearch:
             found = await conversations.search_by_words(session, self._scope, self._words, _LIMITS, limit)
         return _ranked(found)
 
-    async def by_meaning(self, session: AsyncSession, query: str, limit: int) -> RankedPassages:
-        """The best *limit* passages near the query in meaning; none, and no embedder asked, without a model."""
+    async def by_meaning(
+        self, session: AsyncSession, query: str, limit: int, *, counted: bool = True
+    ) -> RankedPassages:
+        """The best *limit* passages near the query in meaning; none, and no embedder asked, without a model.
+
+        Not *counted*: the caller has no use for the counts, so none are made for their own sake.
+        """
         model, vector = await _query_vector(session, query)
         if model is None or vector is None:
             return RankedPassages([], {})
@@ -235,7 +240,7 @@ class PassageSearch:
             limits = _LIMITS
             if not await vectors.prepare_index_scan(session):
                 limits = conversations.SearchLimits(_LIMITS.candidates, _LIMITS.exact, rounds=())
-            found = await conversations.search_by_meaning(session, self._scope, meaning, limits, limit)
+            found = await conversations.search_by_meaning(session, self._scope, meaning, limits, limit, counted=counted)
         return _ranked(found)
 
     async def rows(

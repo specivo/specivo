@@ -14,8 +14,9 @@ its foreign keys inside the group.
   in use.
 - :func:`ensure`: for every kind, its list partitions and their defaults
   where missing; for each kind in use, the current UTC month and
-  :data:`MONTHS_AHEAD` more, and every month that has rows waiting in the
-  kind's default partition (a message from years ago).
+  :data:`MONTHS_AHEAD` more, every month that only some of the siblings have
+  (a table that joined the group later), and every month that has rows
+  waiting in the kind's default partition (a message from years ago).
 - :func:`drop_month`: one month of one kind, every sibling together;
   refused for a month that is not wholly in the past. Retention uses it.
 - :func:`missing_next_month`: the next month's partitions a kind in use
@@ -204,7 +205,8 @@ async def ensure(
     used = await kinds_in_use(session)
     created: dict[str, list[str]] = {}
     for kind in KINDS:
-        names = await partitioning.ensure(session, group(kind), ahead if kind in used else [], commit=commit)
+        months = sorted({*ahead, *await _incomplete_months(session, kind)}) if kind in used else []
+        names = await partitioning.ensure(session, group(kind), months, commit=commit)
         if names:
             created[kind] = names
     if await _has_source(session):
@@ -212,6 +214,13 @@ async def ensure(
         if names:
             created[BATCHES] = names
     return created
+
+
+async def _incomplete_months(session: AsyncSession, kind: str) -> list[date]:
+    """The months of *kind* that some siblings have a partition for and others lack."""
+    tables = group(kind).tables
+    children = await _children(session, [table.parent for table in tables])
+    return [usage.month for usage in _usage(kind, True, children).months if usage.month and usage.tables < len(tables)]
 
 
 async def drop_month(session: AsyncSession, kind: str, month: date, *, today: date | None = None) -> list[str]:

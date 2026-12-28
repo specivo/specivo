@@ -15,13 +15,17 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
+from datetime import timedelta
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.task_limits import raise_if_soft_limit_reached
 from specivo.models.search import EmbeddingModel
+from specivo.services import embedding_model_drop
 from specivo.services.embedding_service import EMBED_BACKFILL_BATCH, EmbeddingService, EmbeddingUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -30,6 +34,8 @@ logger = logging.getLogger(__name__)
 CHUNKS_PER_TASK = 500
 #: Seconds a task waits: messages that follow each other replace the last chunk, and only the last one is embedded.
 QUEUE_DELAY_SECONDS = 10
+#: How long a new chunk may lack its embedding before a model being built counts as incomplete.
+EXPECTED_WITHIN = timedelta(minutes=10)
 
 _service = EmbeddingService()
 
@@ -56,6 +62,18 @@ class CoreEmbeddingModels:
         _queue.extend(session, [(kind, chunk_id) for chunk_id in chunk_ids])
 
 
+class ModelGoneError(EmbeddingUnavailableError):
+    """The model was dropped, or its drop was asked, while it was embedding: its vectors are not stored."""
+
+
+async def _hold(session: AsyncSession, model: EmbeddingModel) -> None:
+    """Keep *model* from being dropped until the transaction ends (a drop locks the row before it starts)."""
+    held = select(EmbeddingModel.id).where(EmbeddingModel.id == model.id).with_for_update(read=True, key_share=True)
+    if await session.scalar(held) is None or await embedding_model_drop.is_dropping(session, model.id):
+        await session.commit()  # lets the row go; a rollback would expire the models the caller still walks
+        raise ModelGoneError(f"Embedding model {model.name} is being dropped")
+
+
 async def _embed(
     session: AsyncSession, model: EmbeddingModel, rows: Sequence[tuple[conversations.ChunkKey, str]]
 ) -> int:
@@ -69,8 +87,10 @@ async def _embed(
     ]
     if not vectors:
         raise EmbeddingUnavailableError(f"Embedding model {model.name} produced no vectors for conversations")
+    await _hold(session, model)
     if await conversations.ensure_vector_index(session, model.id, model.dimensions):
         await session.commit()
+        await _hold(session, model)
     stored = await conversations.store_embeddings(session, model.id, vectors)
     await session.commit()
     return stored
@@ -82,7 +102,8 @@ async def embed_chunks(session: AsyncSession, kind: str, chunk_ids: Sequence[uui
     for model in await _service.usable_targets(session):
         rows = await conversations.chunks_to_embed(session, model.id, kind, chunk_ids)
         if rows:
-            count += await _embed(session, model, rows)
+            with suppress(ModelGoneError):
+                count += await _embed(session, model, rows)
     return count
 
 
@@ -114,7 +135,8 @@ async def embed_missing(session: AsyncSession) -> int:
     """:func:`backfill` for every model being written that can run here."""
     count = 0
     for model in await _service.usable_targets(session):
-        count += await backfill(session, model)
+        with suppress(ModelGoneError):
+            count += await backfill(session, model)
     if count:
         logger.info("Embedded %d conversation chunks that had no vector", count)
     return count

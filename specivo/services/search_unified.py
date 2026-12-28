@@ -87,10 +87,7 @@ async def search(session: AsyncSession, user: User, request: SearchRequest) -> S
     if passages is None:
         if only_passages:
             return SearchPage([], 0, _NO_PASSAGES, window=_window_asked(request))
-        only_core = await _core_page(session, user, request, request.offset, request.limit)
-        if request.scope != "all":
-            return only_core
-        return replace(only_core, type_counts=_with_passages(only_core.type_counts))
+        return await _only_core(session, user, request)
 
     # Each side gives every row up to the end of the page: which of them are on it is known after the merge.
     needed = request.offset + request.limit
@@ -107,6 +104,16 @@ async def search(session: AsyncSession, user: User, request: SearchRequest) -> S
         core.total_is_lower_bound or found.is_lower_bound,
         conversations.SEARCH_DEFAULT_WINDOW if passages.default_window else None,
     )
+
+
+async def _only_core(session: AsyncSession, user: User, request: SearchRequest) -> SearchPage:
+    page = await _core_page(session, user, request, request.offset, request.limit)
+    if request.scope == "all":
+        return replace(page, type_counts=_with_passages(page.type_counts))
+    if request.filters is not None:
+        return page
+    # Without the passages, which were not searched, there is no count of everything.
+    return replace(page, type_counts={name: count for name, count in page.type_counts.items() if name != "all"})
 
 
 def _window_asked(request: SearchRequest) -> str | None:
@@ -165,7 +172,7 @@ async def _ranked(session: AsyncSession, passages: PassageSearch, request: Searc
         bound = ranked.is_lower_bound and request.mode == "semantic"
         return _Found({(hit.kind, hit.chunk_id): hit.score for hit in ranked.hits}, ranked.counts, bound)
     words = await passages.by_words(session, PREFETCH)
-    meaning = await passages.by_meaning(session, request.query, PREFETCH)
+    meaning = await passages.by_meaning(session, request.query, PREFETCH, counted=False)
     scores = rrf_scores(_keys(words), _keys(meaning))
     counts: dict[str, int] = {}
     for kind, _chunk_id in scores:

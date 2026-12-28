@@ -10,12 +10,13 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import Conversation, ConversationMember
+from specivo.conversations.models.passage import Speaker
 from specivo.mcp.tools import _search
 from specivo.models.client import ClientProject
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.schemas.search import SearchSourceType
-from specivo.services import acting_principal, search_unified
+from specivo.services import acting_principal, search_passages, search_unified
 from specivo.services.embedding_service import EmbeddingService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.search_passages import parse_filters
@@ -211,8 +212,62 @@ async def test_speaker_is_a_login_a_name_or_me_as_linked_now(
     [account] = await own_accounts(client, world, "author")
     assert await unlink(client, world, "author", account["id"]) in (200, 204)
     await write(client, world, source, said("3", f"{WORD} three", at=datetime.now(UTC), sender=SAM))
-    after = await refs(client, world, "author", WORD, speaker="me")
-    assert message_ref(world, number, 3) not in after
+    # What was written while the account was theirs stays theirs; what came after is not.
+    assert await refs(client, world, "author", WORD, speaker="me") == {sam}
+
+
+async def test_speaker_finds_a_mapped_label_by_the_name_that_is_shown(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await meeting_with(client, world, ("Speaker 1", WORD), ("Speaker 2", WORD))
+    listed = (await call(client, world, "author", "GET", f"{world.base}{number}/passages/")).json()["items"]
+    user = world.user("member")
+    await db_session.execute(update(Speaker).where(Speaker.id == listed[0]["speaker_id"]).values(user_id=user.id))
+    user.display_name = "Dana  Wong-Hale"
+    await db_session.commit()
+    (row,) = (await found(client, world, "author", WORD, speaker="dana wong-hale"))["items"]
+    assert (row["ref"], row["speaker"]) == (meeting(world, number, 1), user.display_name)
+
+
+async def test_a_name_with_a_nul_is_no_error(client: AsyncClient, world: World, source: dict) -> None:
+    for field in ("speaker", "client"):
+        assert await refs(client, world, "author", WORD, **{field: "a\x00b"}) == set()
+
+
+async def test_what_is_hidden_is_looked_up_like_what_does_not_exist(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same statements, and no embedding of the query: the time an answer takes tells nothing."""
+    made = await _client_of_both_chats(client, world, source, db_session)
+    await write(client, world, source, said("5", WORD, sender=SAM))
+    hidden_chat = message_ref(world, await _number(db_session, source), 1).split("#")[0]
+    # What the reader may open must not be empty, or no filter would be looked at.
+    await meeting_with(client, world, ("Alex", WORD))
+    asked: list[str] = []
+
+    async def embedded(_session: AsyncSession, query: str) -> tuple[None, None]:
+        asked.append(query)
+        return None, None
+
+    monkeypatch.setattr(search_passages, "_query_vector", embedded)
+    key = world.project.key
+
+    async def statements(who: str, **params: str) -> list[str]:
+        await found(client, world, who, WORD, mode="semantic", **params)  # fills the caches
+        with recorded_statements(db_session) as run:
+            body = await found(client, world, who, WORD, mode="semantic", **params)
+        assert (body["items"], body["total_count"]) == ([], 0)
+        return list(run)
+
+    for who, field, hidden, unknown in (
+        ("member", "speaker", "Sam Lee", "Sam Nobody"),
+        ("member", "conversation", hidden_chat, f"chat:{key}/999"),
+        ("other_member", "conversation", hidden_chat, "chat:NOPE/1"),
+        ("other_member", "client", made["key"], "nobody"),
+    ):
+        same = await statements(who, **{field: hidden}), await statements(who, **{field: unknown})
+        assert same[0] == same[1], (who, field)
+    assert asked == []
 
 
 async def test_speaker_finds_an_external_participant_by_name(

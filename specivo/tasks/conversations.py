@@ -89,17 +89,20 @@ async def _ensure_partitions_async() -> dict[str, list[str]]:
     return created
 
 
-@celery_app.task(bind=True, max_retries=1, default_retry_delay=300)
+@celery_app.task(bind=True, ignore_result=True, max_retries=1, default_retry_delay=300)
 def index_conversations(self) -> None:
     """Index the conversations that wait for it; see the module docstring."""
     from specivo.tasks.embeddings import embed_missing_conversation_chunks
 
+    failure = None
     try:
         run_async(_index_async())
     except Exception as exc:  # noqa: BLE001 - logged without its content, then retried
-        logger.warning("Indexing conversations for search failed: %s", describe_error(exc))
-        raise self.retry(exc=RuntimeError(describe_error(exc))) from None
+        failure = describe_error(exc)
+        logger.warning("Indexing conversations for search failed: %s", failure)
     embed_missing_conversation_chunks.apply_async(retry=False)
+    if failure is not None:  # outside the except block: the error itself, which can quote the text, is not chained
+        raise self.retry(exc=RuntimeError(failure))
 
 
 async def _index_async() -> int:

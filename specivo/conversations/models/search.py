@@ -27,7 +27,7 @@ import uuid
 from datetime import datetime
 
 from pgvector.sqlalchemy import HALFVEC
-from sqlalchemy import BigInteger, DateTime, ForeignKeyConstraint, Index, Integer, String, Text, text
+from sqlalchemy import BigInteger, DateTime, ForeignKeyConstraint, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -60,6 +60,8 @@ class PassageChunk(Base):
     occurred_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     occurred_to: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     start_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # When the chunk was cut, not when its words were said: a fresh one is still waiting for its embedding.
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     content: Mapped[str] = mapped_column(Text, nullable=False)
     search_vector: Mapped[str] = mapped_column(TSVECTOR, nullable=False, deferred=True)
 
@@ -81,4 +83,6 @@ class PassageEmbedding(Base):
     kind: Mapped[str] = mapped_column(String(8), primary_key=True)
     chunk_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     model_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # The chunk's, so a scan of the vector index can keep to the projects a reader may search.
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False)
     embedding = mapped_column(HALFVEC(), nullable=False)

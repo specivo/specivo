@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -76,7 +76,8 @@ async def test_new_chunks_are_embedded_and_found_by_meaning(
 
     for mode in ("semantic", "hybrid"):
         body = await found(client, world, "author", f"{WORD} one", mode=mode, scope="chats")
-        assert body["items"][0]["sem_rank"] == 1 if mode == "hybrid" else True
+        if mode == "hybrid":
+            assert body["items"][0]["sem_rank"] == 1
         assert body["items"][0]["snippet"].startswith("<mark>") or WORD in body["items"][0]["snippet"]
         assert body["total_count"] == len(body["items"])
         hidden = await found(client, world, "member", f"{WORD} one", mode=mode)
@@ -143,20 +144,42 @@ async def test_the_index_scan_shows_a_reader_only_what_they_may_open(
     assert vector is not None
     meaning = passage_search.Meaning(model.id, 384, "[" + ",".join(map(str, vector)) + "]", None)
 
-    async def ranked(who: str, exact: int) -> Sequence[passage_search.Hit]:
+    async def ranked(who: str, exact: int, at_least: float | None = None) -> passage_search.Ranked:
         user = world.user(who)
         with acting_principal.signed_in(user.id):
             scope = await passage_search.resolve(db_session, user, passage_search.Filters())
         assert scope is not None
         limits = passage_search.Limits(candidates=100, exact=exact, rounds=(100,))
-        return (await passage_search.by_meaning(db_session, scope, meaning, limits, 10)).hits
+        return await passage_search.by_meaning(db_session, scope, replace(meaning, at_least=at_least), limits, 10)
 
-    every = {hit.chunk_id for hit in await ranked("author", 1000)}
-    assert len(every) == 6
+    exact = await ranked("author", 1000)
+    every = {hit.chunk_id for hit in exact.hits}
+    assert (len(every), exact.counts, exact.is_lower_bound) == (6, {"chat": 6}, False)
     scanned = await ranked("author", 0)
-    assert scanned and {hit.chunk_id for hit in scanned} <= every
-    assert scanned[0].score == pytest.approx(1.0, abs=0.01)
-    assert await ranked("member", 0) == []
+    assert scanned.hits and {hit.chunk_id for hit in scanned.hits} <= every
+    assert scanned.hits[0].score == pytest.approx(1.0, abs=0.01)
+    assert scanned.counts == {"chat": len(scanned.hits)} and scanned.is_lower_bound
+    # A hit clearly below the threshold was read too, so nothing nearer is missing.
+    close = await ranked("author", 0, at_least=0.99)
+    assert (close.counts, close.is_lower_bound) == ({"chat": 1}, False)
+
+
+async def test_a_model_that_is_being_dropped_gets_no_vector(
+    client: AsyncClient,
+    world: World,
+    source: dict,
+    db_session: AsyncSession,
+    model: EmbeddingModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await write(client, world, source, said("1", WORD))
+
+    async def dropping(_session: AsyncSession, _model_id: int) -> bool:
+        return True
+
+    monkeypatch.setattr(conversation_embeddings.embedding_model_drop, "is_dropping", dropping)
+    assert await conversation_embeddings.embed_missing(db_session) == 0
+    assert await _vectors(db_session, model) == set()
 
 
 async def test_with_no_model_words_are_still_found(

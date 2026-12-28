@@ -134,7 +134,9 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   (`services/index.py`, called by the change hooks), and its embeddings go with it by foreign key. Core ranks
   its own content and the package ranks passages under the read rule above; `services/search_unified.py`
   merges the two ranked lists. No statement joins them. Text must leave the index in the transaction that
-  removes it: `conversations.remove_from_search`.
+  removes it: `conversations.remove_from_search`. A filter that names something the reader may not see runs
+  the statements of one that names nothing. For a reader of many conversations the search by meaning walks
+  the vector index within their projects, and its total is a lower bound unless a round saw every match.
 - **Policies.** What differs between kinds is a policy object (`policy.py`): `meeting` lives in core, `chat`
   in the package (`chat_policy.py`), since a chat owns itself.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and

@@ -49,7 +49,7 @@ from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.vector_partitions import VectorStorageError, check_dimensions
 from specivo.models.search import MODEL_ACTIVE, MODEL_BUILDING, MODEL_RETIRED, EmbeddingModel, SearchChunk
 from specivo.search import vectors
-from specivo.services import embedding_fingerprint, embedding_model_drop, embedding_model_runs
+from specivo.services import conversation_embeddings, embedding_fingerprint, embedding_model_drop, embedding_model_runs
 from specivo.services.audit_principal import principal_details
 from specivo.services.embedding_fingerprint import FilesState
 from specivo.services.embedding_model_runs import backfill_status, get_model
@@ -249,7 +249,11 @@ async def check(session: AsyncSession, model: EmbeddingModel) -> BuildCheck:
     files = await embedding_fingerprint.files_state_async(model)
     indexes = await vectors.model_indexes_valid(session, model.id)
     total = int(await session.scalar(select(func.count()).select_from(SearchChunk)) or 0)
-    missing = await chunks_missing(session, model.id) + await conversations.count_chunks_to_embed(session, model.id)
+    # A busy chat always has a chunk that waits for its embedding: only what waits longer is missing.
+    waiting = await conversations.count_chunks_to_embed(
+        session, model.id, waiting=conversation_embeddings.EXPECTED_WITHIN
+    )
+    missing = await chunks_missing(session, model.id) + waiting
     result = BuildCheck(model.id, model.state, files.value, indexes, total, missing)
     if model.state != MODEL_BUILDING:
         result.problems.append("not_building")

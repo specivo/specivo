@@ -56,7 +56,7 @@
     <div class="scope-tabs">
       {% set tc = type_counts if type_counts is defined else {} %}
       {% set tab_defs = [
-        ('all', _('All'), tc.get('all', total)),
+        ('all', _('All'), tc.get('all', total if scope == 'all' else '')),
         ('issues', _('Issues'), tc.get('issues', '')),
         ('wiki', _('Wiki'), tc.get('wiki', '')),
         ('comments', _('Comments'), tc.get('comments', '')),

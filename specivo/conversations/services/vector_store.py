@@ -102,11 +102,14 @@ async def lacking_after(
     return [((kind, chunk_id), content) for kind, chunk_id, content in rows]
 
 
-async def count_lacking(session: AsyncSession, model_id: int) -> int:
-    """How many chunks should have a vector of the model and do not."""
+async def count_lacking(session: AsyncSession, model_id: int, *, waiting: timedelta | None = None) -> int:
+    """How many chunks should have a vector of the model and do not; with *waiting*, only those cut longer ago."""
     if not enabled():
         return 0
-    return int(await session.scalar(select(func.count(PassageChunk.id)).where(_wanted(), _lacks(model_id))) or 0)
+    stmt = select(func.count(PassageChunk.id)).where(_wanted(), _lacks(model_id))
+    if waiting is not None:
+        stmt = stmt.where(PassageChunk.created_at < func.now() - waiting)
+    return int(await session.scalar(stmt) or 0)
 
 
 async def store(session: AsyncSession, model_id: int, rows: Sequence[tuple[ChunkKey, Sequence[float]]]) -> int:
@@ -118,19 +121,25 @@ async def store(session: AsyncSession, model_id: int, rows: Sequence[tuple[Chunk
     if not rows:
         return 0
     vectors = {key: list(vector) for key, vector in rows}
-    held: list[ChunkKey] = []
+    held: list[tuple[ChunkKey, int]] = []
     for kind in sorted({key[0] for key in vectors}):
-        found = await session.scalars(
-            select(PassageChunk.id)
+        found = await session.execute(
+            select(PassageChunk.id, PassageChunk.project_id)
             .where(PassageChunk.kind == kind, values_in(PassageChunk.id, [key[1] for key in vectors if key[0] == kind]))
             .order_by(PassageChunk.id)
             .with_for_update(read=True, key_share=True)
         )
-        held += [(kind, chunk_id) for chunk_id in found]
+        held += [((kind, chunk_id), project_id) for chunk_id, project_id in found]
     if held:
         values: list[dict[str, Any]] = [
-            {"kind": kind, "chunk_id": chunk_id, "model_id": model_id, "embedding": vectors[kind, chunk_id]}
-            for kind, chunk_id in held
+            {
+                "kind": key[0],
+                "chunk_id": key[1],
+                "model_id": model_id,
+                "project_id": project_id,
+                "embedding": vectors[key],
+            }
+            for key, project_id in held
         ]
         await session.execute(insert(PassageEmbedding).on_conflict_do_nothing(), values)
     return len(held)
@@ -161,3 +170,11 @@ async def forget_model(session: AsyncSession, model_id: int) -> bool:
         found |= bool(getattr(result, "rowcount", 0))
         await session.commit()
     return found
+
+
+async def analyze(session: AsyncSession) -> list[str]:
+    """Refresh the planner statistics of both search tables, which autovacuum never does for a partitioned parent."""
+    tables = [f"{SCHEMA}.passage_chunks", TABLE]
+    for table in tables:
+        await session.execute(text(f"ANALYZE {table}"))
+    return tables

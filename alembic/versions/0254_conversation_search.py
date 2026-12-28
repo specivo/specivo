@@ -12,9 +12,10 @@ Touches only schema ``conv``:
   is an id without a foreign key; the vector index of each model is made per
   partition by the application.
 - Both are partitioned like the passages, by kind and by the month in the
-  chunk's id, so a month is dropped with its search data. A kind that has a
-  partition of ``conv.passages`` gets one here, with its default partition;
-  the daily partition task makes the months.
+  chunk's id, so a month is dropped with its search data. Every partition of
+  ``conv.passages``, months included, gets its counterpart here while the
+  tables are empty: the history is indexed right after the upgrade, and
+  moving a filled month out of a default partition later locks out writers.
 - ``conv.conversations.search_index_version``: 0 for every conversation that
   exists. The worker indexes those by itself after the upgrade.
 
@@ -50,6 +51,7 @@ def _chunks() -> None:
             occurred_from TIMESTAMPTZ NOT NULL,
             occurred_to TIMESTAMPTZ NOT NULL,
             start_ms INTEGER,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             content TEXT NOT NULL,
             search_vector TSVECTOR NOT NULL,
             CONSTRAINT passage_chunks_pkey PRIMARY KEY (kind, id),
@@ -74,6 +76,7 @@ def _embeddings() -> None:
             kind VARCHAR(8) NOT NULL,
             chunk_id UUID NOT NULL,
             model_id INTEGER NOT NULL,
+            project_id INTEGER NOT NULL,
             embedding HALFVEC NOT NULL,
             CONSTRAINT passage_embeddings_pkey PRIMARY KEY (kind, chunk_id, model_id),
             CONSTRAINT fk_passage_embeddings_chunk FOREIGN KEY (kind, chunk_id)
@@ -84,12 +87,12 @@ def _embeddings() -> None:
 
 
 def _kinds() -> None:
-    """The list partition and its default for every kind the passages have one for."""
+    """The list partition, its default and its months, for every kind the passages have them for."""
     for table, key in _TABLES:
         op.execute(
             f"""
             DO $$
-            DECLARE k text;
+            DECLARE k text; m record;
             BEGIN
                 FOREACH k IN ARRAY ARRAY['meeting', 'chat', 'email'] LOOP
                     IF to_regclass('conv.passages_' || k) IS NOT NULL THEN
@@ -97,6 +100,15 @@ def _kinds() -> None:
                                        ' PARTITION BY RANGE ({key})', '{table}_' || k, k);
                         EXECUTE format('CREATE TABLE conv.%I PARTITION OF conv.%I DEFAULT',
                                        '{table}_' || k || '_default', '{table}_' || k);
+                        FOR m IN
+                            SELECT right(c.relname, 8) AS suffix, pg_get_expr(c.relpartbound, c.oid) AS bounds
+                            FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+                            WHERE i.inhparent = to_regclass('conv.passages_' || k)
+                              AND c.relname ~ '_[0-9]{{4}}_[0-9]{{2}}$'
+                        LOOP
+                            EXECUTE format('CREATE TABLE conv.%I PARTITION OF conv.%I %s',
+                                           '{table}_' || k || m.suffix, '{table}_' || k, m.bounds);
+                        END LOOP;
                     END IF;
                 END LOOP;
             END $$

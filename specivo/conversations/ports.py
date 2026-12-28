@@ -363,6 +363,13 @@ class People(Protocol):
         """The id of the project's external participant of that name the viewers see, created when there is none."""
         ...
 
+    async def users_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
+        """The users of that login or display name (any case), active or not, every one of *viewers* may list.
+
+        One statement whether there is none or none may be named.
+        """
+        ...
+
     async def externals_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
         """The external participants of that name (any case), of any project, every one of *viewers* sees."""
         ...

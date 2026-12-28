@@ -174,12 +174,14 @@ def _retried(task, work: Coroutine[Any, Any, int]) -> None:
     """Run *work*; a failure is logged without its content (a database error quotes the text) and retried."""
     from specivo.core.error_text import describe_error
 
+    failure = None
     try:
         run_async(work)
     except Exception as exc:  # noqa: BLE001 - logged without its content, then retried
-        reason = describe_error(exc)
-        logger.warning("Embedding of conversation chunks failed: %s", reason)
-        raise task.retry(exc=RuntimeError(reason)) from None
+        failure = describe_error(exc)
+        logger.warning("Embedding of conversation chunks failed: %s", failure)
+    if failure is not None:  # outside the except block: the error itself, which can quote the text, is not chained
+        raise task.retry(exc=RuntimeError(failure))
 
 
 def _consumes_embedding_queue(consumer: object) -> bool:

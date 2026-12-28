@@ -13,9 +13,9 @@ candidate. The details of a page apply the rule again.
 
 **Filters** (:class:`Filters`) are resolved once (:func:`resolve`) into ids:
 
-- ``speaker``: ``me`` (the reader, or the person an agent acts for), a login
-  the reader may name, or the name of an external participant they may see, or
-  the label the speaker has in the conversation. Who a speaker is, is read
+- ``speaker``: ``me`` (the reader, or the person an agent acts for), the login
+  or name of a user the reader may list, the name of an external participant
+  they may see, or the label the speaker has in the conversation. Who a speaker is, is read
   from ``speakers`` now, not from the index;
 - ``client``: chats of the client, in projects it is linked to now and where
   the reader sees its clients;
@@ -31,7 +31,8 @@ per kind and language, as core's keyword search does. For a chat the times
 also bound the ids, so whole months are never opened; a meeting can be
 rescheduled after its passages were stored, so only its times count. Ranking
 by meaning is exact while the reader's chunks in the window are few, else it
-walks the model's index in rounds.
+walks the model's index in rounds, within the reader's projects, and its total
+is a lower bound unless a round saw every match.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
-    tuple_,
+    true,
     union_all,
 )
 from sqlalchemy import cast as sql_cast
@@ -66,11 +67,12 @@ from sqlalchemy.orm import aliased
 from specivo.conversations import ports
 from specivo.conversations.access import acts_for_person, visible_conversations_clause
 from specivo.conversations.ids import id_lower_bound
-from specivo.conversations.models.conversation import KIND_MEETING, KINDS, Conversation
+from specivo.conversations.models.conversation import KIND_MEETING, KINDS, Conversation, Thread
 from specivo.conversations.models.passage import Speaker, normalize_label
 from specivo.conversations.models.search import PassageChunk, PassageEmbedding
 from specivo.conversations.services.chunking import TURN_MAX
 from specivo.conversations.services.speaker_names import names_of_speakers
+from specivo.core.constants import SEMANTIC_EXHAUSTED_SCORE_MARGIN
 from specivo.core.sql_ids import id_in, values_in
 from specivo.core.vector_partitions import vector_cast
 
@@ -81,6 +83,8 @@ if TYPE_CHECKING:
 DEFAULT_WINDOW = "12m"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _ALWAYS = datetime.min.replace(tzinfo=UTC)
+#: Up to so many readable conversations, a search names them instead of leaving the planner to guess.
+_FEW_CONVERSATIONS = 1000
 #: The speaker filter's word for the reader.
 ME = "me"
 
@@ -175,6 +179,10 @@ class Scope:
 
     kinds: tuple[str, ...]
     conversations: ColumnElement[bool]
+    #: The conversations themselves while they are few: the planner cannot tell from the rule how few they are.
+    conversation_ids: tuple[int, ...] | None
+    #: Projects outside which nothing is visible.
+    project_ids: tuple[int, ...]
     speaker_ids: tuple[int, ...] | None
     thread_id: int | None
     since: datetime
@@ -193,7 +201,7 @@ def _a_year_before(now: datetime) -> datetime:
     return now.replace(year=now.year - 1, day=28 if leap_day else now.day)
 
 
-async def searchable_projects(session: AsyncSession, reader: User, filters: Filters) -> set[int]:
+async def _searchable_projects(session: AsyncSession, reader: User, filters: Filters) -> set[int]:
     """The projects in whose conversations of the filters' kinds *reader* (and an agent's person) may search."""
     found: set[int] = set()
     for kind in sorted(filters.kinds):
@@ -202,8 +210,8 @@ async def searchable_projects(session: AsyncSession, reader: User, filters: Filt
     return found if filters.project_ids is None else found & filters.project_ids
 
 
-async def resolve(session: AsyncSession, reader: User, filters: Filters) -> Scope | None:
-    """*filters* as ids and clauses for *reader*; None when nothing can match."""
+async def _readable(session: AsyncSession, reader: User, filters: Filters) -> list[ColumnElement[bool]] | None:
+    """The conversations of *filters* that *reader* may open, as clauses; None for a client they may not see."""
     where = [await visible_conversations_clause(session, reader, kinds=sorted(filters.kinds))]
     if filters.project_ids is not None:
         where.append(id_in(Conversation.project_id, filters.project_ids))
@@ -215,45 +223,66 @@ async def resolve(session: AsyncSession, reader: User, filters: Filters) -> Scop
         if client is None:
             return None
         where += [Conversation.client_id == client[0], id_in(Conversation.project_id, client[1])]
-    speakers = None if filters.speaker is None else await _speakers(session, reader, filters.speaker)
-    if speakers is not None and not speakers:
+    if filters.thread_id is not None:
+        where.append(Conversation.id.in_(select(Thread.conversation_id).where(Thread.id == filters.thread_id)))
+    return where
+
+
+async def resolve(session: AsyncSession, reader: User, filters: Filters) -> Scope | None:
+    """*filters* as ids and clauses for *reader*; None when nothing can match.
+
+    What the reader may not see takes the statements of what does not exist: how long
+    the answer takes, or whether the query was embedded, tells them no more than the answer.
+    """
+    where = await _readable(session, reader, filters)
+    if where is None:
         return None
+    found = tuple(await session.scalars(select(Conversation.id).where(*where).limit(_FEW_CONVERSATIONS + 1)))
+    if not found:
+        return None
+    few = found if len(found) <= _FEW_CONVERSATIONS else None
+    if few is not None:
+        where.append(id_in(Conversation.id, few))
+    speakers = None
+    if filters.speaker is not None:
+        speakers = await _speaker_ids(session, await _named(session, reader, filters.speaker), where)
+        if not speakers:
+            return None
     default_window = filters.since is None and filters.until is None
-    since = filters.since
-    if since is None:
-        since = _a_year_before(datetime.now(UTC)) if default_window else _ALWAYS
     return Scope(
         kinds=tuple(sorted(filters.kinds)),
         conversations=and_(*where),
+        conversation_ids=few,
+        project_ids=tuple(sorted(await _searchable_projects(session, reader, filters))),
         speaker_ids=speakers,
         thread_id=filters.thread_id,
-        since=since,
+        since=_a_year_before(datetime.now(UTC)) if default_window else filters.since or _ALWAYS,
         until=filters.until,
         default_window=default_window,
     )
 
 
-async def _speakers(session: AsyncSession, reader: User, wanted: str) -> tuple[int, ...]:
-    """The speakers *wanted* names now, in any conversation: a search shows only those of conversations it may read."""
+async def _named(session: AsyncSession, reader: User, wanted: str) -> ColumnElement[bool]:
+    """The speakers *wanted* names now, for *reader*; :func:`_speaker_ids` keeps to conversations they may read."""
     wanted = wanted.strip()
     if wanted.lower() == ME:
-        return await _speaker_ids(session, Speaker.user_id == (acts_for_person(reader) or reader.id))
+        return Speaker.user_id == (acts_for_person(reader) or reader.id)
     viewers = await ports.access().viewers(session, reader)
     people = ports.people()
-    user_id = await people.find_user(session, viewers, user_id=None, login=wanted)
+    user_ids = await people.users_named(session, viewers, wanted)
     external_ids = await people.externals_named(session, viewers, wanted)
-    return await _speaker_ids(
-        session,
-        or_(
-            Speaker.label_normalized == normalize_label(wanted),
-            Speaker.user_id == user_id if user_id is not None else literal(value=False),
-            id_in(Speaker.external_participant_id, external_ids),
-        ),
+    return or_(
+        Speaker.label_normalized == normalize_label(wanted),
+        id_in(Speaker.user_id, user_ids),
+        id_in(Speaker.external_participant_id, external_ids),
     )
 
 
-async def _speaker_ids(session: AsyncSession, named: ColumnElement[bool]) -> tuple[int, ...]:
-    return tuple(await session.scalars(select(Speaker.id).where(named)))
+async def _speaker_ids(
+    session: AsyncSession, named: ColumnElement[bool], where: Sequence[ColumnElement[bool]]
+) -> tuple[int, ...]:
+    speakers = select(Speaker.id).join(Conversation, Conversation.id == Speaker.conversation_id)
+    return tuple(await session.scalars(speakers.where(named, *where)))
 
 
 # ---------------------------------------------------------------------------
@@ -262,18 +291,21 @@ async def _speaker_ids(session: AsyncSession, named: ColumnElement[bool]) -> tup
 
 
 def _in_window(scope: Scope, kind: str) -> Iterator[ColumnElement[bool]]:
-    bounded = scope.since > _ALWAYS
-    if bounded:
+    if scope.since > _ALWAYS:
         yield PassageChunk.occurred_to >= scope.since
     if scope.until is not None:
         yield PassageChunk.occurred_from < scope.until
-    if kind == KIND_MEETING:
+    yield from _in_months(scope, kind, PassageChunk.id)
+
+
+def _in_months(scope: Scope, kind: str, chunk_id: Any) -> Iterator[ColumnElement[bool]]:
+    """The window as bounds of a chat's chunk ids, which hold the time of the first message and choose partitions."""
+    if kind == KIND_MEETING:  # its ids stay when it is rescheduled
         return
-    # The id of a chat's chunk holds the time of its first message.
-    if bounded:
-        yield PassageChunk.id >= id_lower_bound(max(scope.since, _EPOCH + TURN_MAX) - TURN_MAX)
+    if scope.since > _ALWAYS:
+        yield chunk_id >= id_lower_bound(max(scope.since, _EPOCH + TURN_MAX) - TURN_MAX)
     if scope.until is not None:
-        yield PassageChunk.id <= id_lower_bound(max(scope.until, _EPOCH))
+        yield chunk_id <= id_lower_bound(max(scope.until, _EPOCH))
 
 
 def _eligible(scope: Scope, kind: str, *columns: Any) -> Select[Any]:
@@ -287,6 +319,8 @@ def _eligible(scope: Scope, kind: str, *columns: Any) -> Select[Any]:
         )
         .where(PassageChunk.kind == kind, scope.conversations, *_in_window(scope, kind))
     )
+    if scope.conversation_ids is not None:
+        stmt = stmt.where(id_in(PassageChunk.conversation_id, scope.conversation_ids))
     if scope.speaker_ids is not None:
         stmt = stmt.where(id_in(PassageChunk.speaker_id, scope.speaker_ids))
     if scope.thread_id is not None:
@@ -359,11 +393,16 @@ def _closeness(meaning: Meaning) -> ColumnElement[Any]:
     return literal_column(f"({vector_cast('near.embedding', meaning.dimensions)})").op("<=>")(vector)
 
 
-async def by_meaning(session: AsyncSession, scope: Scope, meaning: Meaning, limits: Limits, limit: int) -> Ranked:
+async def by_meaning(
+    session: AsyncSession, scope: Scope, meaning: Meaning, limits: Limits, limit: int, *, counted: bool = True
+) -> Ranked:
     """The best *limit* chunks near the query's vector, and how many are near enough.
 
     The caller prepared the transaction for scans of the vector index
     (*limits* without rounds: it cannot be scanned, every chunk is compared).
+    A scan that may have missed matches is repeated in the widest round, so
+    every page has the same hits and total; not *counted*, only while hits
+    are missing.
     """
     eligible = union_all(
         *(_eligible(scope, kind, PassageChunk.kind, PassageChunk.id) for kind in scope.kinds)
@@ -376,30 +415,27 @@ async def by_meaning(session: AsyncSession, scope: Scope, meaning: Meaning, limi
         return await _exact(session, meaning, eligible, limit)
     ranked = Ranked()
     for candidates in limits.rounds:
-        ranked = await _scan(session, scope.kinds, meaning, eligible, candidates, limit)
-        if len(ranked.hits) >= limit or not ranked.is_lower_bound:
+        ranked = await _scan(session, scope, meaning, candidates, limit)
+        if not ranked.is_lower_bound or (not counted and len(ranked.hits) >= limit):
             break
     return ranked
 
 
-def _scored(meaning: Meaning, eligible: Any) -> Select[Any]:
-    distance = _closeness(meaning)
-    chunks = select(eligible).cte("chunks").prefix_with("MATERIALIZED")
-    return (
-        select(_near.kind, _near.chunk_id, distance.label("distance"))
-        .select_from(chunks)
-        .join(
-            _near,
-            and_(_near.kind == chunks.c.kind, _near.chunk_id == chunks.c.id, _near.model_id == meaning.model_id),
-        )
-    )
-
-
 async def _exact(session: AsyncSession, meaning: Meaning, eligible: Any, limit: int) -> Ranked:
-    every = _scored(meaning, eligible).subquery("every")
-    close = select(every)
+    chunks = select(eligible).cte("chunks").prefix_with("MATERIALIZED")
+    # Each chunk's vector by its key, whatever the planner thinks of how many there are: OFFSET 0 keeps it from
+    # joining all the vectors of the model instead.
+    own = (
+        select(_closeness(meaning).label("distance"))
+        .select_from(_near)
+        .where(_near.kind == chunks.c.kind, _near.chunk_id == chunks.c.id, _near.model_id == meaning.model_id)
+        .offset(0)
+        .correlate(chunks)
+        .lateral("own")
+    )
+    close = select(chunks.c.kind, chunks.c.id.label("chunk_id"), own.c.distance).select_from(chunks.join(own, true()))
     if meaning.at_least is not None:
-        close = close.where(1 - every.c.distance >= meaning.at_least)
+        close = close.where(1 - own.c.distance >= meaning.at_least)
     scored = close.cte("scored").prefix_with("MATERIALIZED")
     stmt = select(scored.c.kind, scored.c.chunk_id, scored.c.distance, _per_kind(scored))
     rows = (await session.execute(stmt.order_by(scored.c.distance, scored.c.chunk_id).limit(limit))).all()
@@ -407,26 +443,39 @@ async def _exact(session: AsyncSession, meaning: Meaning, eligible: Any, limit: 
     return Ranked(hits, dict(rows[0][3]) if rows else {})
 
 
-async def _scan(
-    session: AsyncSession, kinds: Sequence[str], meaning: Meaning, eligible: Any, candidates: int, limit: int
-) -> Ranked:
-    """The nearest *candidates* of the whole index, then those the reader may see."""
+async def _scan(session: AsyncSession, scope: Scope, meaning: Meaning, candidates: int, limit: int) -> Ranked:
+    """The nearest *candidates* of the reader's projects and the window, then those the reader may see."""
     distance = _closeness(meaning)
     nearest = (
         select(_near.kind, _near.chunk_id, distance.label("distance"))
         # Written out: the planner matches it with the condition of the model's partial index.
-        .where(_near.model_id == literal_column(str(int(meaning.model_id))), _near.kind.in_(kinds))
+        .where(
+            _near.model_id == literal_column(str(int(meaning.model_id))),
+            id_in(_near.project_id, scope.project_ids),
+            or_(*(and_(_near.kind == kind, *_in_months(scope, kind, _near.chunk_id)) for kind in scope.kinds)),
+        )
         .order_by(distance)
         .limit(candidates)
         .cte("nearest")
         .prefix_with("MATERIALIZED")
     )
-    seen = select(nearest).where(tuple_(nearest.c.kind, nearest.c.chunk_id).in_(select(eligible.c.kind, eligible.c.id)))
-    rows = (await session.execute(seen.order_by(nearest.c.distance, nearest.c.chunk_id))).all()
+    # Joined for each kind, so the chunks are read by the candidates' keys and not all that the reader may see.
+    seen = union_all(
+        *(
+            _eligible(scope, kind, PassageChunk.kind, PassageChunk.id, nearest.c.distance).join(
+                nearest, and_(nearest.c.kind == PassageChunk.kind, nearest.c.chunk_id == PassageChunk.id)
+            )
+            for kind in scope.kinds
+        )
+    ).subquery("seen")
+    rows = (await session.execute(select(seen).order_by(seen.c.distance, seen.c.id))).all()
     hits = [Hit(kind, chunk_id, 1 - float(found)) for kind, chunk_id, found in rows]
-    near = hits if meaning.at_least is None else [hit for hit in hits if hit.score >= meaning.at_least]
-    # A hit that is seen but not near enough: everything nearer was read.
-    return Ranked(near[:limit], _counted(near), is_lower_bound=len(near) == len(hits))
+    if meaning.at_least is None:
+        return Ranked(hits[:limit], _counted(hits), is_lower_bound=True)
+    near = [hit for hit in hits if hit.score >= meaning.at_least]
+    # One seen that is clearly not near enough: everything nearer was read.
+    beyond = meaning.at_least - SEMANTIC_EXHAUSTED_SCORE_MARGIN
+    return Ranked(near[:limit], _counted(near), is_lower_bound=all(hit.score >= beyond for hit in hits))
 
 
 # ---------------------------------------------------------------------------
@@ -505,5 +554,4 @@ __all__ = [
     "by_words",
     "details",
     "resolve",
-    "searchable_projects",
 ]

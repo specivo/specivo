@@ -123,7 +123,10 @@ async def meeting_row(db: AsyncSession, world: World, number: int) -> Conversati
 async def embed_all(db: AsyncSession, rows: Sequence[PassageChunk], model_id: int, dimensions: int = 384) -> None:
     """A vector for each chunk, whatever the model would say."""
     db.add_all(
-        PassageEmbedding(kind=c.kind, chunk_id=c.id, model_id=model_id, embedding=[0.1] * dimensions) for c in rows
+        PassageEmbedding(
+            kind=c.kind, chunk_id=c.id, model_id=model_id, project_id=c.project_id, embedding=[0.1] * dimensions
+        )
+        for c in rows
     )
     await db.flush()
 
