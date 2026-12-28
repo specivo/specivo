@@ -22,15 +22,17 @@ from tests.integration.ingest_world import build_ingest_world, conversation_of, 
 from tests.integration.meeting_world import World, call
 
 MINE = "/api/v1/users/me/conversation-requests/"
-#: A year ahead of the messages' times would be overdue at once: these gaps are not.
-LONG = 2160
+#: Plain hours: every hour of every day is a working one.
+ALWAYS = {"timezone": "UTC", "weekdays": [1, 2, 3, 4, 5, 6, 7], "start": "00:00", "end": "24:00", "holidays": []}
 
 
 async def build_request_world(db: AsyncSession, prefix: str) -> World:
+    """The project's hours are :data:`ALWAYS`; a test about working hours sets its own."""
     world = await build_ingest_world(db, prefix)
     role = await db.scalar(select(Role).where(Role.name == f"{prefix} Editor"))
     assert role is not None
     role.permissions = [*role.permissions, "add_issues"]
+    world.project.settings = {**(world.project.settings or {}), "working_hours": ALWAYS}
     await db.commit()
     clear_role_cache(db)
     return world

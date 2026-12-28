@@ -14,6 +14,8 @@
   month to three ahead, and the months waiting in its default partition
   (``specivo.services.conversation_partitions``). Audited as
   ``conversation_partitions_created`` when it created any.
+- sweep_request_gaps: every five minutes, tell people of the client requests
+  that wait too long (``specivo.services.chat_request_reminders``).
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 _SWEEP_LOCK_KEY = "specivo:sweep_conversation_orphans"
 _SWEEP_LOCK_TIMEOUT = 1800  # seconds
+_GAPS_LOCK_KEY = "specivo:sweep_request_gaps"
+_GAPS_LOCK_TIMEOUT = 600  # seconds
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=300)
@@ -81,6 +85,32 @@ async def _ensure_partitions_async() -> dict[str, list[str]]:
             created = await ensure_and_audit(session, commit=True)
             await session.commit()
     return created
+
+
+@celery_app.task(max_retries=0)
+def sweep_request_gaps() -> None:
+    """Remind of the client requests that wait too long; what fails is tried again by the next run."""
+    try:
+        run_async(_sweep_gaps_async())
+    except Exception as exc:  # noqa: BLE001 - the next run is five minutes away
+        logger.warning("Request reminder sweep failed: %s", describe_error(exc))
+
+
+async def _sweep_gaps_async() -> int:
+    from specivo.services import acting_principal
+    from specivo.services.chat_request_reminders import sweep
+    from specivo.tasks._async import task_session
+
+    async with beat_lock(_GAPS_LOCK_KEY, _GAPS_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Request reminder sweep skipped: another worker holds the lock")
+            return 0
+        with acting_principal.autonomous():
+            async with task_session() as session:
+                reminded = await sweep(session)
+    if reminded:
+        logger.info("Request reminder sweep: %d requests", reminded)
+    return reminded
 
 
 @worker_ready.connect

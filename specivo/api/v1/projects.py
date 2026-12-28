@@ -37,6 +37,7 @@ from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
 from specivo.services.conversation_request_settings import in_effect as request_settings
+from specivo.services.conversation_request_settings import working_hours
 from specivo.services.cross_project_suggestions import project_opted_in
 from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
@@ -165,6 +166,7 @@ def _detail_settings(project) -> dict[str, Any]:
         "meeting_media_retention_days": retention_days(settings),
         "ai_usage_payer_default": project_payer_default(settings),
         "reply_by_email": project_reply_by_email(settings),
+        "working_hours": working_hours(settings),
         **request_settings(settings),
     }
 

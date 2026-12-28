@@ -108,6 +108,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}notifications.send_notification_email": TaskFamily.EMAIL,
     f"{_T}notifications.deliver_notification_emails": TaskFamily.EMAIL,
     f"{_T}notifications.sweep_notification_emails": TaskFamily.EMAIL,
+    f"{_T}conversations.sweep_request_gaps": TaskFamily.EMAIL,
     f"{_T}webhooks.deliver_webhook": TaskFamily.EMAIL,
     f"{_T}webhooks.sweep_webhook_deliveries": TaskFamily.EMAIL,
     f"{_T}repositories.process_repository_delivery": TaskFamily.EMAIL,

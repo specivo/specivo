@@ -90,6 +90,27 @@ async def test_admin_saves_language_and_timezone_together(admin_client: AsyncCli
     assert row is not None and row.value == "Asia/Bangkok"
 
 
+async def test_only_another_timezone_moves_the_due_times_of_requests(
+    admin_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    from specivo.services import chat_request_reminders
+
+    calls: list[object] = []
+
+    async def _count(session: AsyncSession) -> None:
+        calls.append(session)
+
+    monkeypatch.setattr(chat_request_reminders, "after_timezone_change", _count)
+    for timezone, expected in (("Asia/Bangkok", 1), ("Asia/Bangkok", 1), ("UTC", 2)):
+        resp = await admin_client.post(
+            "/admin/settings/defaults/",
+            data={"default_timezone": timezone},
+            cookies={"access_token": admin_client.state.token},
+            follow_redirects=False,
+        )
+        assert (resp.status_code, len(calls)) == (303, expected)
+
+
 async def test_admin_settings_page_renders_language_select(admin_client: AsyncClient):
     """The settings page exposes a 5-language default-language select."""
     resp = await admin_client.get(

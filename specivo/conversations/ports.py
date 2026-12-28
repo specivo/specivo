@@ -25,9 +25,9 @@ become remote; nothing else crosses.
 :class:`Targets`
     Whether an issue or a wiki page is visible to, and editable by, an actor, and how it is shown.
 :class:`ProjectFacts`
-    Key, time zone, search language and working hours of projects; a project
-    missing from the answer is gone. Also a project's rules for requests, and
-    who the instance says records its chats.
+    Key, search language and state of projects; a project missing from the
+    answer is gone. Also a project's rules for requests, with its working
+    hours, and who the instance says records its chats.
 :class:`Clients`
     The clients of a project: what a chat shows of its client, and whether an
     actor may give a chat one.
@@ -46,7 +46,7 @@ import importlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -89,13 +89,20 @@ class Candidate:
 
 @dataclass(frozen=True, slots=True)
 class ProjectFact:
-    """What conversations read of a project; ``None`` where the project sets nothing (the instance default)."""
+    """What conversations read of a project; no *search_language*: the instance's. *active*: not closed or archived."""
 
     id: int
     key: str
-    time_zone: str | None
     search_language: str | None
-    working_hours: dict[str, Any] | None
+    active: bool = True
+
+
+class Calendar(Protocol):
+    """Counts the hours somebody works (core's ``working_hours.WorkCalendar``)."""
+
+    def add(self, start: datetime, amount: timedelta) -> datetime:
+        """When *amount* of working time has passed after *start*."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +118,11 @@ class RequestRules:
     #: How long a request may wait for an answer, and, with ``requires_issue``, for an issue.
     gap: timedelta = timedelta(hours=4)
     issue_gap: timedelta = timedelta(hours=24)
+    #: What the gaps are counted in; None: plain hours.
+    calendar: Calendar | None = None
+
+    def after(self, start: datetime, gap: timedelta) -> datetime:
+        return start + gap if self.calendar is None else self.calendar.add(start, gap)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,8 +188,12 @@ class ProjectAccess(Protocol):
         """*actor*'s grant by its own roles alone, as if it acted for nobody. For audit; never a read check."""
         ...
 
-    async def audience(self, session: AsyncSession, project_id: int, kind: str) -> Audience:
+    async def audience(
+        self, session: AsyncSession, project_id: int, kind: str, permission: str | None = None
+    ) -> Audience:
         """The active accounts that may open conversations of *kind* in the project; empty with the module off.
+
+        With *permission*, the holders are those of that one instead.
 
         Regardless of any API key limit or acting principal: recipients of live events, never a read check.
         """
@@ -259,6 +275,10 @@ class People(Protocol):
         delete of the user then waits for the writer, and its own clean-up
         sees the row the writer stored (or the writer sees the user gone).
         """
+        ...
+
+    async def persons_of(self, session: AsyncSession, user_ids: Iterable[int]) -> dict[int, int]:
+        """The person each service account among *user_ids* works for; one that works for nobody is left out."""
         ...
 
     async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
@@ -462,6 +482,10 @@ class Journal(Protocol):
         the calls left out are counted in the next row. A refusal's row stays
         though the call is rolled back.
         """
+        ...
+
+    async def reminders_over(self, session: AsyncSession, conversation_id: int, request_ids: Sequence[int]) -> None:
+        """These requests of a chat wait no more: what people were told about them is done."""
         ...
 
     async def changed(

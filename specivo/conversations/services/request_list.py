@@ -14,6 +14,7 @@ from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import KIND_CHAT, Conversation
 from specivo.conversations.models.request import ANSWERED, OPEN, Request
 from specivo.conversations.schemas.request import RequestConversationOut, RequestIssueRef, RequestOut
+from specivo.conversations.services.request_bursts import waits
 from specivo.conversations.services.speaker_names import names_of_speakers
 from specivo.core.sql_ids import id_in
 
@@ -83,8 +84,8 @@ async def _overdue(session: AsyncSession, stmt: Select[Request, Conversation]) -
     projects = set(await session.scalars(stmt.with_only_columns(Request.project_id).distinct()))
     rules = await ports.facts().request_rules(session, projects)
     strict = [project_id for project_id, rule in rules.items() if rule.requires_issue]
-    waits = or_(Request.status == OPEN, and_(Request.status == ANSWERED, id_in(Request.project_id, strict)))
-    return and_(waits, Request.due_at < datetime.now(UTC))
+    waiting = or_(Request.status == OPEN, and_(Request.status == ANSWERED, id_in(Request.project_id, strict)))
+    return and_(waiting, Request.due_at < datetime.now(UTC))
 
 
 async def item_out(session: AsyncSession, reader: User, request: Request, chat: Conversation) -> RequestOut:
@@ -151,8 +152,7 @@ async def _people(session: AsyncSession, reader: User, project_id: int, requests
 
 
 def _is_overdue(request: Request, rules: ports.RequestRules, now: datetime) -> bool:
-    waits = request.status == OPEN or (request.status == ANSWERED and rules.requires_issue)
-    return waits and request.due_at < now
+    return waits(request, rules) and request.due_at < now
 
 
 def _out(request: Request, chat: Conversation, seen: _Seen, people: _People, clients: Mapping[int, Any]) -> RequestOut:

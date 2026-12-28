@@ -31,6 +31,7 @@ them.
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import Executable, case, delete, exists, func, select, update
@@ -143,7 +144,16 @@ def _unlink_requests(where: Sequence[Any]) -> Executable:
     return (
         update(Request)
         .where(*where, Request.status == LINKED)
-        .values(status=status, lock_version=Request.lock_version + 1)
+        .values(
+            status=status,
+            # The project's settings are core's to read. So an answered one is told of only when they change, and
+            # an open one not at once: a day is time to act.
+            remind_at=case(
+                (Request.answered_at.is_(None), func.greatest(Request.due_at, func.now() + timedelta(days=1))),
+                else_=None,
+            ),
+            lock_version=Request.lock_version + 1,
+        )
     )
 
 

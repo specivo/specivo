@@ -21,9 +21,8 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
   something in a project only to readers inside it), the
   candidates of speaker matching, and the external participant directory.
 - :class:`CoreTargets`: issue and wiki page visibility, edit rights and display.
-- :class:`CoreProjectFacts`: key and search language of projects (no per-project
-  time zone or working hours exist yet: ``None``, the instance default), its
-  rules for requests, and who the recording notice names.
+- :class:`CoreProjectFacts`: key, search language and state of projects, their
+  rules for requests with their working hours, and who the recording notice names.
 - :class:`CoreClients`: the clients of a project (``specivo.services.client_access``).
 - :class:`~specivo.services.conversation_journal.CoreJournal`: audit rows and
   live events of chats.
@@ -40,12 +39,13 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import NotFoundError
+from specivo.core.sql_ids import id_in
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
 from specivo.models.issue import Issue
 from specivo.models.meeting import MODULE_MEETINGS, ExternalParticipant
 from specivo.models.member import Member
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.schemas.meeting import ClientRefOut, ExternalParticipantOut, ParticipantUserOut
@@ -59,7 +59,7 @@ from specivo.services import (
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope, is_global_admin
 from specivo.services.conversation_journal import CoreJournal
-from specivo.services.conversation_request_settings import request_rules
+from specivo.services.conversation_request_settings import instance_timezone, request_rules
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
     ExternalParticipantService,
@@ -157,8 +157,11 @@ class CoreProjectAccess:
             granted &= set(scope.project_ids)
         return conversations.Grant(user.id, frozenset(granted), admin)
 
-    async def audience(self, session: AsyncSession, project_id: int, kind: str) -> conversations.Audience:
-        admins, holders = await audience(session, project_id, *_view_of(kind))
+    async def audience(
+        self, session: AsyncSession, project_id: int, kind: str, permission: str | None = None
+    ) -> conversations.Audience:
+        module, view = _view_of(kind)
+        admins, holders = await audience(session, project_id, module, Permission(permission) if permission else view)
         return conversations.Audience(frozenset(admins), frozenset(holders))
 
     async def require_write(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
@@ -248,6 +251,14 @@ class CorePeople:
             .with_for_update(read=True, key_share=True, skip_locked=not wait)
         )
         return set(rows)
+
+    async def persons_of(self, session: AsyncSession, user_ids: Iterable[int]) -> dict[int, int]:
+        rows = await session.execute(
+            select(User.id, User.works_for_id).where(
+                id_in(User.id, set(user_ids)), User.is_service_account, User.works_for_id.is_not(None)
+            )
+        )
+        return {agent: person for agent, person in rows.tuples() if person is not None}
 
     async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
         found = await session.scalar(
@@ -410,12 +421,14 @@ class CoreProjectFacts:
         ids = sorted(set(project_ids))
         if not ids:
             return {}
-        rows = await session.execute(select(Project.id, Project.key, Project.fts_language).where(Project.id.in_(ids)))
+        rows = await session.execute(
+            select(Project.id, Project.key, Project.fts_language, Project.status).where(Project.id.in_(ids))
+        )
         return {
             pid: conversations.ProjectFact(
-                id=pid, key=key, time_zone=None, search_language=language, working_hours=None
+                id=pid, key=key, search_language=language, active=status == PROJECT_STATUS_ACTIVE
             )
-            for pid, key, language in rows.all()
+            for pid, key, language, status in rows.all()
         }
 
     async def request_rules(
@@ -424,7 +437,8 @@ class CoreProjectFacts:
         ids = sorted(set(project_ids))
         rows = await session.execute(select(Project.id, Project.settings).where(Project.id.in_(ids)))
         stored: dict[int, dict[str, Any] | None] = dict(rows.tuples().all())
-        return {project_id: request_rules(stored.get(project_id)) for project_id in ids}
+        timezone = await instance_timezone(session)
+        return {project_id: request_rules(stored.get(project_id), timezone) for project_id in ids}
 
     async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:
         return await conversation_notice.read_details(session)
@@ -455,6 +469,7 @@ def install() -> None:
     # Each registers itself on import.
     from specivo.services import (  # noqa: F401
         chat_links,
+        chat_request_notifications,
         meeting_conversation,
         meeting_outcome_hooks,
         meeting_series_memory,
