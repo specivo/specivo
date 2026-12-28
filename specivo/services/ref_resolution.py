@@ -102,6 +102,7 @@ from specivo.models.meeting import Meeting
 from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage, WikiRedirect
+from specivo.services.conversation_urls import chat_url
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
 from specivo.services.entity_link_types import (
     ATTACHMENT,
@@ -151,7 +152,7 @@ class _Found:
     """A visible item: its ref now, its page, when it last changed, and what its anchors are read by."""
 
     ref: ItemRef
-    # None for an item without a page (a chat).
+    # None for an item without a page.
     url: str | None
     # None for an item with no change time of its own (a commit SHA known only from issue metadata).
     updated_at: datetime | None
@@ -723,7 +724,9 @@ async def _conversations(
     for ref, (project, number) in asked.items():
         if (chat := found.get((project.id, number))) is not None:
             updated_at = max(chat.last_message_at or chat.created_at, edits.get(chat.id, chat.created_at))
-            out[ref] = _Found(ItemRef(CONVERSATION, project.key, number), None, updated_at, chat.id, chat.id)
+            out[ref] = _Found(
+                ItemRef(CONVERSATION, project.key, number), chat_url(project.key, number), updated_at, chat.id, chat.id
+            )
     return out
 
 

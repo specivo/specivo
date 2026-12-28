@@ -28,6 +28,7 @@ from specivo.web.pages.ai_usage import router as ai_usage_pages
 from specivo.web.pages.auth import router as auth_pages
 from specivo.web.pages.calendar import router as calendar_pages
 from specivo.web.pages.calendar_feeds import router as calendar_feed_pages
+from specivo.web.pages.chat_accounts import router as chat_account_pages
 from specivo.web.pages.connected_accounts import router as connected_account_pages
 from specivo.web.pages.conversations import router as conversation_pages
 from specivo.web.pages.dashboard import router as dashboard_pages
@@ -78,6 +79,7 @@ web_router.include_router(notification_pages)
 web_router.include_router(auth_pages)
 web_router.include_router(sso_pages)
 web_router.include_router(connected_account_pages)
+web_router.include_router(chat_account_pages)
 web_router.include_router(email_change_pages)
 web_router.include_router(hermes_receiver_pages)
 web_router.include_router(calendar_feed_pages)

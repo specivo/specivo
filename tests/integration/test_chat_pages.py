@@ -267,7 +267,7 @@ async def test_hidden_text_is_gone_for_everyone_and_only_administrators_find_it_
         gone = await client.get(
             f"/projects/{world.project.key}/conversations/chat/1/?tab=history&message=8", headers=headers
         )
-        assert ("Gone soon" in gone.text) is (who == "admin"), who
+        assert "Gone soon" not in gone.text, "deleted in the app and not held: gone for good"
 
 
 # ---------------------------------------------------------------------------
