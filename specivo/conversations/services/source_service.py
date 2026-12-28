@@ -66,6 +66,7 @@ class SourceService:
 
     async def create(self, session: AsyncSession, data: SourceCreate, actor: User) -> Source:
         await self._usable_account(session, data.service_account_id, actor)
+        actor = await access.recheck_instance_admin(session, actor)
         source = Source(
             kind=data.kind,
             name=data.name,

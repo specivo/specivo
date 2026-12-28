@@ -294,9 +294,10 @@ async def guard(
 
 
 async def recheck_instance_admin(session: AsyncSession, actor: User) -> User:
-    """Confirm instance-wide administration from the current account after taking a write's locks."""
+    """Confirm instance-wide administration, of an agent's person too, after taking a write's locks."""
     core = ports.access()
     actor = await core.refresh_write_actor(session, actor)
+    await core.require_person(session, actor)
     if not core.is_instance_admin(actor):
         raise PermissionDeniedError(_("Admin access required"))
     return actor

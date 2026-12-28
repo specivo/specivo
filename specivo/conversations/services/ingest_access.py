@@ -120,12 +120,15 @@ async def find_chat(session: AsyncSession, source: Source, external_chat_id: str
 async def refresh_source_writer(
     session: AsyncSession, source: Source, actor: User, conversation: Conversation | None = None
 ) -> User:
-    """Reload a bot after a write waits for a source, chat or code lock."""
+    """Reload a bot, and the person it works for, after a write waits for a source, chat or code lock."""
+    core = ports.access()
     try:
-        return await ports.access().refresh_write_actor(session, actor)
+        actor = await core.refresh_write_actor(session, actor)
     except NotFoundError:
         await refused(session, source.id, actor, CODE_NOT_PERMITTED, conversation)
         raise
+    await core.require_person(session, actor)
+    return actor
 
 
 async def require_ingest(

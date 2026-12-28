@@ -300,6 +300,40 @@ async def test_source_update_rechecks_the_administrator(
     assert row.name == source["name"] and row.lock_version == source["lock_version"]
 
 
+@pytest.mark.parametrize("change", [{"is_admin": False}, {"status": "deactivated"}], ids=["demoted", "deactivated"])
+async def test_source_update_rechecks_the_person_of_an_agent(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, str | bool],
+) -> None:
+    source = await create_source(client, world)
+    person = world.user("author")
+    person.is_admin = world.user("bot_for_author").is_admin = True
+    await db_session.commit()
+    person_id = person.id
+    path, version = f"{SOURCES}{source['id']}/", source["lock_version"]
+    allowed = await call(
+        client, world, "bot_for_author", "PATCH", path, json={"name": "By the agent", "lock_version": version}
+    )
+    assert allowed.status_code == 200, allowed.text
+    scalar = AsyncSession.scalar
+
+    async def lock_then_change(session, statement, *args, **kwargs):
+        result = await scalar(session, statement, *args, **kwargs)
+        if isinstance(result, Source) and statement._for_update_arg is not None:
+            await _changed_while_waiting(session, person_id, **change)
+        return result
+
+    monkeypatch.setattr(AsyncSession, "scalar", lock_then_change)
+    body = {"name": "Changed source", "lock_version": allowed.json()["lock_version"]}
+    response = await call(client, world, "bot_for_author", "PATCH", path, json=body)
+    assert response.status_code == 403, response.text
+    row = await db_session.get_one(Source, source["id"], populate_existing=True)
+    assert row.name == "By the agent"
+
+
 async def test_create_chat_refusal_names_creation(
     client: AsyncClient,
     world: World,
