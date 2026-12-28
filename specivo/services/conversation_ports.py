@@ -32,7 +32,6 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import exists, func, or_, select
@@ -141,10 +140,7 @@ class CoreProjectAccess:
         return grants
 
     async def own_grant(self, session: AsyncSession, actor: User, kind: str) -> conversations.Grant:
-        principal = acting_principal.principal_for(actor.id)
-        if principal is not None and principal.acts_for_someone_else:
-            principal = replace(principal, on_behalf_of_id=None, autonomous=True)
-        with acting_principal.bound(principal):
+        with acting_principal.for_refusal_audit(actor):
             return await self._grant(session, actor, *_view_of(kind))
 
     async def _grant(
