@@ -162,7 +162,7 @@
           <div class="header-user-avatar" style="width:36px;height:36px;font-size:13px;{% if user.avatar_url %}background-image:url('{{ user.avatar_url }}');background-size:cover;background-position:center;color:transparent;{% elif user.preferences.avatar_color|default('') %}background:{{ user.preferences.avatar_color }};{% endif %}">{{ user.login[:2] | upper }}</div>
           <div>
             <div class="user-dropdown-name">{{ user.display_name or user.login }}</div>
-            <div class="user-dropdown-email">{{ user.email }}</div>
+            <div class="user-dropdown-email"><bdi>{{ user.email | readable_email }}</bdi></div>
           </div>
         </div>
         <div class="user-dropdown-divider"></div>

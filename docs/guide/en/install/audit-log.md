@@ -550,6 +550,11 @@ A request refused because the caller may not open the meeting, or the meeting ha
 writes neither event. An agent refused only because the person it works for may not open the
 meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
 
+A meeting write refused only because the person an agent works for cannot view the meeting
+also records a throttled `on_behalf_of_refused` event. This covers the case where the person
+lacks `view_meetings` in the project. The row carries the project, the requested permission,
+and the actor, API key and person IDs. The meeting and its contents stay private.
+
 While the cache server (Valkey) is unreachable, Specivo cannot tell repeated requests apart across
 its workers. Each worker then keeps the hour of `meeting_media_played` itself: at most one row per
 worker, account, API key, recording, address and hour, and never none. Download rows follow the

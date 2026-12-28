@@ -12,6 +12,7 @@ from specivo.core.email_address import (
     email_lookup_key,
     email_matches,
     email_taken_by,
+    readable_email,
     same_address,
     same_stored_address,
     stored_email,
@@ -136,3 +137,19 @@ def test_address_spellings_add_the_u_label_form_only_for_a_labels() -> None:
     assert address_spellings("kate@xn--bcher-kva.example") == ("kate@xn--bcher-kva.example", "kate@b\u00fccher.example")
     assert address_spellings("kate@example.com") == ("kate@example.com",)
     assert address_spellings("kate@xn--zz.example") == ("kate@xn--zz.example",)
+
+
+@pytest.mark.parametrize(
+    ("stored", "display"),
+    [
+        ("Team+tag@xn--bcher-kva.example", "Team+tag@bücher.example"),
+        ('"a@b"@xn--bcher-kva.example', '"a@b"@bücher.example'),
+        ("user@xn--bcher-kva.xn--", "user@xn--bcher-kva.xn--"),
+        ("user@xn--.example", "user@xn--.example"),
+        ("Team@bücher.example", "Team@bücher.example"),
+        ("Team@example.com", "Team@example.com"),
+        ("@xn--bcher-kva.example", "@xn--bcher-kva.example"),
+    ],
+)
+def test_readable_email_decodes_only_valid_domains(stored: str, display: str) -> None:
+    assert readable_email(stored) == display

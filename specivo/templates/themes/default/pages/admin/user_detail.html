@@ -83,7 +83,11 @@
     </div>
     <div class="sp-info-row">
       <span class="sp-info-label">{% trans %}Email{% endtrans %}</span>
-      <span class="sp-info-value" x-text="targetUser.email"></span>
+      <span class="sp-info-value" style="overflow-wrap: anywhere;">
+        {% set display_email = target_user.email | readable_email %}
+        <bdi>{{ display_email }}</bdi>
+        {% if display_email != target_user.email %}<br><small><bdi>{{ target_user.email }}</bdi></small>{% endif %}
+      </span>
     </div>
     {% if not target_user.is_system %}
     <form method="post" action="{{ base }}/admin/users/{{ target_user.id }}/email/" class="sp-admin-email-form" style="display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); align-items: flex-end; margin: var(--sp-space-sm) 0 var(--sp-space-md);">
@@ -282,7 +286,10 @@
             {% if not identity.provider_enabled %}<span class="sp-badge-warning">{% trans %}Disabled{% endtrans %}</span>{% endif %}
           </div>
           <div class="sp-connected-meta">
-            {% if identity.email_at_last_login %}<span>{{ identity.email_at_last_login }}</span>{% endif %}
+            {% if identity.email_at_last_login %}{% set display_email = identity.email_at_last_login | readable_email %}
+            <span style="overflow-wrap: anywhere;"><bdi>{{ display_email }}</bdi>
+              {% if display_email != identity.email_at_last_login %}<br><small><bdi>{{ identity.email_at_last_login }}</bdi></small>{% endif %}
+            </span>{% endif %}
             <span>{% trans %}Linked by{% endtrans %}: {{ identity.linked_via }}</span>
             <span>{% trans %}Connected{% endtrans %}: {{ identity.linked_at | localtime(user.timezone) if identity.linked_at else '-' }}</span>
             <span>{% trans %}Last sign-in{% endtrans %}: {{ identity.last_login_at | localtime(user.timezone) if identity.last_login_at else _('Never') }}</span>
