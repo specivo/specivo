@@ -73,16 +73,16 @@ async def test_every_page_matches_a_slice_of_the_whole_list(
     db_session: AsyncSession, feed: dict, include_private: bool, per_page: int
 ) -> None:
     issue, reader = feed["issue"], feed["reader"]
-    everything = await _svc.list_for_issue(db_session, issue.id, include_private, own_private_of=reader.id)
+    reader.is_admin = include_private
+    everything = await _svc.list_for_issue(db_session, issue, reader)
     total_pages = max(1, -(-len(everything) // per_page))
     for page in range(1, total_pages + 1):
         got = await _svc.page_for_issue(
             db_session,
-            issue.id,
+            issue,
+            reader,
             per_page=per_page,
             page=page,
-            include_private=include_private,
-            own_private_of=reader.id,
         )
         assert [j.id for j in got.journals] == [j.id for j in everything[(page - 1) * per_page : page * per_page]]
         assert (got.total, got.page, got.total_pages) == (len(everything), page, total_pages)
@@ -92,19 +92,18 @@ async def test_every_page_matches_a_slice_of_the_whole_list(
 @pytest.mark.parametrize("page", [None, 99])
 async def test_no_page_or_one_past_the_end_is_the_last_page(db_session: AsyncSession, feed: dict, page) -> None:
     issue, reader = feed["issue"], feed["reader"]
-    everything = await _svc.list_for_issue(db_session, issue.id, True, own_private_of=reader.id)
-    got = await _svc.page_for_issue(
-        db_session, issue.id, per_page=10, page=page, include_private=True, own_private_of=reader.id
-    )
+    reader.is_admin = True
+    everything = await _svc.list_for_issue(db_session, issue, reader)
+    got = await _svc.page_for_issue(db_session, issue, reader, per_page=10, page=page)
     assert [j.id for j in got.journals] == [j.id for j in everything[20:]]
     assert (got.total, got.page, got.total_pages) == (23, 3, 3)
 
 
 async def test_details_and_authors_are_loaded(db_session: AsyncSession, feed: dict) -> None:
-    got = await _svc.page_for_issue(db_session, feed["issue"].id, per_page=10)
+    got = await _svc.page_for_issue(db_session, feed["issue"], feed["reader"], per_page=10)
     assert all(j.user is not None and j.details == [] for j in got.journals)
 
 
 async def test_an_issue_without_journals(db_session: AsyncSession, feed: dict) -> None:
-    got = await _svc.page_for_issue(db_session, feed["empty"].id, per_page=10)
+    got = await _svc.page_for_issue(db_session, feed["empty"], feed["reader"], per_page=10)
     assert (got.journals, got.total, got.page, got.total_pages, got.newest_at) == ([], 0, 1, 1, None)

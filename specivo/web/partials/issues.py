@@ -232,12 +232,7 @@ async def issue_attachments_partial(
 
     # The files of the issue's comments are listed too, each labelled with its
     # comment: those the reader may open (no private note's, unless admin).
-    journals = await _journal_svc.list_for_issue(
-        db,
-        issue.id,
-        include_private=await _journal_svc.can_view_private_notes(db, user, issue.project_id),
-        own_private_of=user.id,
-    )
+    journals = await _journal_svc.list_for_issue(db, issue, user)
     sequence_of = {j.id: j.sequence for j in journals}
     comment_files = await _attachment_svc.comment_attachments(db, journals, user)
     if comment_files:

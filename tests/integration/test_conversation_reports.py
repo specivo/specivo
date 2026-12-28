@@ -77,7 +77,14 @@ async def _issue(db: AsyncSession, world: World, name: str, chat: Conversation |
 
 
 async def _entry(
-    db: AsyncSession, world: World, name: str, at: datetime = IN_WINDOW, *, field: str = "", **fields: object
+    db: AsyncSession,
+    world: World,
+    name: str,
+    at: datetime = IN_WINDOW,
+    *,
+    field: str = "",
+    author: str = "manager",
+    **fields: object,
 ) -> None:
     """A history entry of the issue: a change of *field*, a comment (``notes``), or both."""
     issue = world.issues[name]
@@ -85,7 +92,7 @@ async def _entry(
     entry = Journal(
         issue_id=issue.id,
         project_id=issue.project_id,
-        user_id=world.user("manager").id,
+        user_id=world.user(author).id,
         sequence=sequence,
         created_at=at,
         **fields,
@@ -263,6 +270,42 @@ async def test_an_agent_gets_its_persons_report(client: AsyncClient, db_session:
     with acting_principal.bound(acting_principal.ActingPrincipal(actor_id=agent.id, autonomous=True)):
         assert set(await _activity(db_session, world, "agent")) == {"Harbour Lines", "Orchard Foods"}
         assert (await _requests(db_session, world, "agent")).total.open == 2
+
+
+async def test_client_activity_counts_only_the_agents_private_notes_its_person_may_read(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await make_client(client, world, "Harbour Lines", projects=of(world, dedicated=True))
+    await _issue(db_session, world, "gate")
+    agent, person = world.user("agent"), world.user("member")
+    await _entry(db_session, world, "gate", author="agent", notes="Public update")
+    await _entry(
+        db_session,
+        world,
+        "gate",
+        author="agent",
+        notes="For current person",
+        on_behalf_of_id=person.id,
+        is_private=True,
+    )
+    await _entry(
+        db_session,
+        world,
+        "gate",
+        author="agent",
+        notes="For previous person",
+        on_behalf_of_id=world.user("author").id,
+        is_private=True,
+    )
+    await _entry(db_session, world, "gate", author="agent", notes="Autonomous note", is_private=True)
+
+    async def counts() -> int:
+        return (await _activity(db_session, world, "agent"))["Harbour Lines"].comments
+
+    with acting_principal.as_account(agent):
+        assert await counts() == 1
+    with acting_principal.bound(acting_principal.ActingPrincipal(actor_id=agent.id, autonomous=True)):
+        assert await counts() == 4
 
 
 async def test_many_clients_take_no_more_statements(
