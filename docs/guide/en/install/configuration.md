@@ -1848,6 +1848,11 @@ messages in each, and a `confirm_phrase`. Look at these before you go on:
 - `connected_accounts` and `connected_participants` belong to what you picked, because somebody mapped them to
   each other, but **they are not erased**. If they are the same person, ask for a new preview that names them too.
 - `kept_speakers` counts speakers that stay, because they are mapped to a user or to somebody you did not pick.
+- `unmapped_speakers` counts the speakers of a meeting that nobody mapped, such as "Speaker 2". What they said is
+  **not** erased. If one of them is this person, [map the speaker](../projects/meetings.md) first. Meetings that only list the
+  person as an attendee are shown too, for this reason.
+- `merged_in` counts passages of somebody else that were merged into a passage of this person. Those words are erased
+  with it.
 - `legal_hold` on a conversation means that the erasure will be refused.
 
 With `block`, Specivo also stores nothing that the accounts send later: such messages are answered
@@ -1865,8 +1870,8 @@ nothing is erased. `details.held` names the conversations in projects you may ma
 counts all of them. Clear the hold, then confirm again.
 
 A Celery worker does the rest in the background. If it is stopped, it goes on within ten minutes. From the
-confirmation on, nothing new from the accounts is stored, and no legal hold can be set on a
-conversation until the erasure has finished with it.
+confirmation on, nothing new from the accounts is stored, and until the erasure ends no legal hold can be set on
+the conversations it is about. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
 
 ### 3. Read the report
 
@@ -1874,15 +1879,24 @@ conversation until the erasure has finished with it.
 the counts, and for each conversation what a person should still look at. It holds no names and no text.
 
 - `copies` lists issues, decisions and meetings that may repeat the person's words. `replaced` means that
-  copies were found and replaced by `[erased]`. `check` means that none were found: somebody should read
-  it, because it may say the same in other words.
+  copies were found and replaced by `[erased]`. `check` means that none were found, also because the message was
+  deleted long ago and nobody knows its words any more. Somebody should read both: half a sentence, a short answer or
+  a paraphrase is not found.
 - `merged_into` lists transcript passages of other people that the person's words were merged into. They are not
   changed, so edit them by hand.
 - `has_recording` marks a meeting whose recording may hold the person's voice. Specivo cannot cut one voice out, so
-  the recording stays. Delete it by hand if you have to.
+  the recording stays. From the confirmation on, only administrators signed in with a browser can play or download it, as
+  for a meeting with [redacted text](../projects/meeting-review.md#redacted-text), and it is not sent to the speech service any
+  more. Delete it by hand if you have to.
+- In `counts`, `kept_speakers`, `connected_accounts` and `connected_participants` say how much of what the preview showed
+  was left alone; `unmapped_speakers` and `merged_in` are as in the preview.
+
+No transcript can be imported any more into a meeting named in a report, by anyone, because the file would bring the words
+back. A speech transcript that was waiting to be imported there is deleted.
 
 `failed` keeps the accounts blocked. Find the reason in `error` and in the log of the workers, then
-confirm the same request again.
+confirm the same request again. An administrator can also lift the block with the
+[preferences call](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded).
 
 ### What is erased and what is not
 
@@ -1895,15 +1909,22 @@ confirm the same request again.
 
 **Not erased:**
 
-- what other people wrote about the person, and words of theirs that somebody paraphrased;
+- what other people wrote about the person, and words of theirs that somebody paraphrased. That includes the title and
+  the location of a meeting, custom fields of issues and the glossary's descriptions;
 - copies in wiki pages, in files, in e-mails that were sent, and at the receivers of webhooks;
-- short answers such as "Yes" inside a longer sentence, because the same words can be anybody's;
+- short texts such as "Yes, thank you" outside a quote made by Specivo, because the same words can be anybody's;
+- the ids of the messages at the platform. On some platforms they contain a phone number;
 - [backups](backup-restore.md) made before the erasure. They hold the text until they expire. After you
   restore one, repeat the erasure;
 - the platform's own copy of the chat.
 
-A block is stored as a hash made with `SECRET_KEY`, not as the account's id. If you change `SECRET_KEY`, the blocks no
-longer work, and the accounts are recorded again.
+Text that somebody had [redacted](../projects/meeting-review.md#redacted-text) in a passage that was once split from or merged
+with one of the person's passages cannot be restored any more. In decisions, people without an account are known by name
+only: everybody of the same name in that project becomes "Erased person" there.
+
+A block is stored as a hash made with `SECRET_KEY`, not as the account's id. If you change `SECRET_KEY`, or connect the
+same platform again as a new source, the accounts are recorded again. Without a block, a bot that sends the older history
+of a chat can also bring in messages Specivo never had.
 
 Each confirmation and each end of an erasure is in the [audit log](audit-log.md#conversations).
 

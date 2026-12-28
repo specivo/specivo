@@ -361,7 +361,8 @@ says "The recording could not be checked safely, so it can only be downloaded." 
 the API); the details panel then shows **Open recording**.
 
 Everyone who may open the meeting can play the recording, except while its transcript has
-[redacted text](meeting-review.md#redacted-text): then only administrators can.
+[redacted text](meeting-review.md#redacted-text) or after a person who spoke or took part in it was
+[erased](../install/configuration.md#erasure-requests): then only administrators can.
 
 ### Transcribe or convert with the speech service
 
