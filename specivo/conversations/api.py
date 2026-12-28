@@ -180,6 +180,7 @@ from specivo.conversations.services import (
     erasure_subject,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
     notice_texts,
+    request_calendar,
     request_suggestions,
     retention,
 )
@@ -402,6 +403,7 @@ __all__ = [
     "store_embeddings",
     "unindexed_conversations",
     "chat_reminders",
+    "request_calendar",
     "conversations_by_ids",
     "visible_conversations",
     "ACCESS_MEMBERS",

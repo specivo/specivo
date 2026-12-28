@@ -29,7 +29,8 @@
    HMAC of the body keyed by the token hash: equal bodies of two feeds do not
    share one, and it tells nothing to someone without the URL.
 
-``Cache-Control: private, max-age=900`` on 200 and 304; ``no-store`` on the
+``Cache-Control: private, max-age=900`` on 200 and 304; feeds with request
+deadlines are revalidated on every fetch (``private, no-cache``). ``no-store`` on the
 refusals. ``last_accessed_at`` is written at most once a minute, after the
 body is ready, so the row is not held locked while the feed is built.
 
@@ -65,7 +66,7 @@ from specivo.services.calendar_feed_service import (
     delivery_settings,
     well_formed,
 )
-from specivo.services.ics_service import FeedOptions, build_feed
+from specivo.services.ics_service import FEED_REQUESTS, FeedOptions, build_feed
 
 logger = logging.getLogger(__name__)
 
@@ -198,18 +199,28 @@ async def deliver(
     allowed, retry_after = await _allowed(feed_limiter(feed), str(feed.id))
     if not allowed:
         return _too_many(retry_after)
-    body = await _cached(feed, generation)
+    # Chat membership and request state can change independently of the feed.
+    cacheable = FEED_REQUESTS not in FeedOptions.from_stored(feed.options).kinds
+    body = await _body(session, feed, owner, now, generation, cacheable=cacheable)
     if body is None:
-        body = await _built(session, feed, owner, now)
-        if body is None:
-            return NOT_FOUND
-        await _store(feed, body, generation)
+        return NOT_FOUND
     await _service.touch(session, feed, now)
     etag = etag_for(feed, body)
-    headers = {"Cache-Control": CACHE_CONTROL, "ETag": etag}
+    headers = {"Cache-Control": CACHE_CONTROL if cacheable else "private, no-cache", "ETag": etag}
     if _matches(if_none_match, etag):
         return FeedAnswer(304, b"", headers)
     return FeedAnswer(200, body, {**headers, "Content-Type": MEDIA_TYPE})
+
+
+async def _body(
+    session: AsyncSession, feed: CalendarFeed, owner: User, now: datetime | None, generation: str, *, cacheable: bool
+) -> bytes | None:
+    body = await _cached(feed, generation) if cacheable else None
+    if body is None:
+        body = await _built(session, feed, owner, now)
+        if body is not None and cacheable:
+            await _store(feed, body, generation)
+    return body
 
 
 async def _built(session: AsyncSession, feed: CalendarFeed, owner: User, now: datetime | None) -> bytes | None:

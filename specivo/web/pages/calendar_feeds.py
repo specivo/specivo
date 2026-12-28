@@ -39,12 +39,14 @@ from specivo.services.calendar_feed_service import (
     feed_out,
     feed_url,
     feeds_enabled,
+    new_feed_kinds,
 )
 from specivo.services.calendar_model import SCOPE_ME
 from specivo.services.ics_service import (
     FEED_ISSUES,
     FEED_MEETINGS,
     FEED_RECURRING,
+    FEED_REQUESTS,
     FEED_SPRINTS,
     FEED_VERSIONS,
     ISSUE_SPANS,
@@ -61,7 +63,7 @@ PAGE_PATH = "/my/calendar-feeds/"
 PAGE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 _NOTICES = frozenset({"revoked"})
 #: The built-in kinds first, in this order; kinds added later follow by name.
-_KIND_ORDER = (FEED_ISSUES, FEED_MEETINGS, FEED_VERSIONS, FEED_SPRINTS, FEED_RECURRING)
+_KIND_ORDER = (FEED_ISSUES, FEED_MEETINGS, FEED_REQUESTS, FEED_VERSIONS, FEED_SPRINTS, FEED_RECURRING)
 
 
 @dataclass(slots=True)
@@ -106,7 +108,7 @@ def _blank_form(scope: str, project: str) -> FeedForm:
     return FeedForm(
         scope=SCOPE_PROJECT if wants_project else SCOPE_ME,
         project=project.strip()[:100] if wants_project else "",
-        kinds=ordered_kinds(feed_kinds()),
+        kinds=ordered_kinds(new_feed_kinds(scope)),
     )
 
 

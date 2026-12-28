@@ -26,6 +26,7 @@ MARKED_ONLY: RequestRule = "marked_only"
 
 RULE_SETTING = "conversation_request_rule"
 REQUIRES_ISSUE_SETTING = "request_requires_issue"
+ON_CALENDAR_SETTING = "requests_on_calendar"
 REACTION_ANSWERS_SETTING = "staff_reaction_answers"
 GAP_SETTING = "request_gap_hours"
 ISSUE_GAP_SETTING = "request_issue_gap_hours"
@@ -34,6 +35,7 @@ WORKING_HOURS_SETTING = "working_hours"
 SETTINGS: tuple[str, ...] = (
     RULE_SETTING,
     REQUIRES_ISSUE_SETTING,
+    ON_CALENDAR_SETTING,
     REACTION_ANSWERS_SETTING,
     GAP_SETTING,
     ISSUE_GAP_SETTING,
@@ -86,6 +88,7 @@ def in_effect(settings: Mapping[str, Any] | None) -> dict[str, Any]:
     return {
         RULE_SETTING: MARKED_ONLY if stored.get(RULE_SETTING) == MARKED_ONLY else EVERY_CLIENT_MESSAGE,
         REQUIRES_ISSUE_SETTING: stored.get(REQUIRES_ISSUE_SETTING) is True,
+        ON_CALENDAR_SETTING: stored.get(ON_CALENDAR_SETTING) is not False,
         REACTION_ANSWERS_SETTING: stored.get(REACTION_ANSWERS_SETTING) is True,
         GAP_SETTING: _hours(stored, GAP_SETTING, DEFAULT_GAP_HOURS),
         ISSUE_GAP_SETTING: _hours(stored, ISSUE_GAP_SETTING, DEFAULT_ISSUE_GAP_HOURS),

@@ -191,8 +191,9 @@ def test_parse_kinds() -> None:
     assert parse_kinds(None) == default_kinds()
     assert "issue_span" not in default_kinds()
     assert parse_kinds(["issue_due, version", "SPRINT"]) == {"issue_due", "version", "sprint"}
+    assert parse_kinds(["request"]) == {"request"}
     with pytest.raises(ValidationError) as caught:
-        parse_kinds(["request"])
+        parse_kinds(["unrecognised"])
     assert caught.value.field == "kinds"
 
 

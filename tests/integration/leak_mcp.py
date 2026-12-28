@@ -174,7 +174,7 @@ MCP_READS: tuple[McpRead, ...] = (
     McpRead(
         "agenda",
         "specivo_agenda",
-        lambda cw: {"since": "2026-11-29", "until": "2026-12-02", "kinds": ["meeting"]},
+        lambda cw: {"since": "2026-11-29", "until": "2026-12-02", "kinds": ["meeting", "request"]},
         ("title",),
     ),
     McpRead(

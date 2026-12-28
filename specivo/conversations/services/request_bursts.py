@@ -37,6 +37,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from sqlalchemy import ColumnElement, or_
+
 from specivo.conversations.models.request import (
     ANSWERED,
     DISMISSED,
@@ -101,6 +103,11 @@ def waits(request: Request, rules: RequestRules) -> bool:
 def still_needs(status: str, remind_at: datetime | None, reminder_level: int) -> bool:
     """:func:`waits` as the row itself says it, but not of one answered so long ago that nobody is reminded."""
     return status == OPEN or (status == ANSWERED and (remind_at is not None or reminder_level > NOT_REMINDED))
+
+
+def pending_reminder_clause() -> ColumnElement[bool]:
+    """The reminder fields checked by still_needs for an answered request."""
+    return or_(Request.remind_at.is_not(None), Request.reminder_level > NOT_REMINDED)
 
 
 def set_due(request: Request, rules: RequestRules) -> None:

@@ -36,6 +36,7 @@ from specivo.services.calendar_model import (
     ISSUE_START,
     MEETING,
     RECURRING,
+    REQUEST,
     SPRINT,
     VERSION,
     CalendarItem,
@@ -70,7 +71,7 @@ STEP_DAYS = 14
 #: The most days one page shows.
 MAX_DAYS = 84
 #: The kinds offered in the filter, in its order (the span is for the grids and feeds).
-FILTER_KINDS = (MEETING, ISSUE_DUE, ISSUE_START, VERSION, SPRINT, RECURRING)
+FILTER_KINDS = (MEETING, REQUEST, ISSUE_DUE, ISSUE_START, VERSION, SPRINT, RECURRING)
 #: The ``kinds`` value of an empty selection; ignored next to a real kind (the form sends it with every submit).
 NO_KINDS = "none"
 #: The longest login or kinds text read from the URL.
