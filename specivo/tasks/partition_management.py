@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 
@@ -142,6 +143,24 @@ async def _warn_on_default_usage(session: AsyncSession, day: date) -> None:
 def registry() -> list[SiblingGroup]:
     """Every sibling group whose months are managed: audit, AI usage, each conversation kind, the ingest batches."""
     return [AUDIT_LOG, AI_USAGE, *conversations.partition_groups(), conversations.ingest_batch_group()]
+
+
+async def catch_up_group(session: AsyncSession, group: SiblingGroup, kinds_in_use: Collection[str]) -> list[str]:
+    """Make what *group* lacks: the current month, and next month's where the health check asks for it.
+
+    It does for the conversation kinds in use, and for the ingest batches when chats are. Another
+    kind gets only its list levels and their defaults, as from the daily run, so that its first
+    conversation can store passages.
+    """
+    level = group.tables[0].level
+    if level is None:
+        ahead = int(group.key == conversations.ingest_batch_group().key and conversations.KIND_CHAT in kinds_in_use)
+        return await partitioning.catch_up(session, group, months_ahead=ahead, commit=True)
+    if level.value in kinds_in_use:
+        return await partitioning.catch_up(session, group, months_ahead=1, commit=True)
+    if not await partitioning.missing(session, [name for t in group.tables for name in (t.parent, t.default)]):
+        return []
+    return await partitioning.ensure(session, group, [], commit=True)
 
 
 def partitioned_tables_owned_elsewhere() -> dict[str, tuple[str, ...]]:
