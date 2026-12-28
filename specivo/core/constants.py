@@ -196,6 +196,8 @@ REPOSITORY_RETRY_MAX_ATTEMPTS = 5
 # deliveries per integration before new ones are dropped, people one
 # repository may notify, and the longest subject taken from the forge.
 ISSUE_MIRROR_BACKLOG_MAX = 1000
+# New issues that may wait per integration before replayed ones are refused for now, so they never fill that backlog.
+ISSUE_REPLAY_WAITING_MAX = 60
 ISSUE_MIRROR_NOTIFY_MAX = 20
 ISSUE_MIRROR_SUBJECT_MAX_CHARS = 256
 # Waiting comments (or edits of them) per integration whose issue no delivery has told about yet.

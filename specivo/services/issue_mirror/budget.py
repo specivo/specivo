@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 REASON_WAITS_FOR_ISSUE = "waits_for_issue"
 _HOUR = 3600
 #: SQL: a delivery row holds a new issue or comment (not a change to one).
-_IS_NEW: ColumnElement[bool] = RepositoryDelivery.payload["action"].astext.in_((ACTION_OPENED, ACTION_CREATED))
+IS_NEW: ColumnElement[bool] = RepositoryDelivery.payload["action"].astext.in_((ACTION_OPENED, ACTION_CREATED))
 #: SQL: a delivery row holds the deletion of a comment.
 _IS_DELETED_COMMENT: ColumnElement[bool] = and_(
     RepositoryDelivery.event == ISSUE_COMMENT_EVENT, RepositoryDelivery.payload["action"].astext == ACTION_DELETED
@@ -101,8 +101,8 @@ async def _same_kind(session: AsyncSession, delivery_pk: int) -> ColumnElement[b
     """
     if await _is_deleted_comment(session, delivery_pk):
         return _IS_DELETED_COMMENT
-    is_new = await session.scalar(select(_IS_NEW).where(RepositoryDelivery.id == delivery_pk))
-    return _IS_NEW if is_new else and_(_IS_NEW.is_not(True), _IS_DELETED_COMMENT.is_not(True))
+    is_new = await session.scalar(select(IS_NEW).where(RepositoryDelivery.id == delivery_pk))
+    return IS_NEW if is_new else and_(IS_NEW.is_not(True), _IS_DELETED_COMMENT.is_not(True))
 
 
 async def _is_deleted_comment(session: AsyncSession, delivery_pk: int) -> bool:

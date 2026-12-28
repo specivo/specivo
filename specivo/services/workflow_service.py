@@ -358,11 +358,18 @@ class WorkflowService:
         await self.check(session, write, actor)
         await agent_write_guard.issue_workflow(session, actor, write, permission)
 
-    async def check(self, session: AsyncSession, write: WorkflowWrite, user: User) -> None:
-        """Raise (422) when *user*'s workflow forbids *write*: its transition, then the field rules of its status."""
+    async def check(
+        self, session: AsyncSession, write: WorkflowWrite, user: User, *, role_ids: list[int] | None = None
+    ) -> None:
+        """Raise (422) when *user*'s workflow forbids *write*: its transition, then the field rules of its status.
+
+        *role_ids* judges with these roles instead of the ones *user* holds in
+        the project: for a preview only, never for a write.
+        """
         if self.bypasses(user, write.issue.project_id):
             return
-        role_ids = await self._check_transition(session, write, user) if write.requires_status_check else None
+        if write.requires_status_check:
+            role_ids = await self._check_transition(session, write, user, role_ids)
         if write.kind != "template":  # a template is judged by its status only
             await self._check_field_rules(session, write, user, role_ids)
 
@@ -381,11 +388,14 @@ class WorkflowService:
         if not self.bypasses(user, issue.project_id):
             await self._check_transition(session, WorkflowWrite(issue, {}, new_status_id), user)
 
-    async def _check_transition(self, session: AsyncSession, write: WorkflowWrite, user: User) -> list[int] | None:
-        """Check the transition and return the roles used to judge it."""
+    async def _check_transition(
+        self, session: AsyncSession, write: WorkflowWrite, user: User, role_ids: list[int] | None = None
+    ) -> list[int] | None:
+        """Check the transition and return the roles used to judge it: *role_ids*, else those *user* holds."""
         if not await self._has_any_transitions(session):
-            return None
-        role_ids = await self.role_ids(session, user, write.issue.project_id)
+            return role_ids
+        if role_ids is None:
+            role_ids = await self.role_ids(session, user, write.issue.project_id)
         allowed = await self._status_choices(session, write, role_ids) if role_ids else []
         if write.target_status_id not in allowed:
             raise AppError(

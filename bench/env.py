@@ -37,6 +37,10 @@ DB_SERVICE = "bench-db"
 DB_CONTAINER = f"{COMPOSE_PROJECT}-{DB_SERVICE}-1"
 #: The ``DATABASE_URL`` the shell had before the bench touched the environment (the dev stack's, usually).
 _INHERITED_DATABASE_URL = os.environ.get("DATABASE_URL", "")
+#: The Valkey addresses the shell had: the app's own, whose task queue a bench worker must never read.
+_INHERITED_REDIS_URLS = frozenset(
+    url for url in (os.environ.get("REDIS_URL", ""), os.environ.get("CELERY_BROKER_URL", "")) if url
+)
 _ALLOW_REMOTE = os.environ.get("BENCH_ALLOW_REMOTE") == "1"
 #: One key per run unless BENCH_SECRET_KEY is set; children inherit it, so all workers share it.
 _SECRET_KEY = os.environ.get("BENCH_SECRET_KEY") or secrets.token_urlsafe(48)
@@ -68,6 +72,21 @@ def check_database_url(url: str, *, inherited: str = "", allow_remote: bool = Fa
         )
 
 
+def check_redis_url(url: str, *, inherited: frozenset[str] = frozenset(), allow_remote: bool = False) -> None:
+    """Refuse a Valkey that may not be the bench's (raises SystemExit): the load check runs a task worker on it."""
+    server = _server(url)
+    if server in {_server(other) for other in inherited}:
+        raise SystemExit("refusing BENCH_REDIS_URL: it is the Valkey server of this shell (the app's own)")
+    if not allow_remote and server[0] != "localhost":
+        raise SystemExit(f"refusing Valkey host {server[0]!r}: the bench runs on a local stack (BENCH_ALLOW_REMOTE=1)")
+
+
+def _server(url: str) -> tuple[str, int]:
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    return ("localhost" if host in _LOCAL_HOSTS else host, parts.port or 6379)
+
+
 def uses_default_database() -> bool:
     """True when the database is the bench compose stack's (the one ``--cold restart`` may restart)."""
     return DATABASE_URL == DEFAULT_DATABASE_URL
@@ -90,6 +109,7 @@ def work_dir() -> Path:
 def app_environment() -> dict[str, str]:
     """The settings the application reads, pointed at the bench stack, with every outbound channel off."""
     check_database_url(DATABASE_URL, inherited=_INHERITED_DATABASE_URL, allow_remote=_ALLOW_REMOTE)
+    check_redis_url(REDIS_URL, inherited=_INHERITED_REDIS_URLS, allow_remote=_ALLOW_REMOTE)
     data = work_dir() / "data"
     return {
         "DATABASE_URL": DATABASE_URL,

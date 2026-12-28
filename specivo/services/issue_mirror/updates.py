@@ -285,21 +285,19 @@ async def take_over(
     """
     private = await held_back(work, issue)
     out = mirror_applied.kept_out(
-        mapped.fields.keys(),
+        {*texts, *mapped.fields},
         held_back=private,
         made_private=mapping.ASSIGNEE in mapped.fields and await _made_private(work, issue),
     )
     # The link does not learn these values either: everybody who sees the issue is told in what it differs.
-    values = {name: value for name, value in mapped.fields.items() if name not in out}
-    wanted, kept = await _compare(work, link, issue, {**texts, **values}, mapped.by_rule)
+    incoming: Incoming = {**texts, **mapped.fields}
+    values = {name: value for name, value in incoming.items() if name not in out}
+    wanted, kept = await _compare(work, link, issue, values, mapped.by_rule)
     kept += [
         name
-        for name in mapped.fields
-        if name in out and mirror_applied.fingerprint(mapped.fields[name]) != mirror_applied.current(issue, name)
+        for name in incoming
+        if name in out and mirror_applied.fingerprint(incoming[name]) != mirror_applied.current(issue, name)
     ]
-    if private:
-        kept += [name for name in wanted if name in mirror_applied.TEXTS]
-        wanted = {name: value for name, value in wanted.items() if name not in mirror_applied.TEXTS}
     refused: list[str] = []
     written = await _write(work, issue, wanted, note, refused) if wanted else {}
     if written:

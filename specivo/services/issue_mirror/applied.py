@@ -103,7 +103,7 @@ def may_replace(*, holds: str, taken: str | None, latest: str | None, incoming: 
 
 
 def kept_out(names: Set[str], *, held_back: bool, made_private: bool) -> set[str]:
-    """Which of the mapped fields *names* the forge may not change on this issue, whoever set them last.
+    """Which of the fields *names* the forge may not change on this issue, whoever set them last.
 
     - *held_back*: the values come from a private repository and the issue is
       open to everybody. Only the status passes, like the comment that says

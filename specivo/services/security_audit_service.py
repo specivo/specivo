@@ -74,6 +74,9 @@ class AuditEvent(StrEnum):
     ISSUE_MIRROR_ENABLED = "issue_mirror_enabled"
     ISSUE_MIRROR_DISABLED = "issue_mirror_disabled"
     ISSUE_MIRROR_SETTINGS_CHANGED = "issue_mirror_settings_changed"
+    # The key for replaying open issues was made (``replaced``: another one stopped working) or removed; never the key.
+    ISSUE_REPLAY_KEY_CREATED = "issue_replay_key_created"
+    ISSUE_REPLAY_KEY_REMOVED = "issue_replay_key_removed"
     # A commit or pull request detached from an issue, or moved to another one, by a person.
     DEVELOPMENT_LINK_DETACHED = "development_link_detached"
     DEVELOPMENT_LINK_MOVED = "development_link_moved"
@@ -1017,6 +1020,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.ISSUE_MIRROR_ENABLED,
             AuditEvent.ISSUE_MIRROR_DISABLED,
             AuditEvent.ISSUE_MIRROR_SETTINGS_CHANGED,
+            AuditEvent.ISSUE_REPLAY_KEY_CREATED,
+            AuditEvent.ISSUE_REPLAY_KEY_REMOVED,
             AuditEvent.METADATA_SCHEMA_CREATED,
             AuditEvent.METADATA_SCHEMA_UPDATED,
             AuditEvent.METADATA_SCHEMA_DELETED,

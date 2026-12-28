@@ -6,7 +6,7 @@
 <template x-if="mirrorId === r.id && mirrorSupported(r)">
   <section class="sp-mirror-panel" :id="'sp-mirror-panel-' + r.id" x-data="projectIssueMirror" aria-labelledby="sp-mirror-title" data-testid="issue-mirror-panel"
            @sp-mirror-assignee-pick="pickAssignee($event.detail)" @sp-mirror-notify-pick="addNotify($event.detail)">
-    <h3 class="sp-mirror-title" id="sp-mirror-title">{% trans %}Mirror issues from GitHub{% endtrans %}</h3>
+    <h3 class="sp-mirror-title" id="sp-mirror-title" tabindex="-1">{% trans %}Mirror issues from GitHub{% endtrans %}</h3>
     <p class="sp-mirror-intro">{% trans %}When someone opens an issue in this repository, Git creates an issue in this project and tells the people you choose. The text comes from people outside the project, so it is shown as theirs.{% endtrans %}</p>
 
     <template x-if="privateRepoWarning()">
@@ -83,6 +83,11 @@
         <span>{% trans %}Copy new comments from GitHub{% endtrans %}</span>
       </label>
       <div class="form-hint sp-repo-sub" id="sp-mirror-comments-hint">{% trans %}Comments written here never go to GitHub.{% endtrans %}</div>
+    </div>
+
+    <div x-show="showFields()">
+      {% include "pages/projects/_repository_issue_mirror_rules.html" %}
+      {% include "pages/projects/_repository_issue_mirror_try.html" %}
 
       <div class="sp-repo-setup">
         <div class="sp-repo-field-label">{% trans %}On GitHub{% endtrans %}</div>
@@ -91,6 +96,11 @@
           <li>{% trans %}GitHub must be able to reach this instance at the webhook URL. A ping in the delivery log shows that it can.{% endtrans %}</li>
         </ol>
       </div>
+    </div>
+
+    {# A key that exists can be removed while mirroring is off, too. #}
+    <div x-show="showFields() || hasReplayKey()">
+      {% include "pages/projects/_repository_issue_mirror_replay.html" %}
     </div>
 
     <template x-if="status()">
@@ -113,10 +123,14 @@
       </dl>
     </template>
 
+    <template x-if="conflict">
+      {% with conflict_id="sp-mirror-conflict", on_saved="useSaved()", on_mine="useMine()" %}{% include "pages/projects/_repository_conflict.html" %}{% endwith %}
+    </template>
+
     <div role="status" aria-atomic="true" data-testid="issue-mirror-message"><div x-show="message" x-cloak class="flash sp-mirror-message" :class="failed ? 'flash-error' : 'flash-success'" x-text="message"></div></div>
 
     <div class="sp-mirror-actions">
-      <button type="button" class="sp-btn sp-btn-primary" @click="save()" :aria-disabled="saving ? 'true' : 'false'" data-testid="issue-mirror-save"><span x-show="!saving">{% trans %}Save{% endtrans %}</span><span x-show="saving" x-cloak>{% trans %}Saving...{% endtrans %}</span></button>
+      <button type="button" class="sp-btn sp-btn-primary" id="sp-mirror-save" @click="save()" :aria-disabled="saving ? 'true' : 'false'" data-testid="issue-mirror-save"><span x-show="!saving">{% trans %}Save{% endtrans %}</span><span x-show="saving" x-cloak>{% trans %}Saving...{% endtrans %}</span></button>
       <button type="button" class="sp-btn sp-btn-ghost" @click="openLog(r)">{% trans %}Delivery log{% endtrans %}</button>
       <button type="button" class="sp-btn sp-btn-ghost" @click="closeMirror(r)" data-testid="issue-mirror-close">{% trans %}Close{% endtrans %}</button>
     </div>

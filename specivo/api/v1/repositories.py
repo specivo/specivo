@@ -2,8 +2,9 @@
 
 Every route needs ``manage_project``. A private project the caller cannot
 reach answers 404, like every project route. The secret is returned only by
-create, rotate-secret and an update that changes the provider. A change
-(create, update, delete, rotate-secret) by an agent also needs its person's
+create, rotate-secret and an update that changes the provider; the replay key
+only by the route that makes it. A change (create, update, delete,
+rotate-secret, the replay key) by an agent also needs its person's
 ``manage_project``, and a role choice for ``$git`` its person's
 ``manage_members`` (403 ``on_behalf_of_not_permitted``, audited); so does
 a read (the list, one integration, its deliveries).
@@ -25,6 +26,7 @@ from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.repository import (
     IssueMirrorTryIn,
     IssueMirrorTryOut,
+    IssueReplayKeyOut,
     RepositoryDeliveryOut,
     RepositoryIntegrationCreate,
     RepositoryIntegrationOut,
@@ -33,6 +35,7 @@ from specivo.schemas.repository import (
     RepositoryIntegrationUpdateOut,
 )
 from specivo.services import acting_principal, agent_read_guard, agent_write_guard
+from specivo.services.issue_mirror.replay import make_replay_key, remove_replay_key
 from specivo.services.issue_mirror.status import mirror_status_for
 from specivo.services.issue_mirror.trial import try_rules
 from specivo.services.permission_service import Permission, check_permission
@@ -41,6 +44,7 @@ from specivo.services.repository_service import (
     RepositoryIntegrationService,
     automation_role,
     git_role_id,
+    hook_url,
     integration_out,
 )
 
@@ -164,6 +168,11 @@ async def update_repository(
     ``settings.issue_mirror`` left out keeps the stored block; sent, it
     replaces the block whole; ``null`` is refused once a block is stored (turn it
     off with ``enabled: false``). Turning it on gives ``$git`` the Issue mirror role.
+
+    With ``settings_version`` (as last read) the answer is 409
+    ``repository_settings_changed``, and nothing is saved, when someone changed the settings,
+    the address or the scope since. ``confirm_reported_name`` (``reported_repo_name`` as last read) takes over
+    the name the forge reports after a rename; 409 ``repository_name_changed`` when it reports another by now.
     """
     project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)
@@ -218,6 +227,39 @@ async def try_issue_mirror_rules(
     project = await _managed_project(project_key, current_user, db)
     integration = await _service.get(db, integration_id, project.id)
     return await try_rules(db, integration, project, data, current_user)
+
+
+@router.post("/{integration_id}/replay-key/", response_model=IssueReplayKeyOut, status_code=status.HTTP_201_CREATED)
+async def make_issue_replay_key(
+    project_key: str,
+    integration_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> IssueReplayKeyOut:
+    """Make a key for replaying the repository's open issues to the hook URL, returned once.
+
+    The hook endpoint takes it for new issues only, never for pushes, pull
+    requests or changes. An older replay key stops working at once.
+    """
+    project = await _managed_project(project_key, current_user, db, write=True)
+    integration = await _service.get(db, integration_id, project.id)
+    key = await make_replay_key(db, integration, actor=current_user, request=request)
+    return IssueReplayKeyOut(replay_key=key, hook_url=hook_url(integration))
+
+
+@router.delete("/{integration_id}/replay-key/", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_issue_replay_key(
+    project_key: str,
+    integration_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> None:
+    """Remove the replay key; it stops working at once. Also 204 when there is none."""
+    project = await _managed_project(project_key, current_user, db, write=True)
+    integration = await _service.get(db, integration_id, project.id)
+    await remove_replay_key(db, integration, actor=current_user, request=request)
 
 
 @router.get("/{integration_id}/deliveries/", response_model=PaginatedResponse[RepositoryDeliveryOut])

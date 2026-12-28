@@ -154,6 +154,18 @@ class TestDatabaseGuard:
         with pytest.raises(SystemExit, match="DATABASE_URL"):
             env.check_database_url(url, inherited=url, allow_remote=True)
 
+    def test_the_bench_valkey_is_accepted(self) -> None:
+        env.check_redis_url("redis://localhost:6412/0", inherited=frozenset({"redis://localhost:6379/0"}))
+
+    @pytest.mark.parametrize("inherited", ["redis://localhost:6379/0", "redis://:pw@127.0.0.1/3"])
+    def test_the_apps_own_valkey_is_refused(self, inherited: str) -> None:
+        with pytest.raises(SystemExit, match="the app's own"):
+            env.check_redis_url("redis://127.0.0.1:6379/1", inherited=frozenset({inherited}), allow_remote=True)
+
+    def test_a_valkey_elsewhere_is_refused(self) -> None:
+        with pytest.raises(SystemExit, match="refusing Valkey host"):
+            env.check_redis_url("redis://valkey.example.test:6379/0")
+
 
 class TestCompare:
     def test_growth_over_threshold_and_floor_is_a_regression(self) -> None:

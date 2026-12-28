@@ -349,15 +349,22 @@ the address the same way: it is stored only when it matches an account, otherwis
 
 A confirmation link that matches no request writes nothing. See [Your profile](../getting-started/your-profile.md#changing-your-email-address).
 
-### Repository provider changes
+### Repository integrations {#repository-provider-changes}
 
 | Event | Account | Details |
 |---|---|---|
 | `repository_provider_changed` | the person who saved the change | `old_provider`, `new_provider`, `old_repository`, `new_repository`, `secret_rotated`; the row names the project and the integration (`repository_integration` and its id) |
 
 Changing an integration's provider gives it a new webhook URL and a new secret; the secret itself is
-never logged. Other edits of a repository integration are not audit events. See
-[Repository integrations](../integrations/repositories.md#change-the-provider).
+never logged. See [Repository integrations](../integrations/repositories.md#change-the-provider).
+
+| Event | Account | Details |
+|---|---|---|
+| `issue_replay_key_created` | the person who made the key | `replaced`: whether another key stopped working |
+| `issue_replay_key_removed` | the person who removed it | none |
+
+The [replay key](../integrations/github-issue-mirror.md#issues-that-are-already-open) itself is never
+logged. The row names the project and the integration.
 
 ### Currencies
 

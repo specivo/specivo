@@ -1,0 +1,32 @@
+{# "Issues that are already open" of the "Mirror issues" panel (issue-mirror-replay.js), inside projectIssueMirror:
+   the key for scripts/replay_github_issues.py. #}
+<section class="sp-mirror-section" aria-labelledby="sp-mirror-replay-title" data-testid="issue-mirror-replay">
+  <h4 class="sp-mirror-subtitle" id="sp-mirror-replay-title">{% trans %}Issues that are already open{% endtrans %}</h4>
+  <p class="sp-mirror-intro" id="sp-mirror-replay-hint">{% trans %}GitHub reports only what happens from now on. The script replay_github_issues.py brings in the issues that are open already. It needs a replay key, which can create mirrored issues and nothing else.{% endtrans %}</p>
+  <p class="sp-mirror-intro" x-show="hasReplayKey() && !replayShown" data-testid="issue-mirror-replay-exists">{% trans %}This repository has a replay key. A new one replaces it, and the old one stops working at once.{% endtrans %}</p>
+  <template x-if="replayShown">
+    <div class="sp-key-reveal" id="sp-mirror-replay-shown" tabindex="-1" role="group" aria-labelledby="sp-mirror-replay-title" data-testid="issue-mirror-replay-shown">
+      <div class="sp-repo-field">
+        <div class="sp-repo-field-label" id="sp-mirror-replay-url-label">{% trans %}Webhook URL{% endtrans %} (SPECIVO_HOOK_URL)</div>
+        <div class="sp-key-reveal-value sp-webhook-secret">
+          <code x-text="replayShown.hook_url" data-testid="issue-mirror-replay-url"></code>
+          <button type="button" class="sp-btn sp-btn-sm" @click="copyReplay('hook_url')" aria-describedby="sp-mirror-replay-url-label" x-text="replayCopyLabel('hook_url')"></button>
+        </div>
+      </div>
+      <div class="sp-repo-field">
+        <div class="sp-repo-field-label" id="sp-mirror-replay-key-label">{% trans %}Replay key{% endtrans %} (SPECIVO_REPLAY_KEY)</div>
+        <div class="sp-key-reveal-value sp-webhook-secret">
+          <code x-text="replayShown.replay_key" data-testid="issue-mirror-replay-key"></code>
+          <button type="button" class="sp-btn sp-btn-sm" @click="copyReplay('replay_key')" aria-describedby="sp-mirror-replay-key-label" x-text="replayCopyLabel('replay_key')"></button>
+        </div>
+      </div>
+      <div class="sp-key-reveal-warn">{% trans %}Copy the key now: it is not shown again.{% endtrans %}</div>
+      <div class="sp-mirror-actions"><button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="dismissReplayKey()" data-testid="issue-mirror-replay-dismiss">{% trans %}Dismiss{% endtrans %}</button></div>
+    </div>
+  </template>
+  <div class="sp-mirror-try-row" x-show="!replayShown">
+    <button type="button" class="sp-btn sp-btn-ghost" id="sp-mirror-replay-make" @click="makeReplayKey()" :aria-disabled="replayBusy ? 'true' : 'false'" aria-describedby="sp-mirror-replay-hint" data-testid="issue-mirror-replay-make"><span x-show="!hasReplayKey()">{% trans %}Make a replay key{% endtrans %}</span><span x-show="hasReplayKey()" x-cloak>{% trans %}Make a new replay key{% endtrans %}</span></button>
+    <button type="button" class="sp-btn sp-btn-ghost" x-show="hasReplayKey()" @click="removeReplayKey()" :aria-disabled="replayBusy ? 'true' : 'false'" data-testid="issue-mirror-replay-remove">{% trans %}Remove the replay key{% endtrans %}</button>
+  </div>
+  <div role="status" data-testid="issue-mirror-replay-message"><div x-show="replayMessage" x-cloak class="flash sp-mirror-message" :class="replayFailed ? 'flash-error' : 'flash-success'" x-text="replayMessage"></div></div>
+</section>

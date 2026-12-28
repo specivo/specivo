@@ -133,6 +133,9 @@ class RepositoryIntegration(Base, TimestampMixin):
     reported_repo_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     repo_url: Mapped[str] = mapped_column(String(2048), nullable=False)
     secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    # A ``secret_box`` token (purpose ``repo-integration-replay-key``) of the key that
+    # signs replayed new issues and nothing else (``issue_mirror.replay``); None without one.
+    replay_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     default_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="main", server_default="main")
     scope: Mapped[str] = mapped_column(String(30), nullable=False, default=SCOPE_PROJECT, server_default=SCOPE_PROJECT)
     settings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
@@ -190,7 +193,7 @@ class RepositoryDelivery(Base):
         Index(
             "ix_repository_deliveries_deletions",
             "integration_id",
-            text("(payload -> 'issue' ->> 'id')"),
+            text("((payload -> 'issue') ->> 'id')"),
             postgresql_where=text("payload ->> 'action' = 'deleted'"),
         ),
     )

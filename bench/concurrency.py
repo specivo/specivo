@@ -256,11 +256,14 @@ def _port_free(port: int) -> bool:
     return True
 
 
-def _start_app() -> subprocess.Popen[bytes]:
-    """``bench.app:app`` (the app with the fixed query vector) under uvicorn, in the scratch directory."""
+def _start_app(**settings: str) -> subprocess.Popen[bytes]:
+    """``bench.app:app`` (the app with the fixed query vector) under uvicorn, in the scratch directory.
+
+    The rate limits are off unless *settings* (environment variables of the app) say otherwise.
+    """
     if not _port_free(env.APP_PORT):
         raise SystemExit(f"port {env.APP_PORT} is taken: stop what listens there or set BENCH_APP_PORT")
-    app_env = env.child_environment(RATE_LIMIT_ENABLED="false")
+    app_env = env.child_environment(**{"RATE_LIMIT_ENABLED": "false", **settings})
     command = [
         sys.executable, "-m", "uvicorn", "bench.app:app", "--host", "127.0.0.1", "--port", str(env.APP_PORT),
         "--workers", str(_WORKERS), "--log-level", "warning", "--no-access-log",

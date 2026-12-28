@@ -1632,7 +1632,8 @@ task runs without an actor). Entries a person logs for themselves are not audite
 hook URL and rotates its secret. Actor: whoever saved the change. `resource_type` is
 `repository_integration` with the integration's id, and `project_id` is set. Details: `old_provider`,
 `new_provider`, `old_repository`, `new_repository` (full names) and `secret_rotated: true`; never the
-secret. Other edits of an integration are project settings, not audit events. Like every audit write,
+secret. The key for replaying open issues writes `ISSUE_REPLAY_KEY_CREATED` (`replaced`) and
+`ISSUE_REPLAY_KEY_REMOVED`, never the key. Other edits of an integration are project settings, not audit events. Like every audit write,
 a failure is logged and never fails the change (it runs in a savepoint).
 
 **Decision events.** `DECISION_CREATED` / `_UPDATED` / `_SUPERSEDED` / `_DELETED` (category Issues and wiki,

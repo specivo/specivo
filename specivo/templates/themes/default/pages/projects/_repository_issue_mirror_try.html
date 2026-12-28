@@ -1,0 +1,39 @@
+{# "Try with an issue" of the "Mirror issues" panel (issue-mirror-trial.js), inside projectIssueMirror. #}
+<section class="sp-mirror-section" aria-labelledby="sp-mirror-try-title" data-testid="issue-mirror-try">
+  <h4 class="sp-mirror-subtitle" id="sp-mirror-try-title">{% trans %}Try with an issue{% endtrans %}</h4>
+  <p class="sp-mirror-intro" id="sp-mirror-try-hint">{% trans %}See what the rules above would set, saved or not. Nothing is changed. The issue must already be mirrored here.{% endtrans %}</p>
+  <label class="form-label" for="sp-mirror-try-number">{% trans %}Issue number on GitHub{% endtrans %}</label>
+  <div class="sp-mirror-try-row">
+    <input type="text" inputmode="numeric" class="form-input" id="sp-mirror-try-number" x-model="tryNumber" @keydown.enter.prevent="tryRules()" maxlength="12" autocomplete="off" placeholder="8"
+           :aria-invalid="tryNumberInvalid ? 'true' : null" aria-describedby="sp-mirror-try-hint sp-mirror-try-error" data-testid="issue-mirror-try-number">
+    <button type="button" class="sp-btn sp-btn-ghost" @click="tryRules()" :aria-disabled="trying ? 'true' : 'false'" data-testid="issue-mirror-try-button">{% trans %}Try the rules{% endtrans %}</button>
+  </div>
+  <div role="status">
+    <div class="form-error" id="sp-mirror-try-error" x-show="tryError" x-text="tryError" data-testid="issue-mirror-try-error"></div>
+    <span class="sp-visually-hidden" x-text="tryNews" data-testid="issue-mirror-try-news"></span>
+  </div>
+  <template x-if="tryResult">
+    <div class="sp-mirror-try-result" data-testid="issue-mirror-try-result">
+      <p class="sp-mirror-try-title"><a :href="spUrl('/issue/' + tryResult.issue + '/')" x-text="tryResult.title"></a></p>
+      <template x-if="tryResult.unknown">
+        <p data-testid="issue-mirror-try-unknown"><strong>{% trans %}Not known yet:{% endtrans %}</strong> <span x-text="tryResult.unknown"></span>. {% trans %}GitHub sends these with the next change of the issue there.{% endtrans %}</p>
+      </template>
+      <template x-if="tryResult.filtered"><p data-testid="issue-mirror-try-filtered" x-text="tryResult.filtered"></p></template>
+      <dl class="sp-mirror-try-values">
+        <template x-for="value in tryResult.values" :key="value.key">
+          <div :data-field="value.key" data-testid="issue-mirror-try-value">
+            <dt x-text="value.label"></dt>
+            <dd>
+              <span class="sp-mirror-try-value" x-text="value.value"></span>
+              <span class="sp-mirror-try-because" x-show="value.because" x-text="value.because"></span>
+              <span class="sp-mirror-try-refused" x-show="value.refused" x-text="value.refused" data-testid="issue-mirror-try-refused"></span>
+            </dd>
+          </div>
+        </template>
+      </dl>
+      <ul class="sp-mirror-try-rules" role="list" x-show="tryResult.rules.length">
+        <template x-for="line in tryResult.rules" :key="line.key"><li x-text="line.text" data-testid="issue-mirror-try-rule"></li></template>
+      </ul>
+    </div>
+  </template>
+</section>

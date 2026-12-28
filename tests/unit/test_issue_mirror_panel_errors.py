@@ -32,6 +32,17 @@ MSG = {
     "assigneeUnknownPerson": "Assignee is unknown",
 }
 PANEL = PAGES / "projects" / "_repository_issue_mirror.html"
+#: The panel's form with nothing chosen but the tracker.
+FORM: dict[str, Any] = {
+    "enabled": True,
+    "tracker_id": "3",
+    "assignee": None,
+    "private": False,
+    "notify": [],
+    "rules": [],
+    "milestones": False,
+    "filters": {"with_labels": [], "without_labels": [], "skip_bots": False},
+}
 NOTIFY = [{"id": 11, "label": "Ada Park"}, {"id": 12, "label": "Niran Chai"}, {"id": 13, "label": "Build bot"}]
 
 
@@ -190,9 +201,7 @@ def test_a_known_person_keeps_their_name_and_login() -> None:
 def test_an_unknown_person_is_still_saved_and_can_be_removed() -> None:
     """The block keeps the id, so saving without touching the chip does not drop them."""
     unknown = _call("mirrorPerson", 41, {}, "Unknown person")
-    block = _call(
-        "mirrorBlock", {"enabled": True, "tracker_id": "3", "assignee": None, "private": False, "notify": [unknown]}
-    )
+    block = _call("mirrorBlock", {**FORM, "notify": [unknown]})
     assert block["notify_user_ids"] == [41]
     chip = PANEL.read_text().split('data-testid="issue-mirror-notify-chip"', 1)[1].split("</li>", 1)[0]
     assert '@click="removeNotify(p)"' in chip
@@ -213,7 +222,7 @@ def test_the_unknown_label_is_translated_on_the_page() -> None:
 )
 def test_the_fields_stay_shown_while_one_holds_an_error(enabled: bool, errors: dict[str, str], shown: bool) -> None:
     """The notify list is checked even with mirroring off, so its error must stay visible."""
-    state = {"form": {"enabled": enabled, "notify": []}, "errors": errors}
+    state = {"form": {**FORM, "enabled": enabled}, "errors": errors}
     assert _method("showFields", state) is shown
 
 
@@ -295,6 +304,5 @@ def test_a_picked_person_is_known_when_the_panel_opens_again() -> None:
 @pytest.mark.parametrize(("stored", "copied"), [({}, True), ({"comments": True}, True), ({"comments": False}, False)])
 def test_the_comments_box_is_ticked_unless_it_was_cleared(stored: dict[str, Any], copied: bool) -> None:
     """The block replaces the stored one as a whole, so a save always sends the choice."""
-    form = {"enabled": True, "tracker_id": "3", "assignee": None, "private": False, "notify": [], **stored}
-    assert _call("mirrorBlock", form)["comments"] is copied
+    assert _call("mirrorBlock", {**FORM, **stored})["comments"] is copied
     assert 'x-model="form.comments"' in PANEL.read_text()

@@ -19,7 +19,8 @@ In this version:
 - **Rules** can set the tracker, priority, tags, assignee, version and status from the labels and
   other fields on GitHub. See [Rules and filters](#rules-and-filters).
 - **Nothing is sent to GitHub.** Specivo needs no write access to the repository.
-- Issues that were already open when you turned mirroring on are not imported.
+- Issues that were already open when you turned mirroring on are brought in by a script you run
+  yourself. See [Issues that are already open](#issues-that-are-already-open).
 - Only GitHub repositories can mirror issues. The **Mirror issues** button is shown on GitHub rows
   only.
 
@@ -55,8 +56,9 @@ text instead.
 
 **Your edits win.** Once someone changes the subject, the description or a field that a rule sets in
 Specivo, GitHub's version no longer replaces that field; the others are still followed. The field is
-followed again when it holds GitHub's value. The issue in the REST API lists such fields in
-`mirror.differs`, and the MCP tool that shows an issue names them.
+followed again when it holds GitHub's value. The **On GitHub** row names such fields after
+*Different on GitHub*. The REST API lists them in `mirror.differs`, and the MCP tool that shows an
+issue names them too.
 
 A change to an issue Specivo does not know yet creates it, if the issue was opened after mirroring
 was turned on. Changes to older issues are ignored. The deletion of an issue Specivo does not have
@@ -81,35 +83,99 @@ then it takes over no other issues: not those left by a connection you removed, 
 transferred to it. Issues of a repository that was renamed while it was **disconnected** stay in
 Specivo, but are not followed again.
 
-Save the new name only after the delivery log says *The repository was renamed*. Saving **any other**
-name, or the new one before GitHub has reported it, connects a different repository: the issues of the old one stay, and are
-followed again only when you connect the old one again.
+Once GitHub has reported the new name, the repository's row on the **Repositories** tab shows it. Click
+**Use the new name** to confirm it. Saving **any other** name in the edit dialog, or the new one
+before GitHub has reported it, connects a different repository, and the dialog warns you: the issues
+of the old one stay, and are followed again only when you connect the old one again. In the REST API,
+send the integration's `reported_repo_name` back as `confirm_reported_name` in an update; it answers 409
+`repository_name_changed` if GitHub has reported another name since.
 
 !!! note "Private repositories and public projects"
     When the repository has become private and the issue in Specivo is public, new text from GitHub
     is kept out of it. An issue transferred into a private repository does not take a public issue
     along, and a private repository's new name after a rename is not shown on public issues. In a
     transfer the public issue stays without naming the new place, and, if the private repository is
-    connected as well, a new private issue is created.
+    connected as well, a new private issue is created. On such a public issue *Different on GitHub*
+    can only name the status: what changed in a private repository is not for everybody. The same
+    holds after the repository was disconnected.
 
 ## Rules and filters
 
 Rules say what a value on GitHub means in your project. They belong to one repository and are part
-of its mirror settings. In this version you set them with the REST API: they are in
-`settings.issue_mirror` of the [repository integration](repositories.md), next to the settings of
-the panel. Saving the panel keeps them.
+of the **Mirror issues** panel.
 
-| `source` | `value` | `target` |
+![The rules of a repository in the Mirror issues panel](../../assets/img/github-issue-mirror-rules.webp)
+
+Click **Add rule**, choose what the rule does, enter the value on GitHub and choose the value here:
+
+| Rule | On GitHub | Sets |
 |---|---|---|
-| `label` | The name of a label | `tracker`, `priority` or `tag` |
-| `type` | The name of an issue type | `tracker` |
-| `priority` | A value of the issue field **Priority** | `priority` |
-| `assignee` | A GitHub login | `assignee` |
-| `state` | `completed`, `not_planned`, `duplicate` (why it was closed) or `reopened` | `status` |
+| **Label sets the tracker** | The name of a label | A tracker |
+| **Label sets the priority** | The name of a label | A priority |
+| **Label adds a tag** | The name of a label | A tag of the project |
+| **Type sets the tracker** | The name of an issue type | A tracker |
+| **State sets the status** | Closed as completed, as not planned or as duplicate, or reopened | A status |
+| **Assignee sets the assignee** | A GitHub login | A person |
+| **Priority sets the priority** | A value of the issue field **Priority** | A priority |
 
-`target_id` is the id of the tracker, priority, tag, person or status. For example, issues labelled
-*bug* get the tracker with the id 2 and the tag with the id 7, and closing one as completed sets
-the status with the id 5:
+The arrows move a rule up or down, and the cross removes it. The line below the rules shows what an
+issue gets without a matching rule. Click **Save** when you are done.
+
+- **The first matching rule wins** for each field. A type wins over a label for the tracker, and the
+  Priority field over a label for the priority. Every tag whose rule matches is added. Upper and
+  lower case do not matter. A repository can have up to **100 rules**.
+- **Without a match the default is used**: the tracker and the assignee of the panel, and the
+  instance's default priority.
+- With **Set the version from the milestone** ticked, an issue gets the project's open version that has the name of its
+  milestone. Specivo never creates a version, a tag or a person.
+- **Rules decide only what they name.** A label or a login on GitHub can pick one of the values you
+  listed and nothing else. No rule makes an issue public or private.
+- **The assignee of a private issue can see it.** For issues the mirror creates private, that is the
+  person your rule or the panel names. When someone made the issue private in Specivo later, GitHub
+  no longer changes its assignee.
+- **Saving rules changes no existing issue.** They count for new issues, and for an issue that is
+  already mirrored from the next time that field changes on GitHub.
+- The filters under **Which issues to mirror** decide which GitHub issues get a Specivo issue: only
+  those with one of the labels you ask for, never those with a label you exclude, and none opened by
+  bots if you skip them. A label added later brings an issue in, if the issue was opened after mirroring was turned on. An
+  issue that is mirrored already is followed whatever its labels are.
+
+When you save, Specivo checks that everything a rule names exists and can be used. If a tracker,
+tag, priority, status or person is deleted later, the default is used instead and the delivery log
+names the rule. Such a rule does not stop you from saving other settings.
+
+!!! note "Workflow rules"
+    The status, and the tracker of an issue that exists already, change as **Git**, with the **Issue
+    mirror** role. That role has no workflow transitions until an administrator grants them in
+    **Administration → Workflows**. If the instance has workflow rules and the role may not make the
+    change, the issue keeps its value and the delivery log says so. For a closed or reopened issue
+    Git then adds the comment instead. An instance with no workflow rules allows every change.
+    The panel names the status changes that the role has no transition for, and for which tracker. Fields
+    that the workflow requires are not part of that; **Try with an issue** checks them for one issue.
+
+### Try the rules
+
+Under **Try with an issue**, enter the number of a GitHub issue that is already mirrored here, and
+click **Try the rules**. Specivo shows what a new issue like it would get and which rule decided. It
+goes by the rules as they are in the panel, saved or not, and changes nothing.
+
+![The result of trying the rules with an issue](../../assets/img/github-issue-mirror-try.webp)
+
+- **Not known yet** means that GitHub has not told Specivo about that part of the issue. Specivo goes
+  by the last delivery and does not ask GitHub. Issues mirrored before version 0.23.0 are not fully
+  known until they change on GitHub.
+- *The workflow does not let Git set this on the issue now* means that the mirrored issue itself would
+  keep its value. A new issue gets its tracker in any case.
+
+### When someone else changed the settings
+
+If someone saves other settings while your panel is open, your **Save** is refused, and what you
+entered stays in the panel. **Load the saved settings** drops your changes and shows the saved ones.
+**Replace them with mine** saves yours in their place.
+
+### Rules in the REST API
+
+The rules are in `settings.issue_mirror` of the [repository integration](repositories.md):
 
 ```json
 {
@@ -123,43 +189,14 @@ the status with the id 5:
 }
 ```
 
-An update replaces the whole `issue_mirror` block, so send the other settings with it.
+`source` is `label`, `type`, `state` (`completed`, `not_planned`, `duplicate`, `reopened`),
+`assignee` or `priority`. An update replaces the whole `issue_mirror` block, so send the other
+settings with it. Send back the `settings_version` you read as well: the update is then refused with
+409 `repository_settings_changed` if someone changed the settings, the address or the scope in between.
 
-- **The first matching rule wins** for each field. A type wins over a label for the tracker, and the
-  Priority field over a label for the priority. Every tag whose rule matches is added. Upper and
-  lower case do not matter. A repository can have up to **100 rules**.
-- **Without a match the default is used**: the tracker and the assignee of the panel, and the
-  instance's default priority.
-- With **`milestones`** on, an issue gets the project's open version that has the name of its
-  milestone. Specivo never creates a version, a tag or a person.
-- **Rules decide only what they name.** A label or a login on GitHub can pick one of the values you
-  listed and nothing else. No rule makes an issue public or private.
-- **The assignee of a private issue can see it.** For issues the mirror creates private, that is the
-  person your rule or the panel names. When someone made the issue private in Specivo later, GitHub
-  no longer changes its assignee.
-- **Saving rules changes no existing issue.** They count for new issues, and for an issue that is
-  already mirrored from the next time that field changes on GitHub.
-- **Filters** decide which GitHub issues get a Specivo issue: only those with one of the labels in
-  `with_labels`, never those with one in `without_labels`, and none opened by bots with `skip_bots`.
-  A label added later brings an issue in, if the issue was opened after mirroring was turned on. An
-  issue that is mirrored already is followed whatever its labels are.
-
-When you save, Specivo checks that everything a rule names exists and can be used. If a tracker,
-tag, priority, status or person is deleted later, the default is used instead and the delivery log
-names the rule. Such a rule does not stop you from saving other settings.
-
-!!! note "Workflow rules"
-    The status, and the tracker of an issue that exists already, change as **Git**, with the **Issue
-    mirror** role. That role has no workflow transitions until an administrator grants them in
-    **Administration → Workflows**. If the instance has workflow rules and the role may not make the
-    change, the issue keeps its value and the delivery log says so. For a closed or reopened issue
-    Git then adds the comment instead. An instance with no workflow rules allows every change.
-
-**Try the rules.** `POST /api/v1/projects/{key}/repositories/{id}/issue-mirror/try/` with the
-`number` of a mirrored GitHub issue tells which rules match it and what a new issue like it would
-get. It changes nothing. Send `issue_mirror` as well to try settings before you save them. Specivo
-goes by the last delivery about the issue. Issues mirrored before version 0.23.0 have their fields
-in `unknown` until they change on GitHub.
+`POST /api/v1/projects/{key}/repositories/{id}/issue-mirror/try/` with the `number` of a mirrored
+issue, and optionally `issue_mirror`, tries the rules. `unsure` names the fields whose value is only a
+guess, because GitHub has not sent what they depend on (`unknown`).
 
 For a private repository and a public issue in Specivo, only the status follows GitHub. The other
 fields and tags stay as they are, like the text.
@@ -242,6 +279,102 @@ Until mirroring is turned on, issue events are answered and listed in the delive
 that was opened while mirroring was off, turn mirroring on, then redeliver that issue's `opened`
 delivery from GitHub.
 
+## Issues that are already open
+
+GitHub reports only what happens from now on. The script `replay_github_issues.py` lists the open
+issues of a repository on GitHub and sends each to Specivo as if it had just been opened. Use it
+once to bring in the issues that are open already, or regularly to catch up on webhooks that never
+arrived. Specivo itself still never contacts GitHub.
+
+!!! note "A temporary tool"
+    The script fills a gap until Specivo can import and poll GitHub issues by itself. It is removed
+    then.
+
+### Prepare the script
+
+1. In the **Mirror issues** panel, under **Issues that are already open**, click **Make a replay
+   key**. Copy the webhook URL and the key: the key is shown only once.
+2. Copy
+   [`scripts/replay_github_issues.py`](https://github.com/specivo/specivo/blob/main/scripts/replay_github_issues.py)
+   to any machine that reaches both `api.github.com` and your Specivo instance. It needs Python 3.10
+   or later and nothing else.
+3. Put the address and the key in the environment. For a private repository, or one with thousands
+   of issues, also set a GitHub token that may read its issues; the script sends it to GitHub only.
+
+    ```bash
+    export SPECIVO_HOOK_URL='https://specivo.example.com/hooks/github/<id>/'
+    read -rs SPECIVO_REPLAY_KEY && export SPECIVO_REPLAY_KEY
+    ```
+
+4. See what it would send, then run it:
+
+    ```bash
+    python3 replay_github_issues.py acme/widgets --dry-run
+    python3 replay_github_issues.py acme/widgets
+    ```
+
+The replay key can create mirrored issues in this repository's project and nothing else: no pushes,
+pull requests, edits or comments. Do not give the script the webhook secret, which can. Keep the key
+secret all the same: whoever has it can invent issues, and so use up the hourly limit or take the
+place of a real one. **Remove the replay key** in the panel when you no longer need it.
+
+![The replay key in the Mirror issues panel, just made](../../assets/img/github-issue-mirror-replay-key.webp)
+
+Running the script again is safe. An issue Specivo already has is not created twice, and a run that
+stopped halfway is completed by the next one. Each run stops after **50 new issues**, because
+Specivo creates 60 an hour for one repository (see [Limits](#limits)); run it again an hour later
+for the next ones. For a large import, the administrator can raise `ISSUE_MIRROR_ISSUES_PER_HOUR`
+for a while, and you pass a higher `--max-new`. New issues that GitHub reports meanwhile count toward
+the same limit, so they may wait for the next hour.
+
+### Import without telling anybody
+
+1. In the panel, turn mirroring on with an empty **People to tell** list, no one in **Assign new
+   issues to**, and no rule that sets an assignee. On GitHub, leave **Issues** unticked in the webhook.
+2. If the project has [outgoing webhooks](webhooks.md) that should stay quiet, disable them. Pages
+   that are open in a browser still update live.
+3. Run the script until it says *Nothing new*. If it sends the same issues every time, they failed: the
+   [delivery log](#in-the-delivery-log) says why. Then wait until **Waiting to be processed** is gone
+   from the panel.
+4. Fill in **People to tell** and **Assign new issues to**, save, and enable the outgoing webhooks.
+   On GitHub, tick **Issues** and **Issue comments**.
+5. Run the script once more, for issues opened in the meantime.
+
+Nobody watches the imported issues, so later comments on them notify nobody until someone does.
+
+### Catch up regularly
+
+If GitHub cannot reach your instance, or not always, run the script from cron with
+`--created-since`. This looks every hour at the issues opened in the last two days:
+
+```cron
+15 * * * * . $HOME/.config/specivo-replay.env && python3 $HOME/replay_github_issues.py acme/widgets --created-since 2d
+```
+
+Keep the `export` lines in that file, and make it readable by you only (`chmod 600`).
+
+### What the script does not do
+
+- It sends **open issues only**. A closed one would arrive as new work.
+- The Specivo issue is dated on the day of the import. The reporter and the link to GitHub are kept.
+- Comments written before the import are not copied.
+- It only creates. Edits, closing and comments that Specivo missed on an issue it already mirrors are
+  not caught up.
+- An issue that is closed on GitHub while the script runs can arrive as open.
+- Your rules and filters apply, and outgoing webhooks and live updates fire, as for any new issue.
+
+### When the script stops
+
+| It says | What to do |
+|---|---|
+| Specivo ignored the issue | The [delivery log](#in-the-delivery-log) says why. If mirroring is off, turn it on and run the script again. If the log names another repository, correct the webhook URL or the repository's name in Specivo, then use a new label, for example `--label 2`. |
+| Specivo takes no more for now (429) | Sixty new issues of this repository wait already. Run the script again in an hour. |
+| Specivo refused the signature (401) | The key is wrong, was replaced or was removed. Make a new one. |
+| Specivo does not know this webhook URL (404) | Check the URL, and that the integration is not disabled. |
+| The repository is now called *owner/new* | Save the new name in the repository's settings in Specivo, then use it with the script. |
+| *Nothing new*, but issues are missing | [Filters](#rules-and-filters) may have left them out. After changing the filters, run the script with a new label: Specivo does not look at the same delivery twice. |
+| GitHub's request limit is reached | Wait until the time it names, or set `GITHUB_TOKEN`. |
+
 ## The panel
 
 | Field | What it does |
@@ -252,6 +385,9 @@ delivery from GitHub.
 | **People to tell** | Up to **20 people**. Each gets a notification (and an e-mail, by their notification settings), and watches the new issue. The hint under the field counts them, for example *2 of 20 people*. |
 | **Create as private issues** | Off by default. See [Private issues](#private-issues). |
 | **Copy new comments from GitHub** | On by default. See [Comments](#comments). |
+| **Rules**, **Which issues to mirror** | See [Rules and filters](#rules-and-filters). |
+| **Try with an issue** | See [Try the rules](#try-the-rules). |
+| **Issues that are already open** | Makes or removes the replay key. See [Issues that are already open](#issues-that-are-already-open). |
 
 While the box is ticked, the panel also repeats the two steps on GitHub. Below them it shows how
 mirroring is doing:
@@ -367,6 +503,9 @@ treats the title, the description and copied comments as someone else's text:
   deleted ones, but only 100 of each may wait for an issue Specivo has not heard of. Past that, a new issue or comment
   is dropped without its text and counted in **Dropped in the last 30 days**. Redeliver it from
   GitHub later to mirror it.
+- **Replayed issues** from the [script](#issues-that-are-already-open) count toward the hourly limit
+  like any other. While **60 new issues** of the repository wait, Specivo takes no more replayed ones,
+  so they never fill the backlog. Their requests have a limit of their own per minute.
 - **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
   Redelivering a delivery that was already processed changes nothing.
 - **Deletions of issues and comments Specivo does not have** are counted apart too, up to the same
@@ -398,7 +537,7 @@ Issue events appear in the repository's
 | … The workflow does not let Git change the status. | Processed | Grant the **Issue mirror** role the transition in **Administration → Workflows**. |
 | *owner/repo#8* is not mirrored: it has none of the wanted labels. | Ignored | Normal: a [filter](#rules-and-filters) leaves it out. |
 | The change of *owner/repo#8* is older than what is already known. | Processed | Normal: a newer change arrived first. |
-| *owner/repo#8* is not mirrored: it was opened before mirroring was turned on. | Ignored | Normal. To mirror it, redeliver its `opened` delivery from GitHub. |
+| *owner/repo#8* is not mirrored: it was opened before mirroring was turned on. | Ignored | Normal. To mirror it, redeliver its `opened` delivery from GitHub, or run the [script](#issues-that-are-already-open). |
 | *owner/repo#8* waits for the delivery that creates it. | Accepted | Normal: a change arrived before the issue itself. It is applied after it. |
 | *owner/repo#8* waits for the transfer event of its old repository. | Accepted | Normal for a transferred issue. If it stays so, check the webhook of the old repository. |
 | The issue of *owner/repo#8* was moved to another project; it is not changed there. | Processed | Normal: Specivo follows an issue only in the project of the integration. |
