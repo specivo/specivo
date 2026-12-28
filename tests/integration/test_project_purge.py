@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, event, func, select, text
+from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
@@ -41,10 +41,11 @@ from specivo.services.ai_usage_service import AiUsageService
 from specivo.services.project_service import ProjectService
 from specivo.services.wiki_service import WikiService
 from specivo.testing.factories.issue import IssueFactory
+from specivo.testing.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from specivo.testing.factories.meeting import add_meeting
 from specivo.testing.factories.notification import NotificationFactory
 from specivo.testing.factories.project import ProjectFactory
-from specivo.testing.factories.time_entry import TimeEntryFactory
+from specivo.testing.factories.time_entry import TimeEntryActivityFactory, TimeEntryFactory
 from specivo.testing.factories.user import TEST_PASSWORD, UserFactory
 from tests.integration.no_ai_guard import (
     AiCallGuard,
@@ -223,16 +224,14 @@ async def test_admin_spend_keeps_its_rollup_after_the_purge_removes_modules(
 
 
 async def _issue_lookups(session: AsyncSession) -> dict[str, int]:
-    tracker, status, priority = (
-        await session.execute(
-            select(
-                select(func.min(Tracker.id)).scalar_subquery(),
-                select(func.min(IssueStatus.id)).scalar_subquery(),
-                select(func.min(IssuePriority.id)).scalar_subquery(),
-            )
-        )
-    ).one()
-    return {"tracker_id": tracker, "status_id": status, "priority_id": priority}
+    """A tracker, status and priority of this test's own."""
+    status, priority = StatusFactory.build(), PriorityFactory.build()
+    session.add_all((status, priority))
+    await session.flush()
+    tracker = TrackerFactory.build(default_status_id=status.id)
+    session.add(tracker)
+    await session.flush()
+    return {"tracker_id": tracker.id, "status_id": status.id, "priority_id": priority.id}
 
 
 async def _add_issue(session: AsyncSession, project: Project, actor: User) -> Issue:
@@ -357,8 +356,7 @@ async def test_hidden_from_readers_and_keyword_search_before_worker_runs(
 _SEED_ISSUES = text("""
     INSERT INTO issues
        (project_id, project_key, sequence_number, subject, tracker_id, status_id, priority_id, author_id, lock_version)
-    SELECT :project, :key, seq, 'Purge workload', (SELECT min(id) FROM trackers),
-       (SELECT min(id) FROM issue_statuses), (SELECT min(id) FROM issue_priorities), :actor, 0
+    SELECT :project, :key, seq, 'Purge workload', :tracker_id, :status_id, :priority_id, :actor, 0
     FROM generate_series(1, :size) AS seq
 """)
 
@@ -373,27 +371,26 @@ _SEED_JOURNALS = text("""
 """)
 
 
-async def _seed(session: AsyncSession) -> tuple[Project, Project, User]:
+async def _seed(session: AsyncSession) -> tuple[Project, Project, User, dict[str, int]]:
     key = uuid4().hex[:8].upper()
     target = ProjectFactory.build(key=f"PB{key}", identifier=f"purge-batch-{key.lower()}")
     neighbour = ProjectFactory.build(key=f"PN{key}", identifier=f"purge-neighbour-{key.lower()}")
     actor = UserFactory.build()
     session.add_all((target, neighbour, actor))
     await session.flush()
+    lookups = await _issue_lookups(session)
     for project, size in ((target, 20000), (neighbour, 3)):
         await session.execute(
-            _SEED_ISSUES, {"project": project.id, "key": project.key, "actor": actor.id, "size": size}
+            _SEED_ISSUES, {"project": project.id, "key": project.key, "actor": actor.id, "size": size} | lookups
         )
         await session.execute(_SEED_JOURNALS, {"project": project.id})
-    return target, neighbour, actor
+    return target, neighbour, actor, lookups
 
 
-async def _seed_neighbour(session: AsyncSession, project: Project, actor: User) -> int:
+async def _seed_neighbour(session: AsyncSession, project: Project, actor: User, activity_id: int) -> int:
     issue_ids = list(await session.scalars(select(Issue.id).where(Issue.project_id == project.id).order_by(Issue.id)))
     first, second = issue_ids[:2]
     await WikiService().create_page(session, project.id, "Neighbour procedures", "Retain this page", actor)
-    activity = await session.scalar(select(func.min(TimeEntryActivity.id)))
-    assert activity is not None
     attachment = Attachment(
         container_type="Issue",
         container_id=first,
@@ -404,7 +401,7 @@ async def _seed_neighbour(session: AsyncSession, project: Project, actor: User) 
     session.add_all(
         [
             attachment,
-            TimeEntryFactory.build(project_id=project.id, issue_id=first, user_id=actor.id, activity_id=activity),
+            TimeEntryFactory.build(project_id=project.id, issue_id=first, user_id=actor.id, activity_id=activity_id),
             IssueRelation(issue_from_id=first, issue_to_id=second, relation_type="relates"),
             NotificationFactory.build(project_id=project.id, issue_id=first, user_id=actor.id),
             _usage_entry(project, actor, first),
@@ -458,6 +455,8 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     monkeypatch.setattr(project_purge, "publish", lambda _: None)
     target = neighbour = actor = None
+    lookups: dict[str, int] = {}
+    activity = TimeEntryActivityFactory.build()
     mail_id = attachment_id = None
     transactions: list[int] = []
     writes: Counter[str] = Counter()
@@ -477,9 +476,11 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
 
     try:
         async with factory.begin() as session:
-            target, neighbour, actor = await _seed(session)
+            target, neighbour, actor, lookups = await _seed(session)
+            session.add(activity)
+            await session.flush()
             await conversations.create(session, kind="chat", project_id=neighbour.id, access="members")
-            attachment_id = await _seed_neighbour(session, neighbour, actor)
+            attachment_id = await _seed_neighbour(session, neighbour, actor, activity.id)
             issue_id = await session.scalar(select(Issue.id).where(Issue.project_id == target.id).limit(1))
             mail = InboundMessage(
                 project_id=target.id,
@@ -563,6 +564,11 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
                     await session.delete(row)
             if actor is not None:
                 await session.execute(delete(User).where(User.id == actor.id))
+            if lookups:
+                await session.execute(delete(TimeEntryActivity).where(TimeEntryActivity.id == activity.id))
+                await session.execute(delete(Tracker).where(Tracker.id == lookups["tracker_id"]))
+                await session.execute(delete(IssueStatus).where(IssueStatus.id == lookups["status_id"]))
+                await session.execute(delete(IssuePriority).where(IssuePriority.id == lookups["priority_id"]))
 
 
 @pytest.mark.serial

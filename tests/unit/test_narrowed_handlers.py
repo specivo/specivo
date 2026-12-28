@@ -273,8 +273,8 @@ class TestCalendarFeedCache:
             patch.object(delivery, "_redis", AsyncMock(return_value=redis)),
             caplog.at_level(logging.WARNING, logger=delivery.__name__),
         ):
-            assert await delivery._cached(self.feed) is None  # type: ignore[arg-type]
-            await delivery._store(self.feed, b"BEGIN:VCALENDAR")  # type: ignore[arg-type]
+            assert await delivery._cached(self.feed, "0") is None  # type: ignore[arg-type]
+            await delivery._store(self.feed, b"BEGIN:VCALENDAR", "0")  # type: ignore[arg-type]
             await delivery.drop_cache(self.feed)  # type: ignore[arg-type]
         messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
         assert len(messages) == 2
@@ -288,7 +288,8 @@ class TestCalendarFeedCache:
         redis = MagicMock(
             get=AsyncMock(side_effect=BOOM), set=AsyncMock(side_effect=BOOM), delete=AsyncMock(side_effect=BOOM)
         )
-        args: tuple[Any, ...] = (self.feed, b"x") if call == "_store" else (self.feed,)
+        extra: dict[str, tuple[Any, ...]] = {"_cached": ("0",), "_store": (b"x", "0")}
+        args = (self.feed, *extra.get(call, ()))
         with patch.object(delivery, "_redis", AsyncMock(return_value=redis)), pytest.raises(RuntimeError):
             await getattr(delivery, call)(*args)
 

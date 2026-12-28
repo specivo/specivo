@@ -267,7 +267,7 @@ async def test_the_grant_records_whether_the_user_is_an_agent_and_whom_it_works_
     monkeypatch.setattr(issue_read_rule, "module_on", yes)
     monkeypatch.setattr(acting_principal, "account_holds_admin", no)
     agent = SimpleNamespace(id=ME, is_admin=False, is_service_account=True, works_for_id=PERSON)
-    project = SimpleNamespace(id=PROJECT)
+    project = SimpleNamespace(id=PROJECT, deleting_at=None)
     grant = await topics._grant_for(None, agent, project, "project:3")  # type: ignore[arg-type]
     assert grant is not None and (grant.is_agent, grant.works_for_id) == (True, PERSON)
 
