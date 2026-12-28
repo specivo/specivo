@@ -137,7 +137,9 @@ def _wait_from(request: Request, since: datetime, rules: RequestRules) -> None:
     put_off = planned is not None and request.remind_at is not None and planned > request.remind_at
     request.waiting_since = since
     set_due(request, rules)
-    if put_off and planned is not None and request.remind_at is not None:
+    if planned is None:  # nobody was to be told of it, and still is not
+        request.remind_at = None
+    elif put_off and request.remind_at is not None:
         request.remind_at = max(request.remind_at, planned)
 
 

@@ -177,3 +177,13 @@ def test_a_deleted_first_message_brings_no_put_off_reminder_forward() -> None:
     plain = _request()
     bursts.shrink(plain, [later], RULES, FRIDAY + timedelta(hours=1))
     assert plain.remind_at == plain.due_at == DUE + timedelta(minutes=10)
+
+
+def test_a_deleted_first_message_plans_no_reminder_where_there_was_none() -> None:
+    strict = _rules(requires_issue=True)
+    old = _request()
+    bursts.answer(old, DUE, 2, RULES)
+    now = datetime(2026, 12, 20, 3, 0, tzinfo=UTC)
+    bursts.apply_rules(old, now, strict)
+    bursts.shrink(old, [Message(3, FRIDAY + timedelta(minutes=10), None, None, None)], strict, now)
+    assert (old.status, old.remind_at) == (ANSWERED, None)
