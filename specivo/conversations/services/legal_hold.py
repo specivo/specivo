@@ -9,8 +9,9 @@ conversation is not told. A held meeting keeps its recording too
 
 Setting one locks the project's row, then the owner's (a meeting's), then the
 conversation's. Deleting a project, or a meeting's recording, takes the first
-or the second and then looks for holds, so of the two the later is refused. After a hold is cleared the next daily run deletes
-what is past its retention.
+or the second and then looks for holds, so of the two the later is refused.
+
+After a hold is cleared the next daily run deletes what is past its retention.
 """
 
 from __future__ import annotations
