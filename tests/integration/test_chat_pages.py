@@ -160,7 +160,10 @@ async def test_older_messages_are_a_plain_link_and_a_fragment(
     page = (await view(client, world, "author", "chat/1/?before=71")).text
     part = (await view(client, world, "author", "chat/1/messages/?before=71")).text
     assert numbers(page) == numbers(part) == list(range(21, 71))
-    assert "<html" not in part and "before=21" in part and "after=70" in part
+    assert "before=21" in page and "after=70" in page
+    assert "<html" not in part and "before=21" in part and "after=70" not in part, "it joins what is there"
+    newer = (await view(client, world, "author", "chat/1/messages/?after=20")).text
+    assert "after=70" in newer and "before=21" not in newer
     around = numbers((await view(client, world, "author", "chat/1/?at=40")).text)
     assert 40 in around and len(around) <= 51
     assert numbers((await view(client, world, "author", "chat/1/messages/?numbers=3,5")).text) == [3, 5]

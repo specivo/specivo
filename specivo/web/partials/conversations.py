@@ -84,9 +84,13 @@ async def messages_partial(
     """A window of the chat's messages (see the module docstring)."""
     project, chat = await find_chat(db, project.key, number, user, request=request)
     page = OpenChat(request, db, user, project, chat)
-    return render(
-        request, "pages/conversations/_messages.html", {**await page.base_context(), **await page.messages(ask)}
-    )
+    context = {**await page.base_context(), **await page.messages(ask)}
+    # It goes beside the messages that are there already, so it leads on in its own direction only.
+    if ask.before is not None:
+        context["newer_query"] = ""
+    elif ask.after is not None:
+        context["older_query"] = ""
+    return render(request, "pages/conversations/_messages.html", context)
 
 
 # ---------------------------------------------------------------------------

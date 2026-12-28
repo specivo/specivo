@@ -215,26 +215,33 @@ function api(path) {
 
 /** Draw message *number* anew, keeping whether its speaker is named; the focus goes to it. */
 async function redraw(number) {
-    const old = document.getElementById(`p${number}`);
-    if (!old) return;
+    // Those that answer the message quote it, so they are read anew with it.
+    const answers = Array.from(state.list.querySelectorAll(`[data-sp-chat-reply-to="${number}"]`),
+        (reply) => numberOf(reply.closest(MESSAGE)));
+    const numbers = Array.from(new Set([number, ...answers]));
+    if (!document.getElementById(`p${number}`)) return;
     let html = '';
     try {
-        const response = await fetch(`${state.box.getAttribute('data-messages')}?numbers=${number}`, {
+        const response = await fetch(`${state.box.getAttribute('data-messages')}?numbers=${numbers.join(',')}`, {
             credentials: 'same-origin', headers: { 'HX-Request': 'true' },
         });
         if (response.ok && !response.redirected) html = await response.text();
     } catch (_e) { /* the page is loaded again below */ }
-    const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById(`p${number}`);
-    if (!fresh) {
-        window.location.reload();
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    if (!numbers.every((one) => page.getElementById(`p${one}`))) {
+        window.location.reload(); // also when more messages answer it than one request may ask for
         return;
     }
+    numbers.forEach((one) => replaceMessage(document.getElementById(`p${one}`), page.getElementById(`p${one}`)));
+    document.querySelector(`#p${number} [data-sp-chat-menu-toggle]`).focus({ preventScroll: true });
+}
+
+/** Put *fresh* in the place of *old*, which keeps whether it starts a turn. */
+function replaceMessage(old, fresh) {
     const turn = old.classList.contains('sp-transcript-turn');
     fresh.classList.toggle('sp-transcript-turn', turn);
     fresh.querySelector('[data-sp-speaker-name]').classList.toggle('sp-visually-hidden', !turn);
-    const row = document.importNode(fresh, true);
-    old.replaceWith(row);
-    row.focus({ preventScroll: true });
+    old.replaceWith(document.importNode(fresh, true));
 }
 
 /** The issues that hold a copy of what was hidden: the note the page shows managers, read anew. */

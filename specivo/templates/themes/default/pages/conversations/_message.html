@@ -18,7 +18,7 @@
   <div class="sp-chat-body">
     {% if r.reply %}
     {% if r.reply.number %}
-    <a class="sp-chat-reply" href="{{ r.reply.url | prefixed }}" data-testid="message-reply"><span class="sp-chat-reply-who">{% trans name=r.reply.name %}In reply to %(name)s{% endtrans %}</span> <span>{{ r.reply.text }}</span></a>
+    <a class="sp-chat-reply" href="{{ r.reply.url | prefixed }}" data-sp-chat-reply-to="{{ r.reply.number }}" data-testid="message-reply"><span class="sp-chat-reply-who">{% trans name=r.reply.name %}In reply to %(name)s{% endtrans %}</span> <span>{{ r.reply.text }}</span></a>
     {% else %}
     <p class="sp-chat-reply" data-testid="message-reply">{% trans %}In reply to a message that is not recorded{% endtrans %}</p>
     {% endif %}

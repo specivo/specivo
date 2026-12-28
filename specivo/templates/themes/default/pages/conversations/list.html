@@ -39,7 +39,7 @@
   {% else %}<p>{% trans %}You see here the chats you may open. People who manage the project's chats connect new ones and add members.{% endtrans %}</p>{% endif %}
 </div>
 {% else %}
-<form method="get" action="{{ list_url }}" class="sp-form-row sp-meeting-filters" data-testid="chat-filters">
+<form method="get" action="{{ list_url }}" class="sp-form-row sp-meeting-filters sp-chat-list-filters" data-testid="chat-filters">
   <div class="sp-form-field">
     <label class="filter-label" for="sp-chat-q">{% trans %}Title{% endtrans %}</label>
     <input type="search" id="sp-chat-q" name="q" class="filter-input" maxlength="200" value="{{ filters.q or '' }}">

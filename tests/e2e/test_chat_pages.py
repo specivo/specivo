@@ -96,7 +96,9 @@ def test_read_and_scroll_to_older_messages(admin_page: Page, chat: ChatBot, key:
 
 
 def test_older_messages_without_javascript(browser, e2e_server: str, _admin_auth, chat: ChatBot, key: str) -> None:
-    context = browser.new_context(base_url=e2e_server, java_script_enabled=False)
+    context = browser.new_context(
+        base_url=e2e_server, java_script_enabled=False, viewport={"width": 1280, "height": 800}
+    )
     context.add_cookies(_admin_auth[1])
     page = ChatPage(context.new_page())
     page.open(key)

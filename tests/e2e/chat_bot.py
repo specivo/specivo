@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from tests.e2e.e2e_helpers import db_value
+
 CHAT_ID = "-1002003004"
 DANA = {"external_user_id": "501", "display_name": "Dana Wong", "username": "dana"}
 ALEX = {"external_user_id": "700", "display_name": "Alex Rivera"}
@@ -42,6 +44,13 @@ def _partitions() -> None:
     assert done.returncode == 0, done.stderr
 
 
+def _notice(api: httpx.Client) -> None:
+    """The recording notice an administrator writes, older than the messages of the tests."""
+    text = "This chat is recorded for ACME. Questions: support@example.com"
+    _ok(api.post("/api/v1/admin/conversations/notice-texts/", json={"language": "en", "text": text}))
+    db_value("UPDATE conv.notice_texts SET created_at = now() - interval '30 days' RETURNING id")
+
+
 def _ok(resp: httpx.Response) -> Any:
     assert resp.status_code in (200, 201), resp.text
     return resp.json()
@@ -52,6 +61,7 @@ class ChatBot:
 
     def __init__(self, api: httpx.Client, project_key: str, name: str = "ACME helper") -> None:
         _partitions()
+        _notice(api)
         self.key = project_key
         login = f"bot-{project_key.lower()}"
         role = _ok(
@@ -83,7 +93,13 @@ class ChatBot:
 
     def connect(self, code: str, title: str, chat_id: str = CHAT_ID) -> dict:
         body = {"title": title, "type": "group", "connect_code": code}
-        return _ok(self.http.put(self._url(chat_id), json=body))
+        chat = _ok(self.http.put(self._url(chat_id), json=body))
+        # As a bot does: nothing is recorded before the people in the chat were told.
+        notice = _ok(self.http.get(f"/api/v1/conversation-sources/{self.source['id']}/notice/", params={"lang": "en"}))
+        posted = {"type": "notice", "external_id": "n1", "language": notice["language"], "version": notice["version"]}
+        at = (self.start - timedelta(days=2)).isoformat()
+        self.send({**posted, "occurred_at": at, "pinned": True}, chat_id=chat_id)
+        return chat
 
     def send(self, *events: dict, chat_id: str = CHAT_ID) -> None:
         for at in range(0, len(events), 50):

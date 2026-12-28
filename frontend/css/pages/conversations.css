@@ -19,7 +19,7 @@
 /* Column-reverse with one child: the region opens at its last message without a script, and stays where the
    reader is when older messages are put before. A window that starts at its first message opens there. */
 .sp-chat-scroll {
-  display: flex; flex-direction: column-reverse; max-height: max(24rem, calc(100dvh - 12rem)); overflow-y: auto;
+  display: flex; flex-direction: column-reverse; max-height: max(19rem, calc(100dvh - 26.5rem)); overflow-y: auto;
   overscroll-behavior: contain; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
   background: var(--sp-bg-surface);
 }
@@ -128,4 +128,11 @@ a.sp-chat-mark { text-decoration: underline; }
   .sp-chat-body { grid-column: 1; }
   .sp-chat-message .sp-passage-tools { margin-left: auto; }
   .sp-chat-message .sp-passage-menu-toggle { min-width: 2.75rem; min-height: 2.75rem; }
+}
+
+.sp-chat-list-filters .filter-input { width: 16rem; max-width: 100%; }
+@media (max-width: 600px) {
+  .sp-chat-list-filters .filter-input { width: 100%; }
+  .sp-chat .sp-transcript-search { flex-flow: row wrap; align-items: flex-end; }
+  .sp-chat .sp-transcript-search-field { flex: 1 1 10rem; }
 }
