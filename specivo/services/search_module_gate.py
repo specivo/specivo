@@ -75,3 +75,6 @@ class ModuleGate:
 
 #: Wiki pages, and attachments on them, need the wiki module.
 WIKI_GATE = ModuleGate.for_permission(Permission.VIEW_WIKI)
+#: Transcripts need the meetings module, chats the conversations module.
+MEETINGS_GATE = ModuleGate.for_permission(Permission.VIEW_MEETINGS)
+CONVERSATIONS_GATE = ModuleGate.for_permission(Permission.VIEW_CONVERSATIONS)

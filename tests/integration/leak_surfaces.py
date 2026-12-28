@@ -350,7 +350,9 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         "/api/v1/search/",
         params={"q": "CANARY", "mode": "keyword", "project_key": "{key}"},
-        absent_for_all=True,
+        shows=("title",),
+        count="total_count",
+        hidden_count=0,
     ),
     Surface(
         "search.semantic",
@@ -365,7 +367,9 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         "/api/v1/search/",
         params={"q": "CANARY", "mode": "hybrid", "project_key": "{key}"},
-        absent_for_all=True,
+        shows=("title",),
+        count="total_count",
+        hidden_count=0,
         lenient=True,
     ),
     Surface(
@@ -382,7 +386,7 @@ SURFACES: tuple[Surface, ...] = (
         params={"q": "OPENMARK-91c2", "mode": "keyword", "project_key": "{key}", "expand": "1"},
         shows=("open", "title"),
     ),
-    Surface("web.search", "web", "/search/", params={"q": "CANARY"}, absent_for_all=True),
+    Surface("web.search", "web", "/search/", params={"q": "CANARY"}, shows=("title",)),
     # --- calendar and time ---
     Surface(
         "agenda",

@@ -350,7 +350,7 @@ async def test_a_purge_reaches_the_passages_split_from_it_and_nothing_else(
 
     assert await _tables_holding(db_session, ROOM, MISHEARD) == []
     # Passage 2 still says the code (nobody redacted it); its earlier versions are gone with the purge.
-    assert await _tables_holding(db_session, SECRET) == ["conv.passages: " + SECRET]
+    assert await _tables_holding(db_session, SECRET) == ["conv.passage_chunks: " + SECRET, "conv.passages: " + SECRET]
     assert sorted(await _tables_holding(db_session, badge)) == [
         f"conv.passage_redactions: {badge}",
         f"conv.passage_revision_originals: {badge}",

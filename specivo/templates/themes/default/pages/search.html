@@ -214,6 +214,8 @@
     {% set border_class = 'search-result result-type-attachment' %}
   {% elif r.result_type == 'decision' %}
     {% set border_class = 'search-result result-type-decision' %}
+  {% elif r.result_type == 'passage' %}
+    {% set border_class = 'search-result result-type-passage' %}
   {% else %}
     {% set border_class = 'search-result' %}
   {% endif %}
@@ -293,6 +295,23 @@
       <span class="project-key">{{ r.project_key }}</span>
       <span>{% trans number=number %}Decision %(number)s{% endtrans %}</span>
       {% if r.status %}<span class="sp-search-decision-status sp-search-decision-status--{{ r.status }}" data-testid="decision-status">{{ {'proposed': _('Proposed'), 'accepted': _('Accepted'), 'superseded': _('Superseded'), 'rejected': _('Rejected')}.get(r.status, r.status) }}</span>{% endif %}
+    </div>
+
+    {# --- Passage result: what was said in a meeting or written in a chat (a chat has no page of its own) --- #}
+    {% elif r.result_type == 'passage' %}
+    <div class="result-header">
+      {{ icon_comment | safe }}
+      {% if r.kind == 'meeting' %}
+      <a class="result-title" href="{{ base }}/projects/{{ r.project_key }}/meetings/{{ r.ref.split('#')[0].rsplit('/', 1)[-1] }}/#p{{ r.id }}">{{ r.title }}</a>
+      {% else %}
+      <span class="result-title">{{ r.title or r.ref.split('#')[0] }}</span>
+      {% endif %}
+    </div>
+    <div class="result-subtitle">
+      <span class="project-key">{{ r.project_key }}</span>
+      <span>{{ _('Meeting') if r.kind == 'meeting' else _('Chat') }}</span>
+      {% if r.speaker %}<span>{{ r.speaker }}</span>{% endif %}
+      <span>{{ r.occurred_at | localdt(user.timezone) }}</span>
     </div>
 
     {# --- Fallback for unknown result types --- #}

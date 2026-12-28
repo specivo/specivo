@@ -199,6 +199,16 @@ until you add rules. If your instance has workflow rules, grant the **Issue mirr
 transitions you want under **Administration → Workflows**. A downgrade removes the rules from the
 settings. Issues keep the values they have.
 
+### Search in meetings and chats (migration `0254`)
+
+Search now also finds what was said in [meetings and chats](../issues/finding.md#meetings-and-chats).
+Transcripts and chats you already have are indexed by `celery-worker` when it starts, in the
+background; there is nothing to run. With an embedding model, `celery-embeddings` then embeds what
+is not older than 12 months. To embed everything or nothing, set
+[`CONVERSATION_EMBEDDINGS`](semantic-search.md#what-gets-indexed) to `all` or `off` before the
+upgrade. Restart `celery-worker`, `celery-embeddings` and `celery-beat` with the upgrade. A
+downgrade removes the index; the transcripts and chats stay.
+
 ## Upgrading to 0.22.0
 
 ### Images from other sites are blocked

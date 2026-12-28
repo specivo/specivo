@@ -81,12 +81,15 @@ _T = "specivo.tasks."
 TASK_FAMILIES: dict[str, TaskFamily] = {
     # Indexing: a few sources, or one project.
     f"{_T}embeddings.embed_search_sources": TaskFamily.INDEXING,
+    f"{_T}embeddings.embed_conversation_chunks": TaskFamily.INDEXING,
     f"{_T}entity_links.rebuild_entity_links": TaskFamily.INDEXING,
     f"{_T}glossary.rematch_glossary": TaskFamily.INDEXING,
     f"{_T}link_suggestions.compute_similar_links": TaskFamily.INDEXING,
     f"{_T}concepts.extract_concepts": TaskFamily.INDEXING,
     # Maintenance: corpus-wide, resumable or idempotent.
     f"{_T}embeddings.backfill_model_embeddings": TaskFamily.MAINTENANCE,
+    f"{_T}embeddings.embed_missing_conversation_chunks": TaskFamily.MAINTENANCE,
+    f"{_T}conversations.index_conversations": TaskFamily.MAINTENANCE,
     f"{_T}search.reindex_fts_task": TaskFamily.MAINTENANCE,
     f"{_T}audit_issue_ids.backfill_audit_issue_ids": TaskFamily.MAINTENANCE,
     f"{_T}entity_links.rebuild_link_graph_task": TaskFamily.MAINTENANCE,

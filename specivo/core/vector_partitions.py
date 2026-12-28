@@ -39,6 +39,9 @@ functions here create and drop them:
   into a partition without an index, which is several times faster than
   inserting into a live graph); :func:`index_validity` says whether the index
   is there and valid.
+- :func:`ensure_shared_index` and :func:`drop_shared_index` are for a table
+  whose models share partitions (the embeddings of conversations): one partial
+  index per model on the partitioned table itself.
 - :func:`hnsw_index_sql` is the ``CREATE INDEX`` statement alone, with an
   optional predicate, for tables whose models share a partition (one partial
   index per model, ``WHERE model_id = N``).
@@ -276,6 +279,58 @@ async def ensure_partition(
     if created:
         logger.info("Created vector storage %s (%d dimensions) with index %s", partition, dimensions, index)
     return created
+
+
+@dataclass(frozen=True, slots=True)
+class SharedIndex:
+    """The HNSW index of one model on a table whose models share partitions (kinds, months)."""
+
+    table: str
+    name: str
+    column: str
+    model_id: int
+    dimensions: int
+
+    @property
+    def qualified(self) -> str:
+        schema, _bare = _schema_and_name(self.table)
+        return f"{schema}.{self.name}" if schema else self.name
+
+
+async def ensure_shared_index(session: AsyncSession, index: SharedIndex) -> bool:
+    """Create the partial index on the partitioned table itself where it is missing; True when it was.
+
+    PostgreSQL keeps one on every leaf, and makes it on a partition attached
+    later. Writes to the table wait until the caller commits, so it is made
+    before the model has rows there. Raises :class:`VectorStorageBusyError`
+    when a lock stayed busy.
+    """
+    check_dimensions(index.dimensions)
+    if await _exists(session, index.qualified):
+        return False
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:namespace, hashtext(:key))"),
+        {"namespace": ADVISORY_NAMESPACE, "key": f"{index.table}:{int(index.model_id)}"},
+    )
+    if await _exists(session, index.qualified):
+        return False
+    await _set_index_memory(session)
+    async with _lock_timeout(session, f"creating {index.qualified}"):
+        await session.execute(
+            text(hnsw_index_sql(index.name, index.table, index.column, index.dimensions, model_id=index.model_id))
+        )
+    logger.info("Created the vector index %s", index.qualified)
+    return True
+
+
+async def drop_shared_index(session: AsyncSession, table: str, name: str) -> bool:
+    """Drop a :class:`SharedIndex` and those of its partitions; True when it existed. The caller commits."""
+    qualified = SharedIndex(table, name, "", 0, 0).qualified
+    if not await _exists(session, qualified):
+        return False
+    async with _lock_timeout(session, f"dropping {qualified}"):
+        await session.execute(text(f"DROP INDEX IF EXISTS {_checked(qualified)}"))
+    return True
 
 
 async def drop_partition(session: AsyncSession, table: ModelVectorTable, model_id: int) -> bool:

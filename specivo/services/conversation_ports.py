@@ -1,6 +1,6 @@
 """Core's side of the conversations boundary: the ports, implemented and registered, and the hooks core fills in.
 
-:mod:`specivo.conversations` asks core everything through six ports
+:mod:`specivo.conversations` asks core everything through seven ports
 (:mod:`specivo.conversations.ports`); this module answers them from core's
 services and models and registers them with :func:`install`, which runs on
 import. The web app imports it at start-up; any other entry point (a worker,
@@ -25,6 +25,8 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
   time zone or working hours exist yet: ``None``, the instance default), and
   who the recording notice names.
 - :class:`CoreClients`: the clients of a project (``specivo.services.client_access``).
+- :class:`~specivo.services.conversation_embeddings.CoreEmbeddingModels`: the
+  queue of search chunks to embed.
 - :class:`~specivo.services.conversation_journal.CoreJournal`: audit rows and
   live events of chats.
 """
@@ -35,7 +37,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import Any
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -58,6 +60,7 @@ from specivo.services import (
 )
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope, is_global_admin
+from specivo.services.conversation_embeddings import CoreEmbeddingModels
 from specivo.services.conversation_journal import CoreJournal
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
@@ -356,6 +359,12 @@ class CorePeople:
     ) -> int:
         return (await _externals.find_or_create(session, project_id, name, actor, viewers)).id
 
+    async def externals_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
+        stmt = select(ExternalParticipant.id).where(func.lower(ExternalParticipant.name) == name.strip().lower())
+        for viewer in viewers:
+            stmt = stmt.where(await visible_clause(session, viewer))
+        return set(await session.scalars(stmt))
+
     async def externals_out(self, session: AsyncSession, ids: Iterable[int]) -> dict[int, ExternalParticipantOut]:
         # One query even for no ids, so a list's query count does not depend on what its rows name.
         wanted = sorted(set(ids))
@@ -411,6 +420,9 @@ class CoreProjectFacts:
             for pid, key, language in rows.all()
         }
 
+    async def search_config(self, session: AsyncSession, project_id: int) -> str:
+        return str(await session.scalar(select(cast(func.specivo_fts_config(project_id), String))))
+
     async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:
         return await conversation_notice.read_details(session)
 
@@ -426,6 +438,9 @@ class CoreClients:
     ) -> bool:
         return await client_access.may_choose(session, actor, project_id, client_id, current)
 
+    async def find(self, session: AsyncSession, actor: User, key: str) -> tuple[int, set[int]] | None:
+        return await client_access.find_for_viewers(session, await nameable_users.viewers(session, actor), key)
+
 
 def install() -> None:
     """Register core's ports, the meeting policy, link and outcome hooks, series memory, speech jobs (idempotent)."""
@@ -436,6 +451,7 @@ def install() -> None:
         facts=CoreProjectFacts(),
         journal=CoreJournal(),
         clients=CoreClients(),
+        embedding_models=CoreEmbeddingModels(),
     )
     # Each registers itself on import.
     from specivo.services import (  # noqa: F401

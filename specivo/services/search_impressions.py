@@ -98,7 +98,9 @@ def actor_kind(user: User) -> str:
 
 
 def ref_of(result: SearchResult) -> str:
-    """The stable ref of a result: its type and id (``issue:12``), never its title."""
+    """The stable ref of a result: its type and id (``issue:12``), a passage's own ref; never its title."""
+    if result.ref is not None:
+        return result.ref
     return f"{result.result_type}:{result.id}"
 
 

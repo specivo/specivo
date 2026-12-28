@@ -14,6 +14,10 @@
   month to three ahead, and the months waiting in its default partition
   (``specivo.services.conversation_partitions``). Audited as
   ``conversation_partitions_created`` when it created any.
+- index_conversations: when a worker starts, and daily: index the
+  conversations the search index does not have yet, or that older rules cut
+  (``specivo.services.conversation_index_backfill``), then queue the
+  embedding of what has none.
 """
 
 from __future__ import annotations
@@ -31,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 _SWEEP_LOCK_KEY = "specivo:sweep_conversation_orphans"
 _SWEEP_LOCK_TIMEOUT = 1800  # seconds
+_INDEX_LOCK_KEY = "specivo:index_conversations"
+_INDEX_LOCK_TIMEOUT = 3600  # seconds
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=300)
@@ -81,6 +87,41 @@ async def _ensure_partitions_async() -> dict[str, list[str]]:
             created = await ensure_and_audit(session, commit=True)
             await session.commit()
     return created
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=300)
+def index_conversations(self) -> None:
+    """Index the conversations that wait for it; see the module docstring."""
+    from specivo.tasks.embeddings import embed_missing_conversation_chunks
+
+    try:
+        run_async(_index_async())
+    except Exception as exc:  # noqa: BLE001 - logged without its content, then retried
+        logger.warning("Indexing conversations for search failed: %s", describe_error(exc))
+        raise self.retry(exc=RuntimeError(describe_error(exc))) from None
+    embed_missing_conversation_chunks.apply_async(retry=False)
+
+
+async def _index_async() -> int:
+    from specivo.services import conversation_index_backfill
+    from specivo.tasks._async import task_session
+
+    async with beat_lock(_INDEX_LOCK_KEY, _INDEX_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            return 0
+        async with task_session() as session:
+            return await conversation_index_backfill.run(session)
+
+
+@worker_ready.connect
+def _index_at_start(**_kwargs) -> None:
+    """Queue the index backfill once when a worker starts: after an upgrade nobody has to run anything."""
+    if MEDIA_WORKER:
+        return
+    try:
+        index_conversations.apply_async(retry=False)
+    except Exception as exc:  # noqa: BLE001 - a start-up step must not stop the worker
+        logger.warning("Could not queue the conversation index backfill: %s", describe_error(exc))
 
 
 @worker_ready.connect

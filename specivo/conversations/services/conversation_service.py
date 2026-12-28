@@ -39,6 +39,7 @@ from specivo.conversations.models.conversation import (
 from specivo.conversations.models.identity import IdentityMemory
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.models.source import ConnectCode
+from specivo.conversations.services import index
 from specivo.core.exceptions import NotFoundError
 
 
@@ -250,6 +251,7 @@ async def shift_passage_times(session: AsyncSession, conversation_id: int, delta
         .values(occurred_at=Passage.occurred_at + delta)
         .execution_options(synchronize_session="fetch")
     )
+    await index.shift_times(session, kind, conversation_id, delta)
     return int(cast("CursorResult[object]", result).rowcount or 0)
 
 

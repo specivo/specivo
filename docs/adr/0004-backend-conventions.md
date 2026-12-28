@@ -66,6 +66,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-25 — recorded the inbound mail core: sources, the message log, `accept()`, the pipeline and its handler registry (§4), and the `get_inbound_mail_handlers` plugin hook (§10).
 **Revised:** 2026-12-25 — recorded inbound mail classification and the trusted `Authentication-Results` reader (§4).
 **Revised:** 2026-12-25 — recorded inbound mail administration: settings, per-source trust and storage share, the message log, tombstones and alerts (§4).
+**Revised:** 2026-12-28 — recorded the search index of conversations and the ports added since (§2).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -116,8 +117,9 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   and `specivo.conversations.schemas`; the package's models, services, policy and ports modules are
   protected (`specivo.testing` may build rows directly). The package never imports a core service or a core
   model other than the shared base; `specivo.models.user` only under `TYPE_CHECKING`, as the actor type.
-- **Ports.** What the package needs from core it asks through five protocols in
-  `specivo/conversations/ports.py` (`ProjectAccess`, `People`, `Targets`, `ProjectFacts`, `Journal`), implemented in
+- **Ports.** What the package needs from core it asks through the protocols in
+  `specivo/conversations/ports.py` (`ProjectAccess`, `People`, `Targets`, `ProjectFacts`, `Clients`,
+  `EmbeddingModels`, `Journal`), implemented in
   `specivo/services/conversation_ports.py` and registered at start-up (and on first use elsewhere). Tests
   swap them with `ports.override(...)`.
 - **One read rule.** Every read of a conversation by a person or an agent passes
@@ -127,6 +129,12 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   none. Anyone else gets 404, and lists and totals leave the conversation out. Writes add `guard`,
   `recheck_under_lock` and `person_opens`. A chat's owners and its `access` are changed only by an owner or
   an administrator (`require_owner`, under the lock; an agent and its person each have to be one).
+- **Search.** What was said has its own index in `conv` (`passage_chunks`, `passage_embeddings`, partitioned
+  like the passages): a chunk is replaced, never updated, in the transaction that changes its passages
+  (`services/index.py`, called by the change hooks), and its embeddings go with it by foreign key. Core ranks
+  its own content and the package ranks passages under the read rule above; `services/search_unified.py`
+  merges the two ranked lists. No statement joins them. Text must leave the index in the transaction that
+  removes it: `conversations.remove_from_search`.
 - **Policies.** What differs between kinds is a policy object (`policy.py`): `meeting` lives in core, `chat`
   in the package (`chat_policy.py`), since a chat owns itself.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and

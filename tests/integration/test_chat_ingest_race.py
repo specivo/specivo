@@ -74,7 +74,10 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
         listable_user_ids=AsyncMock(side_effect=lambda _s, _viewers, ids: set(ids)),
     )
     journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), audit_source=AsyncMock(), changed=AsyncMock())
-    facts = MagicMock(facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}))
+    facts = MagicMock(
+        facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}),
+        search_config=AsyncMock(return_value="english"),
+    )
     try:
         with ports.override(access=access, journal=journal, facts=facts, people=people):
             yield source.id

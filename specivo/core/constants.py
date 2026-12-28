@@ -31,6 +31,9 @@ MAX_PAGE_LIMIT = 200
 # Search
 RRF_K = 60
 SEARCH_SNIPPET_MAX_CHARS = 200
+# Most characters of one searchable chunk (about 4 characters a token; the bundled
+# model reads 512). Core content and conversations split by it alike.
+SEARCH_CHUNK_MAX_CHARS = 1500
 # Longest search query (characters) parsed and embedded; the rest is ignored.
 # Every term of the free text must match, so a longer query finds nothing a
 # shorter one would not, and parsing and embedding stay cheap whatever the

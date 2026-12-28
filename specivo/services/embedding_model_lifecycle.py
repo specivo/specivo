@@ -43,6 +43,7 @@ from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.vector_partitions import VectorStorageError, check_dimensions
@@ -248,7 +249,7 @@ async def check(session: AsyncSession, model: EmbeddingModel) -> BuildCheck:
     files = await embedding_fingerprint.files_state_async(model)
     indexes = await vectors.model_indexes_valid(session, model.id)
     total = int(await session.scalar(select(func.count()).select_from(SearchChunk)) or 0)
-    missing = await chunks_missing(session, model.id)
+    missing = await chunks_missing(session, model.id) + await conversations.count_chunks_to_embed(session, model.id)
     result = BuildCheck(model.id, model.state, files.value, indexes, total, missing)
     if model.state != MODEL_BUILDING:
         result.problems.append("not_building")

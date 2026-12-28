@@ -138,6 +138,7 @@ from specivo.conversations.schemas.transcript import (
     TranscriptPreviewOut,
 )
 from specivo.conversations.services import (
+    index,
     passage_hooks,
     passage_revisions,
     redaction_undo,
@@ -551,6 +552,7 @@ class TranscriptService:
             for check in _forced_clear_checks:
                 await check(session, conversation.id, actor)
         await passage_hooks.on_clear(session, conversation.id, actor)
+        await index.clear(session, conversation)
         await session.execute(
             delete(Passage).where(Passage.kind == conversation.kind, Passage.conversation_id == conversation.id)
         )
@@ -573,7 +575,7 @@ class TranscriptService:
         start_position = 0 if upload.mode == MODE_REPLACE else await self._last_position(session, conversation)
         first_number = await take_numbers(session, conversation, len(result.passages))
         rows = []
-        for index, p in enumerate(result.passages):
+        for place, p in enumerate(result.passages):
             start_ms = _shift(p.start_ms, upload.offset_ms)
             occurred_at = policy.passage_time(owner, start_ms)
             rows.append(
@@ -582,8 +584,8 @@ class TranscriptService:
                     "id": uuid7_at(occurred_at),
                     "conversation_id": conversation.id,
                     "project_id": conversation.project_id,
-                    "number": first_number + index,
-                    "position": start_position + index + 1,
+                    "number": first_number + place,
+                    "position": start_position + place + 1,
                     "speaker_id": speakers.get(p.speaker) if p.speaker is not None else None,
                     "occurred_at": occurred_at,
                     "start_ms": start_ms,

@@ -151,7 +151,7 @@ class Batch:
     seen: dict[str, Seen] = field(default_factory=dict)
     stored: list[IngestedMessage] = field(default_factory=list)
     updated: list[IngestedMessage] = field(default_factory=list)
-    #: Those of ``updated`` whose words changed, and those hidden because the source deleted them.
+    #: Those of ``updated`` whose words, sender or thread changed, and those hidden because the source deleted them.
     changed: list[IngestedMessage] = field(default_factory=list)
     removed: list[IngestedMessage] = field(default_factory=list)
     #: The numbers of the messages deleted at the source.

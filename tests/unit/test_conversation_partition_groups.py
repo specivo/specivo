@@ -33,6 +33,8 @@ SIBLINGS = (
     "passage_revision_originals",
     "passage_attachments",
     "passage_reactions",
+    "passage_chunks",
+    "passage_embeddings",
 )
 
 
@@ -46,7 +48,16 @@ def test_every_kind_has_a_group_of_the_passage_tables_named_by_kind_and_month() 
     assert [t.parent for t in chat.tables] == [f"conv.{name}_chat" for name in SIBLINGS]
     assert [t.default for t in chat.tables] == [f"conv.{name}_chat_default" for name in SIBLINGS]
     assert [t.name(date(2027, 1, 1)) for t in chat.tables] == [f"conv.{name}_chat_2027_01" for name in SIBLINGS]
-    assert [t.key for t in chat.tables] == ["id", "id", "id", "revision_id", "passage_id", "passage_id"]
+    assert [t.key for t in chat.tables] == [
+        "id",
+        "id",
+        "id",
+        "revision_id",
+        "passage_id",
+        "passage_id",
+        "id",
+        "chunk_id",
+    ]
     assert {(t.level.root, t.level.value) for t in chat.tables if t.level} == {
         (f"conv.{name}", "chat") for name in SIBLINGS
     }
@@ -233,6 +244,8 @@ def test_a_drop_locks_the_trees_of_the_tables_joined_by_keys() -> None:
         "conv.passage_revision_originals",
         "conv.passage_attachments",
         "conv.passage_reactions",
+        "conv.passage_chunks",
+        "conv.passage_embeddings",
     ]
 
 

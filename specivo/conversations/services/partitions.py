@@ -6,7 +6,7 @@ month partitions of all of them are a sibling group
 (:class:`~specivo.core.partitioning.SiblingGroup`): created together,
 split out of the kind's default partition together, dropped together.
 :data:`SIBLINGS` lists them, referenced tables first; a table added later
-that holds text of a passage (search chunks, vectors) joins the list with its range column, and :data:`REFERENCES` gets
+that holds text of a passage joins the list with its range column, and :data:`REFERENCES` gets
 its foreign keys inside the group.
 
 - :func:`kinds_in_use`: the kinds that have a conversation, and ``chat`` as
@@ -67,6 +67,8 @@ SIBLINGS: tuple[tuple[str, str], ...] = (
     ("passage_revision_originals", "revision_id"),
     ("passage_attachments", "passage_id"),
     ("passage_reactions", "passage_id"),
+    ("passage_chunks", "id"),
+    ("passage_embeddings", "chunk_id"),
 )
 #: The foreign keys between siblings (indexes into :data:`SIBLINGS`).
 REFERENCES: tuple[Reference, ...] = (
@@ -75,6 +77,7 @@ REFERENCES: tuple[Reference, ...] = (
     Reference(child=3, child_columns=("kind", "redaction_id"), parent=2, parent_columns=("kind", "id")),
     Reference(child=4, child_columns=("kind", "passage_id"), parent=0, parent_columns=("kind", "id")),
     Reference(child=5, child_columns=("kind", "passage_id"), parent=0, parent_columns=("kind", "id")),
+    Reference(child=7, child_columns=("kind", "chunk_id"), parent=6, parent_columns=("kind", "id")),
 )
 #: Partitioned tables with a fixed set of partitions (hash), which nothing creates or drops.
 FIXED_PARTITIONED_TABLES: tuple[str, ...] = (f"{SCHEMA}.message_keys",)

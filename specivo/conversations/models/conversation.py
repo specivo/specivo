@@ -54,6 +54,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    SmallInteger,
     String,
     UniqueConstraint,
     false,
@@ -90,6 +91,10 @@ ORIGIN_PERSON = "person"
 ORIGIN_VERIFIED_IDENTITY = "verified_identity"
 ORIGIN_MEETING_ROSTER = "meeting_roster"
 MEMBER_ORIGINS: tuple[str, ...] = (ORIGIN_PERSON, ORIGIN_VERIFIED_IDENTITY, ORIGIN_MEETING_ROSTER)
+
+#: Raise it when chunks are made differently: the backfill then indexes every conversation again. A new
+#: conversation starts with it, because the hooks index each passage it gets.
+SEARCH_INDEX_VERSION = 1
 
 #: Hash partitions of ``message_keys``.
 MESSAGE_KEY_PARTS = 16
@@ -160,6 +165,10 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
     notice_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     notice_external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     first_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The rules its search chunks were made by; another number has the backfill index it again.
+    search_index_version: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=SEARCH_INDEX_VERSION, server_default=text("0")
+    )
 
     def __repr__(self) -> str:
         return f"<Conversation id={self.id} kind={self.kind} project_id={self.project_id} number={self.number}>"

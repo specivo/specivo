@@ -62,6 +62,7 @@ Content is cut into chunks, and each chunk gets an embedding:
 | Wiki pages | One chunk per section (split at `#`, `##` and `###` headings, code blocks kept whole), each with the page title in front. Tiny sections are merged and sections over about 1,500 characters are split |
 | Comments | One chunk per comment, if it has at least `SEARCH_MIN_COMMENT_LENGTH` characters (default 20). Comments written through an API key or by a service account are skipped by default |
 | Attachments | One chunk of the filename and description, plus the extracted text and AI description when an attachment carries them |
+| Meetings and chats | One chunk per turn: consecutive passages of one speaker, up to about 1,500 characters; in a chat a pause of more than five minutes ends the turn. Texts of a message's attachments are included |
 
 The model reads at most 512 tokens of a chunk (roughly the first 2,000 characters); the rest of a
 long chunk does not influence its embedding.
@@ -73,6 +74,11 @@ Related settings, all in `.env`:
 | `SEARCH_INDEX_COMMENTS` | `true` | `false` stops comments from being indexed |
 | `SEARCH_MIN_COMMENT_LENGTH` | `20` | Shorter comments are not indexed |
 | `SEARCH_EXCLUDE_BOT_COMMENTS` | `true` | Comments made through an API key or by a service account are not indexed |
+| `CONVERSATION_EMBEDDINGS` | `recent` | Which chunks of meetings and chats get an embedding: `recent` for the last 12 months, `all`, or `off` for none. Keyword search covers all of them in any case |
+
+The chunks of meetings and chats and their embeddings are kept apart from the others, in monthly
+partitions. When a passage is edited, redacted or deleted, its chunk and every embedding of it are
+replaced or removed in the same step, not by a later task.
 
 ### Vector index
 

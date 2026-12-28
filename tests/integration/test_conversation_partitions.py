@@ -50,6 +50,8 @@ TABLES = (
     "passage_revision_originals",
     "passage_attachments",
     "passage_reactions",
+    "passage_chunks",
+    "passage_embeddings",
 )
 
 
