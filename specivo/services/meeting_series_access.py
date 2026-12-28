@@ -37,9 +37,9 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
 from specivo.services import acting_principal
-from specivo.services.meeting_access import require_access, require_actor_write_permission
+from specivo.services.meeting_access import refresh_write_actor, require_access, require_actor_write_permission
 from specivo.services.meeting_visibility import ReadShape, own_rights_clause, visible_clause_for
-from specivo.services.permission_service import Permission, check_permission, clear_role_cache
+from specivo.services.permission_service import Permission, check_permission
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -136,7 +136,7 @@ async def lock_series(session: AsyncSession, series: MeetingSeries) -> None:
 
 
 async def recheck_under_lock(session: AsyncSession, actor: User, permission: Permission, series: MeetingSeries) -> None:
-    """Lock the series and recheck visibility and the requested permission from fresh roles.
+    """Lock the series and recheck visibility and permission using the current account and roles.
 
     The series' twin of ``meeting_access.recheck_under_lock``: every write
     that acts on an existing series calls it right after :func:`guard`, so a
@@ -146,8 +146,7 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     Losing only the write permission returns 403.
     """
     await lock_series(session, series)
-    # Fresh roles and module answers: a role or the module taken away since the route's check refuses too.
-    clear_role_cache(session)
+    actor = await refresh_write_actor(session, actor, series_not_found)
     await _require_opens(session, actor, permission, series)
     await require_actor_write_permission(session, actor, series.project_id, permission)
     await acting_principal.require(session, actor, permission, series.project_id, (), check_actor=False)

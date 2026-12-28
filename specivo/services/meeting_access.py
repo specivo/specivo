@@ -46,8 +46,10 @@ from typing import TYPE_CHECKING
 from fastapi import Request
 from sqlalchemy.exc import InvalidRequestError
 
+from specivo.core.account_status import may_use_api_key
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
+from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.permission_service import (
     ModuleAccess,
@@ -58,11 +60,12 @@ from specivo.services.permission_service import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.meeting import Meeting
     from specivo.models.project import Project
-    from specivo.models.user import User
 
 
 def meeting_not_found() -> NotFoundError:
@@ -84,8 +87,24 @@ async def lock_meeting(session: AsyncSession, meeting: Meeting) -> None:
         raise meeting_not_found() from exc
 
 
+async def refresh_write_actor(session: AsyncSession, actor: User, not_found: Callable[[], NotFoundError]) -> User:
+    """Reload the actor and discard cached roles after a meeting or series write takes its lock.
+
+    An account that may no longer act the way this call came in is refused with
+    *not_found*: a locked or unverified one keeps its API keys (``account_status``).
+    """
+    fresh = await session.get(User, actor.id, populate_existing=True)
+    if fresh is None:
+        raise not_found()
+    by_key = acting_principal.through_key(fresh.id)
+    if not (may_use_api_key(fresh) if by_key else fresh.status == "active"):
+        raise not_found()
+    clear_role_cache(session)
+    return fresh
+
+
 async def recheck_under_lock(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:
-    """Lock the meeting and recheck visibility and the requested permission from fresh roles.
+    """Lock the meeting and recheck visibility and permission using the current account and roles.
 
     Every write that acts on an existing meeting calls this right after the
     "on behalf of" guard, before it reads or changes anything: a participant
@@ -97,8 +116,7 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     Losing only the permission is 403. The meeting row holds the locked state afterwards.
     """
     await lock_meeting(session, meeting)
-    # Fresh roles and module answers: a role or the module taken away since the route's check refuses too.
-    clear_role_cache(session)
+    actor = await refresh_write_actor(session, actor, meeting_not_found)
     await _require_opens(session, actor, permission, meeting)
     await require_actor_write_permission(session, actor, meeting.project_id, permission)
     await acting_principal.require(session, actor, permission, meeting.project_id, (), check_actor=False)
@@ -183,10 +201,9 @@ async def person_sees(session: AsyncSession, actor: User, permission: Permission
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return
-    from specivo.models.user import User as UserModel
     from specivo.services.meeting_visibility import is_visible
 
-    person = await session.get(UserModel, principal.on_behalf_of_id)
+    person = await session.get(User, principal.on_behalf_of_id)
     if person is not None and await is_visible(session, meeting, person):
         return
     await acting_principal.audit_refusal(

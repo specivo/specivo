@@ -46,7 +46,7 @@ from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.schemas.meeting_series import MeetingSeriesCreate, SeriesRecurrence
-from specivo.services import meeting_series_service
+from specivo.services import meeting_access
 from specivo.services.meeting_series_service import MeetingSeriesService
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
@@ -309,14 +309,14 @@ async def test_materialising_and_a_speaker_mapping_queue_on_the_series_instead_o
     it would wait for ``materialise`` while ``materialise`` waits for it.
     """
     locked, go = asyncio.Event(), asyncio.Event()
-    real = meeting_series_service.lock_meeting
+    real = meeting_access.lock_meeting
 
     async def held(session: AsyncSession, meeting: Meeting) -> None:
         locked.set()
         await go.wait()
         await real(session, meeting)
 
-    monkeypatch.setattr(meeting_series_service, "lock_meeting", held)
+    monkeypatch.setattr(meeting_access, "lock_meeting", held)
 
     async def cancel() -> str:
         async with AsyncSession(db_engine, expire_on_commit=False) as session:

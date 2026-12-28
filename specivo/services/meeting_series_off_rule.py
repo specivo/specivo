@@ -164,12 +164,13 @@ def _not_deletable() -> AppError:
 async def delete_off_rule(
     session: AsyncSession, series: MeetingSeries, meeting: Meeting, actor: User, now: datetime
 ) -> None:
-    """Delete *meeting*, a meeting of *series* off its rule without transcript or recording; else 404 or 422.
+    """Delete *meeting*, a meeting of *series* off its rule without transcript or recording.
 
     Locks in the order the series writes take them: the series row (so its rule
     cannot change meanwhile), then the meeting row. Access to both is checked
     again under the locks before the meeting's state is looked at, so an actor
-    who lost either gets the route's 404, never a hint of its state.
+    who lost visibility gets the route's 404. Losing only delete permission
+    gives 403. A meeting that cannot be deleted gives 422.
     ``MeetingService.delete`` checks the meeting once more.
     """
     if meeting.series_id != series.id:
