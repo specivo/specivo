@@ -225,7 +225,7 @@ from specivo.conversations.services.ingest_hooks import (
 )
 from specivo.conversations.services.link_codes import create as create_link_code
 from specivo.conversations.services.message_deletion import delete_message, hidden_numbers
-from specivo.conversations.services.message_list import MessageFilters, list_messages
+from specivo.conversations.services.message_list import MessageFilters, list_messages, speaker_labels
 from specivo.conversations.services.message_list import redact as redact_message
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
 from specivo.conversations.services.orphan_sweep import PROJECT_GONE as FINDING_PROJECT_GONE
@@ -512,6 +512,7 @@ __all__ = [
     "register_reindex",
     "Written",
     "register_memory",
+    "speaker_labels",
     "speaker_roles",
     "chat_accounts",
     "chat_activity",

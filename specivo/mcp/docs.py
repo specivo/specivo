@@ -11,6 +11,7 @@ budget so it does not grow back.
 
 from __future__ import annotations
 
+from specivo.mcp.docs_conversations import CONVERSATIONS_WORKFLOW
 from specivo.mcp.docs_issues import WORK_WORKFLOWS
 from specivo.mcp.docs_meetings import MEETINGS_WORKFLOW
 from specivo.mcp.toolsets import ALL, CORE, TOOLSET_SUMMARIES, TOOLSETS, TOOLSETS_PARAM
@@ -44,9 +45,9 @@ def generate_setup_guide(fmt: str = "generic") -> str:
             _AI_USAGE,
             _TEXT_EDITS,
             MEETINGS_WORKFLOW,
+            CONVERSATIONS_WORKFLOW,
             _REST,
             _ANTI_PATTERNS,
-            _CHANGED,
         ]
     ) + _format_footer(fmt)
 
@@ -55,8 +56,9 @@ _KEY_CONCEPTS = """## Key concepts
 
 - **project_key** -- uppercase identifier, e.g. `ACME`; never a project name or numeric id.
 - **Refs** -- `ACME-12` an issue (`ACME-12#3` its comment 3), `wiki:ACME/<slug>` a page,
-  `meeting:ACME/12` (`#p41` a passage), `decision:ACME/12`, `attachment:7`, `commit:<sha>`, `pr:5`,
-  `version:ACME/1.4.0` and `sprint:ACME/<name>` (by name or id), `pattern:ACME/3` (a recurring pattern).
+  `meeting:ACME/12` and `chat:ACME/7` (`#p41` a passage), `decision:ACME/12`,
+  `attachment:7`, `commit:<sha>`, `pr:5`, `version:ACME/1.4.0` and `sprint:ACME/<name>` (by name or id),
+  `pattern:ACME/3` (a recurring pattern).
   A renamed project's old key still works. Never pass numeric ids where a ref is asked for.
 - **Parameter names** -- `ref` is the item a tool acts on when it may be of any kind (a bare key is an
   issue), `issue_ref` when it must be an issue, `other_ref` the second end of a pairing (relation,
@@ -184,15 +186,6 @@ _ANTI_PATTERNS = """## Anti-patterns
 - Do NOT write tags or other tracked properties (status, assignee, metadata) into a description or wiki
   page -- no YAML frontmatter, no `> **Tags**: ...` line. Use `tags=` / `specivo_tag`,
   `specivo_update_issue` and `specivo_metadata`."""
-
-_CHANGED = """## Changed in 0.20.0
-
-Renamed parameters: `specivo_add_relation` `issue_to_key` -> `other_ref`; `specivo_metadata` and
-`specivo_tag` `target_ref` -> `ref`; `specivo_dismiss_finding` `subject_ref` -> `ref`; `specivo_decisions`
-`target_ref` -> `other_ref` and `item_ref` -> `ref`; `specivo_link_passage` `target_ref` -> `other_ref`.
-`specivo_show_issue` and `specivo_read_wiki` print no `Lock version`, times as `YYYY-MM-DD HH:MM <zone>`,
-at most 8 items per link line (`+N more: specivo_get_links`), and `Possibly related` (up to 3, no
-scores) only without `metadata_only=true`."""
 
 
 def _format_header(fmt: str) -> str:

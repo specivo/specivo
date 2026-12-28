@@ -36,11 +36,13 @@ from specivo.models.client import Client, ClientProject
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.schemas.conversation_report import ClientActivity, ClientActivityReport, ConversationRequestReport
-from specivo.services import client_issues
+from specivo.services import client_access, client_issues
+from specivo.services.conversation_lookup import find_project
 from specivo.services.conversation_request_settings import calendar_of, instance_timezone, working_hours
 from specivo.services.journal_service import JournalService, comment_clause
 
 if TYPE_CHECKING:
+    from fastapi import Request
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.project import Project
@@ -59,6 +61,14 @@ _DAY = timedelta(days=1)
 # ---------------------------------------------------------------------------
 
 
+async def find_project_for(
+    session: AsyncSession, project_key: str, reader: User, request: Request | None = None
+) -> Project:
+    """The project whose reports *reader* may read: they view its issues and its conversations (404)."""
+    await client_access.project_for_reader(session, reader, project_key)
+    return await find_project(session, project_key, reader, request=request)
+
+
 async def request_report(
     session: AsyncSession,
     project: Project,
@@ -66,13 +76,15 @@ async def request_report(
     first: date | None = None,
     last: date | None = None,
     now: datetime | None = None,
+    *,
+    days: int = DEFAULT_PERIOD_DAYS,
 ) -> ConversationRequestReport:
-    """The project's requests from day *first* to day *last*, by default the last 30 days; 422 for more than a year."""
+    """The project's requests from day *first* to day *last*, by default the last *days*; 422 for more than a year."""
     now = now or datetime.now(UTC)
     zone = ZoneInfo(calendar_of(working_hours(project.settings), await instance_timezone(session)).timezone)
     if last is None:
         last = max(now.astimezone(zone).date(), first or date.min)
-    first = first or last - (DEFAULT_PERIOD_DAYS - 1) * _DAY
+    first = first or last - (days - 1) * _DAY
     if first > last:
         raise ValidationError(_("The period ends before it begins"), field="to")
     if (last - first).days >= MAX_PERIOD_DAYS:

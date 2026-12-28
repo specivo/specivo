@@ -53,7 +53,8 @@ MAX_REACTORS = 20
 class MessageFilters:
     """``since`` is inclusive, ``until`` exclusive; ``from_number`` starts the page order at that message.
 
-    ``main_only``: only messages outside every thread.
+    ``main_only``: only messages outside every thread. ``speaker``: the name in
+    the chat as written, or several of them.
     """
 
     from_number: int | None = None
@@ -61,7 +62,7 @@ class MessageFilters:
     until: datetime | None = None
     thread_id: int | None = None
     main_only: bool = False
-    speaker: str | None = None
+    speaker: str | tuple[str, ...] | None = None
     q: str | None = None
     by_number: bool = False
 
@@ -111,6 +112,11 @@ def _messages(conversation: Conversation) -> _Rows:
     )
 
 
+async def speaker_labels(session: AsyncSession, conversation: Conversation) -> set[str]:
+    """The names people have in the chat, as written."""
+    return set(await session.scalars(select(Speaker.label).where(Speaker.conversation_id == conversation.id)))
+
+
 def _narrowed(stmt: _Rows, filters: MessageFilters) -> _Rows:
     if filters.since is not None:
         stmt = stmt.where(Passage.occurred_at >= filters.since)
@@ -121,7 +127,8 @@ def _narrowed(stmt: _Rows, filters: MessageFilters) -> _Rows:
     if filters.main_only:
         stmt = stmt.where(Passage.thread_id.is_(None))
     if filters.speaker is not None:
-        stmt = stmt.where(Speaker.label == filters.speaker)
+        names = (filters.speaker,) if isinstance(filters.speaker, str) else filters.speaker
+        stmt = stmt.where(Speaker.label.in_(names))
     if filters.q and filters.q.strip():
         stmt = stmt.where(or_(words_like(Passage.text, filters.q), message_attachments.contains(filters.q)))
     return stmt

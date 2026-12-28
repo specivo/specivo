@@ -477,6 +477,7 @@ REQUEST_REASON = "requests and links of chats, not of meetings: every route is s
 SOURCE_REASON = (
     "a bot service's own calls about chats, which return no message: test_chat_sources.py, test_chat_ingest.py"
 )
+REPORT_REASON = "counts of chats, not of meetings: swept in test_conversation_reports.py"
 EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
@@ -488,6 +489,8 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/quote-copies/"): REQUEST_REASON,
     ("GET", "/api/v1/projects/{}/conversation-requests/"): REQUEST_REASON,
     ("GET", "/api/v1/users/me/conversation-requests/"): REQUEST_REASON,
+    ("GET", "/api/v1/projects/{}/reports/conversation-requests/"): REPORT_REASON,
+    ("GET", "/api/v1/projects/{}/reports/client-activity/"): REPORT_REASON,
     ("GET", "/api/v1/users/me/chat-accounts/"): PEOPLE_REASON,
     ("GET", "/api/v1/conversation-sources/{}/links/"): PEOPLE_REASON,
     ("GET", "/api/v1/conversation-sources/"): SOURCE_REASON,
