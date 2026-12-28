@@ -89,8 +89,8 @@ async def test_no_suggestion_is_about_a_message_of_a_file(
     assert marked.status_code == 200, marked.text
     pay, thanks = item("request", [1], "Pay 9000"), item("no_reply_needed", [2], "Thanks")
     assert await proposed(client, world, source, pay, thanks) == ["message_not_found", "message_not_found"]
-    await bot_sends(client, world, source, client_says("1", 1, text="Pay 9000"), client_says("2", 2, text="Thanks"))
-    assert await proposed(client, world, source, pay, thanks) == ["proposed", "proposed"]
+    await bot_sends(client, world, source, client_says("2", 2, text="Thanks"))
+    assert await proposed(client, world, source, pay, thanks) == ["message_not_found", "proposed"]
 
 
 async def test_a_file_hides_no_message_of_a_request(
