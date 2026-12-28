@@ -80,6 +80,10 @@ class ErasurePreviewConversation(ErasureConversationRef):
     merged_in: int = Field(
         description="Passages of somebody else that were merged into the person's: those words are erased with them"
     )
+    replaced_history: int = Field(
+        description="Entries in the change history of a transcript that a new import replaced. Nobody can say any more "
+        "who said these words, so the text of all of them is erased"
+    )
     legal_hold: bool = Field(description="The erasure is refused until the hold is cleared")
 
 
@@ -114,8 +118,8 @@ class ErasureCopyOut(BaseModel):
     id: int
     ref: str | None = Field(description="As shown in Specivo; null when it was deleted since")
     outcome: Literal["replaced", "check"] = Field(
-        description="replaced: it quoted the person, the quote was replaced and nothing of the words was found "
-        "in the rest; check: read it yourself, something may be left"
+        description="replaced: it quoted the person, the quote was replaced and nothing of the quoted "
+        "messages was found in the rest; check: read it yourself, something may be left"
     )
 
 
@@ -123,7 +127,8 @@ class ErasureReportConversation(ErasureConversationRef):
     finished: bool
     counts: dict[str, int] = Field(
         description="passages, reactions, speakers; merged_in: passages of somebody else that went with them; "
-        "unmapped_speakers: speakers of the meeting nobody mapped, whose words stayed"
+        "unmapped_speakers: speakers of the meeting nobody mapped, whose words stayed; replaced_history: entries of "
+        "the history of a replaced transcript that lost their text; title_check: the chat's title still has the name"
     )
     copies: list[ErasureCopyOut]
     merged_into: list[int] = Field(

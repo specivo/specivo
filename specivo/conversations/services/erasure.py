@@ -35,7 +35,7 @@ from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.models.conversation import KIND_CHAT, STATUS_ARCHIVED, Conversation
+from specivo.conversations.models.conversation import FACT_TITLE_ERASED, KIND_CHAT, STATUS_ARCHIVED, Conversation
 from specivo.conversations.models.erasure import (
     DONE,
     FAILED,
@@ -234,16 +234,28 @@ async def is_running(session: AsyncSession, conversation_id: int) -> bool:
     return bool(found)
 
 
+async def refuse_while_running(session: AsyncSession, conversation: Conversation) -> None:
+    """For a change that would take words of the person out of the job's sight, or keep them."""
+    if await is_running(session, conversation.id):
+        raise AppError(
+            code="erasure_running",
+            message=_("A person is being erased from this conversation. Try again when that is done."),
+            status_code=409,
+        )
+
+
 # ---------------------------------------------------------------------------
 # The job
 # ---------------------------------------------------------------------------
 
 
 async def running(session: AsyncSession) -> list[int]:
-    """The confirmed requests that are not finished, oldest first."""
+    """The confirmed requests that are not finished, oldest first; one whose steps fail waits for the others."""
     return list(
         await session.scalars(
-            select(ErasureRequest.id).where(ErasureRequest.status == RUNNING).order_by(ErasureRequest.id)
+            select(ErasureRequest.id)
+            .where(ErasureRequest.status == RUNNING)
+            .order_by(ErasureRequest.attempts, ErasureRequest.id)
         )
     )
 
@@ -271,6 +283,11 @@ async def lock_part(session: AsyncSession, request: ErasureRequest, conversation
     subject = await subject_of(session, request)
     mine = await erasure_subject.speakers(session, subject, conversation_id)
     return Part(row, chats[0], subject, tuple(mine.get(conversation_id, ())))
+
+
+async def replaced_history(session: AsyncSession, conversation: Conversation) -> int:
+    """How many entries of the history of replaced transcripts will lose their text."""
+    return await purge.count_replaced(session, conversation, ERASED_PLACEHOLDER)
 
 
 async def next_numbers(session: AsyncSession, part: Part) -> list[int]:
@@ -311,7 +328,8 @@ async def close_part(session: AsyncSession, part: Part, actor: User) -> None:
         await _forget_marks(session, part)
         await purge.forget_names(session, chat, names, ERASED_PERSON)
         await _forget_speakers(session, part)
-    _forget_direct_chat(chat, part.subject, names)
+    await _forget_replaced(session, part, actor)
+    _forget_direct_chat(part, names)
     unmapped = await erasure_subject.unmapped(session, [chat.id])
     note(part, {"unmapped_speakers": unmapped.get(chat.id, 0) - part.row.counts.get("unmapped_speakers", 0)})
     await passage_hooks.purged(session, chat.id)
@@ -321,18 +339,25 @@ async def close_part(session: AsyncSession, part: Part, actor: User) -> None:
     await policy.announce(session, await policy.owner(session, chat), actor, ["transcript", "speakers"])
 
 
+async def _forget_replaced(session: AsyncSession, part: Part, actor: User) -> None:
+    """Also where the person only is an attendee: who spoke in a transcript that was replaced, nobody knows."""
+    chat = part.conversation
+    note(part, {"replaced_history": await purge.count_replaced(session, chat, ERASED_PLACEHOLDER)})
+    labels = set(await session.scalars(select(Speaker.label).where(Speaker.conversation_id == chat.id)))
+    await purge.forget_replaced(session, chat, labels, ERASED_PLACEHOLDER, actor.id)
+
+
 async def _note_merged(session: AsyncSession, part: Part) -> None:
-    """The passages of others that hold the person's words since a merge."""
-    chat, targets = part.conversation, set()
-    for number in await erasure_subject.merged_away(session, chat, part.speakers):
-        targets.add(await transcript_redaction.merged_into(session, chat, number))
-    found = {target for target in targets if target is not None}
-    if found:
+    """The passages of others that can hold the person's words since a merge, and those split from them later."""
+    chat = part.conversation
+    merged = await erasure_subject.merged_away(session, chat, part.speakers)
+    if merged:
         others = await session.scalars(
             select(Passage.number).where(
                 Passage.kind == chat.kind,
                 Passage.conversation_id == chat.id,
-                id_in(Passage.number, found),
+                values_in(Passage.number, await transcript_redaction.lineage_of(session, chat, merged)),
+                func.coalesce(Passage.speaker_id, 0).not_in([speaker.id for speaker in part.speakers]),
                 Passage.text != ERASED_PLACEHOLDER,
             )
         )
@@ -388,13 +413,23 @@ async def _forget_speakers(session: AsyncSession, part: Part) -> None:
     await session.flush()
 
 
-def _forget_direct_chat(chat: Conversation, subject: Subject, names: set[str]) -> None:
+def _forget_direct_chat(part: Part, names: set[str]) -> None:
     """A chat of two is named after the person, and often has their account's id as its own."""
-    if chat.title in names:
+    chat = part.conversation
+    if chat.kind != KIND_CHAT:
+        return
+    title, sent = chat.title, chat.source_facts.get("title")
+    theirs = any(
+        (a.source_id, a.external_user_id) == (chat.source_id, chat.external_chat_id) for a in part.subject.accounts
+    )
+    if theirs or title in names:
         chat.title = ERASED_PERSON
-    if chat.source_facts.get("title") in names:
-        chat.source_facts = {**chat.source_facts, "title": ERASED_PERSON}
-    if any((a.source_id, a.external_user_id) == (chat.source_id, chat.external_chat_id) for a in subject.accounts):
+    if theirs or sent in names:
+        # The bot sends the name again with the next facts: from now on its title is not taken.
+        chat.source_facts = {**chat.source_facts, "title": ERASED_PERSON, FACT_TITLE_ERASED: True}
+    elif any(name.casefold() in str(value).casefold() for name in names for value in (title, sent) if value):
+        note(part, {"title_check": 1})
+    if theirs:
         chat.external_chat_id, chat.cursors, chat.status = None, {}, STATUS_ARCHIVED
 
 
@@ -447,6 +482,9 @@ async def finish(session: AsyncSession, request: ErasureRequest, listed: Collect
     if chats:
         await _add_parts(session, request, chats)
         return []
+    # Counted again: a speaker may have been mapped to somebody else since the confirmation.
+    kept = (await erasure_subject.connected(session, subject)).kept_speakers
+    request.counts = {**request.counts, "kept_speakers": kept}
     await session.execute(
         delete(ErasureBlock)
         .where(ErasureBlock.request_id == request.id, ErasureBlock.kept.is_(False))

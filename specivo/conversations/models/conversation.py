@@ -111,6 +111,10 @@ def in_list(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN (" + ", ".join(f"'{v}'" for v in values) + ")"
 
 
+#: In ``source_facts``: the title was a person's name and they were erased; the bot's title is not taken any more.
+FACT_TITLE_ERASED = "title_erased"
+
+
 class Conversation(Base, TimestampMixin, LockVersionMixin):
     """One conversation; see the module docstring."""
 

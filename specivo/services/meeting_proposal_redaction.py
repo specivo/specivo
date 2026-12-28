@@ -95,12 +95,12 @@ def _accepted_text(proposal: MeetingProposal) -> str | None:
     return str(text) if text else None
 
 
-def _note_result(out: Scrubbed, meeting: Meeting, proposal: MeetingProposal) -> None:
+def _note_result(out: Scrubbed, meeting: Meeting, proposal: MeetingProposal, *, keep_summary: bool) -> None:
     """Name what accepting *proposal* made; mask the summary while it is still the accepted text."""
     if proposal.status != STATUS_ACCEPTED:
         return
     if proposal.kind == KIND_SUMMARY:
-        if meeting.summary is not None and meeting.summary == _accepted_text(proposal):
+        if not keep_summary and meeting.summary is not None and meeting.summary == _accepted_text(proposal):
             meeting.summary = conversations.REDACTED_PLACEHOLDER
             out.summary_masked = True
         if "summary" not in out.results:
@@ -109,8 +109,13 @@ def _note_result(out: Scrubbed, meeting: Meeting, proposal: MeetingProposal) -> 
         out.results.append(f"action_item:{proposal.result_action_item_id}")
 
 
-async def scrub(session: AsyncSession, meeting: Meeting, redacted: Iterable[int]) -> Scrubbed:
-    """Clear the quote and text of *meeting*'s proposals citing the lineage of *redacted* (or unknown numbers)."""
+async def scrub(
+    session: AsyncSession, meeting: Meeting, redacted: Iterable[int], *, keep_summary: bool = False
+) -> Scrubbed:
+    """Clear the quote and text of *meeting*'s proposals citing the lineage of *redacted* (or unknown numbers).
+
+    *keep_summary*: the meeting's own summary stays although it is the accepted text of a proposal.
+    """
     conversation = await conversations.get(session, meeting.conversation_id)
     lineage = await conversations.passage_lineage(session, conversation, list(redacted))
     out = Scrubbed()
@@ -132,7 +137,7 @@ async def scrub(session: AsyncSession, meeting: Meeting, redacted: Iterable[int]
         )
     ).scalars()
     for proposal in rows:
-        _note_result(out, meeting, proposal)
+        _note_result(out, meeting, proposal, keep_summary=keep_summary)
         proposal.quote = None
         proposal.payload = masked_payload(proposal.payload) or {}
         proposal.decided_payload = masked_payload(proposal.decided_payload)

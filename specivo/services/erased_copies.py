@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Any
 
-from sqlalchemy import ColumnElement, Text, delete, literal_column, or_, select, tuple_
+from sqlalchemy import ColumnElement, Text, delete, exists, literal_column, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -97,10 +97,10 @@ async def left_over(
 
 async def with_own_text(session: AsyncSession, conversation: conversations.Conversation) -> Items:
     """The conversation's meeting, when it has a text people wrote."""
-    meeting = await session.scalar(select(Meeting).where(Meeting.conversation_id == conversation.id))
-    if meeting is None or not (meeting.agenda or meeting.notes or meeting.summary):
-        return {}
-    return {f"{MEETING}:{meeting.id}": CHECK}
+    items = exists().where(MeetingActionItem.meeting_id == Meeting.id)
+    written = or_(Meeting.agenda != "", Meeting.notes != "", Meeting.summary != "", items)
+    found = await session.scalar(select(Meeting.id).where(Meeting.conversation_id == conversation.id, written))
+    return {} if found is None else {f"{MEETING}:{found}": CHECK}
 
 
 async def named_numbers(session: AsyncSession, conversation: conversations.Conversation) -> set[int]:
@@ -295,6 +295,6 @@ async def _in_meeting(
         text = words.clean_title(item.text)
         if text != item.text:
             item.text, changed = text, True
-    await meeting_proposal_redaction.scrub(session, meeting, numbers)
+    await meeting_proposal_redaction.scrub(session, meeting, numbers, keep_summary=True)
     await session.flush()
     return {f"{MEETING}:{meeting.id}": CHECK} if changed else {}  # what else is in it was written by people

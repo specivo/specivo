@@ -31,12 +31,14 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from specivo.conversations.models.conversation import KIND_CHAT, Conversation, MessageKey
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
 from specivo.conversations.models.passage import (
+    ACTION_IMPORT,
     DELETED_PLACEHOLDER,
     ERASED_PLACEHOLDER,
     REDACTED_PLACEHOLDER,
@@ -73,14 +75,14 @@ async def purge_passages(
 ) -> list[int]:
     """Put *placeholder* in place of the words of passages *numbers*, for good; the numbers changed.
 
-    A passage that says so already is left out, and so is a deleted message,
-    which has no words. The history of all *numbers* is cleared, also of those
-    whose passage is gone.
+    A deleted message is left out: it has no words. One that says *placeholder*
+    itself is not: its attachments, its key and its history are still there.
+    The history of all *numbers* is cleared, also of those whose passage is gone.
     """
     if not numbers:
         return []
     await forget_history(session, conversation, numbers, placeholder, actor.id)
-    passages = [p for p in await live(session, conversation, numbers) if p.text != placeholder]
+    passages = await live(session, conversation, numbers)
     lengths = {passage.id: len(passage.text) for passage in passages}
     for passage in passages:
         passage.text, passage.truncated = placeholder, False
@@ -194,6 +196,20 @@ async def forget_history(
 ) -> None:
     """No history row, original or redaction in the lineage of *numbers* keeps a word."""
     lineage, rows = await history(session, conversation, numbers)
+    await _forget_rows(
+        session, conversation, rows, values_in(PassageRedaction.passage_number, lineage), placeholder, purged_by_id
+    )
+
+
+async def _forget_rows(
+    session: AsyncSession,
+    conversation: Conversation,
+    rows: Sequence[PassageRevision],
+    hidden: ColumnElement[bool],
+    placeholder: str,
+    purged_by_id: int,
+) -> None:
+    """The texts of history *rows*, their originals, and the redactions *hidden* selects."""
     if rows:
         await session.execute(
             delete(PassageRevisionOriginal)
@@ -208,7 +224,7 @@ async def forget_history(
         .where(
             PassageRedaction.kind == conversation.kind,
             PassageRedaction.conversation_id == conversation.id,
-            values_in(PassageRedaction.passage_number, lineage),
+            hidden,
             PassageRedaction.purged_at.is_(None),
         )
         .values(start=None, end=None, text=None, attachments=None, purged_at=func.now(), purged_by_id=purged_by_id)
@@ -220,6 +236,71 @@ async def forget_history(
         _forget_text(row, placeholder)
         if row.id in markers:
             row.details = {**(row.details or {}), "purged": True}
+    await session.flush()
+
+
+def has_text(placeholder: str) -> ColumnElement[bool]:
+    """History rows with a text that is not *placeholder*."""
+    row = PassageRevision
+    details = [row.details[key].astext != placeholder for key in REVISION_TEXT_DETAIL_KEYS]
+    return or_(row.old_text != placeholder, row.new_text != placeholder, *details)
+
+
+def _of_replaced(conversation: Conversation) -> tuple[ColumnElement[bool], ...]:
+    """The history of the transcripts another one replaced.
+
+    A replacing import deletes the passages at once, and the speakers it does
+    not use: nothing says any more who said what these rows hold.
+    """
+    imports = aliased(PassageRevision)
+    last = (
+        select(func.max(imports.seq))
+        .where(
+            imports.kind == conversation.kind,
+            imports.conversation_id == conversation.id,
+            imports.action == ACTION_IMPORT,
+            imports.details["mode"].astext == "replace",
+        )
+        .scalar_subquery()
+    )
+    row = PassageRevision
+    return row.kind == conversation.kind, row.conversation_id == conversation.id, row.seq < last
+
+
+async def count_replaced(session: AsyncSession, conversation: Conversation, placeholder: str) -> int:
+    """How many entries of the history of a replaced transcript have text."""
+    if conversation.kind == KIND_CHAT:
+        return 0
+    stmt = select(func.count()).select_from(PassageRevision)
+    return int(await session.scalar(stmt.where(*_of_replaced(conversation), has_text(placeholder))) or 0)
+
+
+async def forget_replaced(
+    session: AsyncSession, conversation: Conversation, labels: Collection[str], placeholder: str, purged_by_id: int
+) -> None:
+    """The history of replaced transcripts keeps no text, and no speaker's name but *labels*, whoever it was."""
+    if conversation.kind == KIND_CHAT:
+        return
+    found = await session.scalars(
+        select(PassageRevision).where(*_of_replaced(conversation)).execution_options(populate_existing=True)
+    )
+    rows = found.all()
+    if not rows:
+        return
+    await _forget_rows(
+        session,
+        conversation,
+        rows,
+        values_in(PassageRedaction.revision_id, [row.id for row in rows]),
+        placeholder,
+        purged_by_id,
+    )
+    for row in rows:
+        if row.details:
+            row.details = {
+                key: placeholder if key in SPEAKER_DETAIL_KEYS and value is not None and value not in labels else value
+                for key, value in row.details.items()
+            }
     await session.flush()
 
 

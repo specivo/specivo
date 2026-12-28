@@ -258,7 +258,7 @@ async def test_a_direct_chat_loses_its_name_and_id(
     row = await db_session.get(Conversation, chat_id, populate_existing=True)
     assert row is not None
     assert (row.external_chat_id, row.title, row.status) == (None, "Erased person", "archived")
-    assert row.source_facts == {"title": "Erased person", "type": "private"}
+    assert row.source_facts == {"title": "Erased person", "title_erased": True, "type": "private"}
 
 
 # ---------------------------------------------------------------------------

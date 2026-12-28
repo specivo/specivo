@@ -1853,12 +1853,15 @@ messages in each, and a `confirm_phrase`. Look at these before you go on:
   person as an attendee are shown too, for this reason.
 - `merged_in` counts passages of somebody else that were merged into a passage of this person. Those words are erased
   with it.
+- `replaced_history` counts entries in the change history of a transcript that a new import replaced. Nobody can say any
+  more who said those words, so the text of all of them is erased, other people's too.
 - `legal_hold` on a conversation means that the erasure will be refused.
 
 With `block`, Specivo also stores nothing that the accounts send later: such messages are answered
 `dropped` with the reason `erased_person`. Without it, the person is recorded like anybody new when they
 write again. Somebody who asked [not to be recorded](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded)
-stays blocked either way.
+stays blocked either way. Use `block` for a person who writes to the bot directly: when their chat is connected again, a
+bot that reads old messages brings in what was erased, because it is a new chat for Specivo.
 
 ### 2. Confirm
 
@@ -1871,7 +1874,7 @@ counts all of them. Clear the hold, then confirm again.
 
 A Celery worker does the rest in the background. If it is stopped, it goes on within ten minutes. From the
 confirmation on, nothing new from the accounts is stored, and until the erasure ends no legal hold can be set on
-the conversations it is about. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
+the conversations it is about, and no speaker there can be mapped. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
 
 ### 3. Read the report
 
@@ -1879,11 +1882,14 @@ the conversations it is about. If the person asks not to be recorded meanwhile, 
 the counts, and for each conversation what a person should still look at. It holds no names and no text.
 
 - `copies` lists issues, decisions and meetings that may repeat the person's words. `replaced` means that the item quoted
-  the person, the quote now reads `[erased]`, and nothing like the person's words was found in the rest. `check` means that
+  the person, the quote now reads `[erased]`, and nothing like the quoted messages was found in the rest. It is not
+  compared with other messages of the person that somebody pasted there by hand. `check` means that
   somebody has to read it: copies may have been replaced there too, but a part can be left, or the message was deleted long
   ago and nobody knows its words any more. A paraphrase or a translation is never found. In an item that quotes the
   person, a line of 20 characters or more that somebody else quoted is replaced too when the person said just the same.
-- `merged_into` lists transcript passages of other people that the person's words were merged into. They are not
+- `title_check` in the counts of a chat means that its title still has the person's name in it. Rename the chat by hand. A
+  chat named exactly like the person is renamed for you, and the bot cannot bring the name back.
+- `merged_into` lists transcript passages of other people that can hold the person's words since a merge. They are not
   changed, so edit them by hand.
 - `has_recording` marks a meeting whose recording may hold the person's voice. Specivo cannot cut one voice out, so
   the recording stays. From the confirmation on, only administrators and people who may manage the project can play or

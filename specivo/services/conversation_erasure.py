@@ -116,6 +116,7 @@ async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User
             passages=await _subjects.count(session, chat, found.get(chat.id, ())),
             unmapped_speakers=unmapped.get(chat.id, 0),
             merged_in=await _subjects.merged_in(session, chat, found.get(chat.id, ())),
+            replaced_history=await _erasure.replaced_history(session, chat),
             legal_hold=chat.legal_hold,
         )
         for chat in sorted(chats.values(), key=lambda c: (c.project_id, c.kind, c.number))
@@ -349,7 +350,7 @@ async def run(session: AsyncSession, should_stop: Callable[[], bool] = lambda: F
     ended = 0
     for request_id in waiting:
         try:
-            while not should_stop() and await _step(session, request_id):
+            while not should_stop() and await _begin(session, request_id) and await _step(session, request_id):
                 await session.commit()
             await session.commit()
         except Exception as exc:  # noqa: BLE001 - one request must not keep the others from running
@@ -364,11 +365,25 @@ async def run(session: AsyncSession, should_stop: Callable[[], bool] = lambda: F
     return ended
 
 
+async def _begin(session: AsyncSession, request_id: int) -> bool:
+    """Count the try before it is made: a worker that is killed in the middle cannot count it afterwards."""
+    request = await _erasure.locked_request(session, request_id)
+    if request is None or request.status != "running":
+        return False
+    if request.attempts >= MAX_ATTEMPTS:
+        await _give_up(session, request, "interrupted")
+        return False
+    request.attempts += 1
+    await session.commit()
+    return True
+
+
 async def _step(session: AsyncSession, request_id: int) -> bool:
     """One transaction's work; False when the request needs no more. The caller commits."""
     request = await _erasure.locked_request(session, request_id)
     if request is None or request.status != "running":
         return False
+    request.attempts = 0  # rolled back with the step when it fails
     actor = await session.get(User, request.confirmed_by_id) if request.confirmed_by_id is not None else None
     if actor is None:
         await _give_up(session, request, "confirmed_by_deleted_user")
@@ -389,17 +404,14 @@ async def _step(session: AsyncSession, request_id: int) -> bool:
     else:
         await _note_left_over(session, part)
         await _erasure.close_part(session, part, actor)
-    request.attempts = 0
     return True
 
 
 async def _note_left_over(session: AsyncSession, part: Any) -> None:
     """List what may repeat words of theirs that were not found, or that nobody knows any more."""
     said = await _erasure.said(session, part)
-    gone: set[int] = set()
-    if part.speakers:
-        named = await erased_copies.named_numbers(session, part.conversation)
-        gone = named - await _erasure.existing(session, part, named)
+    named = await erased_copies.named_numbers(session, part.conversation)
+    gone = named - await _erasure.existing(session, part, named)
     unknown = await erased_copies.left_over(
         session, part.conversation, await _erasure.deleted_before(session, part), gone
     )
@@ -462,7 +474,7 @@ async def _note_failure(session: AsyncSession, request_id: int, error: str) -> N
     request = await _erasure.locked_request(session, request_id)
     if request is None or request.status != "running":
         return
-    request.attempts, request.error = request.attempts + 1, error[:100]
+    request.error = error[:100]
     if request.attempts >= MAX_ATTEMPTS:
         await _give_up(session, request, error)
 

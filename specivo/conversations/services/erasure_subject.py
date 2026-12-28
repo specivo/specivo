@@ -18,19 +18,22 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, and_, false, func, or_, select
+from sqlalchemy import ColumnElement, and_, exists, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.models.conversation import KIND_MEETING, Conversation
+from specivo.conversations.models.conversation import KIND_MEETING, Conversation, MessageKey
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory
+from specivo.conversations.models.message import PassageAttachment
 from specivo.conversations.models.passage import (
     ERASED_PERSON,
     ERASED_PLACEHOLDER,
     STATE_DELETED,
     Passage,
+    PassageRedaction,
     PassageRevision,
     Speaker,
 )
+from specivo.conversations.services import purge
 from specivo.core.sql_ids import id_in, values_in
 
 
@@ -179,8 +182,32 @@ def _with_words(conversation: Conversation, mine: Collection[Speaker]) -> tuple[
         Passage.conversation_id == conversation.id,
         id_in(Passage.speaker_id, [speaker.id for speaker in mine]),
         Passage.state != STATE_DELETED,
-        Passage.text != ERASED_PLACEHOLDER,
+        or_(Passage.text != ERASED_PLACEHOLDER, *_more_than_text(conversation)),
     )
+
+
+def _more_than_text(conversation: Conversation) -> list[ColumnElement[bool]]:
+    """What a passage has until it is erased. Its text proves nothing: anybody can write ``[erased]``."""
+    file, red, row, key = PassageAttachment, PassageRedaction, PassageRevision, MessageKey
+    here = conversation.kind, conversation.id
+    return [
+        exists().where(file.kind == here[0], file.passage_id == Passage.id),
+        exists().where(
+            red.kind == here[0],
+            red.conversation_id == here[1],
+            red.passage_number == Passage.number,
+            red.purged_at.is_(None),
+        ),
+        exists().where(
+            row.kind == here[0],
+            row.conversation_id == here[1],
+            row.passage_number == Passage.number,
+            purge.has_text(ERASED_PLACEHOLDER),
+        ),
+        exists().where(
+            key.conversation_id == here[1], key.external_id == Passage.external_id, key.state != STATE_DELETED
+        ),
+    ]
 
 
 async def count(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> int:

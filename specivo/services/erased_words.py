@@ -147,6 +147,7 @@ class ErasedWords:
         self._said = list(dict.fromkeys(words))
         #: One text comes again and again: in the issue, each entry of its history and each webhook body.
         self._cleaned: dict[tuple[str, bool], str] = {}
+        self._traced: dict[str, bool] = {}
 
     @cached_property
     def _texts(self) -> set[str]:
@@ -181,6 +182,11 @@ class ErasedWords:
         """
         if not text:
             return False
+        if text not in self._traced:
+            self._traced[text] = self._has_traces(text)
+        return self._traced[text]
+
+    def _has_traces(self, text: str) -> bool:
         runs, short = self._traces
         for flat in _both(text):
             plain = flat.plain
