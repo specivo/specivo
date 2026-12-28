@@ -131,17 +131,16 @@ async def _people_out(
     for speaker, count, first, last in rows:
         # What is known of the account now is not about whoever had it before.
         account = accounts.get(speaker.external_user_id or "") if speaker.retired_at is None else None
+        named = _account_facts(account, speaker, may_map=may_map)
         known = speaker_out(speaker, count or 0, first, people)
         out.append(
             ChatPersonOut(
                 **known.model_dump(exclude={"external"}),
                 external=_named(known.external) if known.external is not None else None,
-                username=account.username if account is not None else None,
                 external_user_id=speaker.external_user_id if may_map else None,
                 role=roles[speaker.id],
-                verified=account is not None and account.user_id is not None and account.user_id == speaker.user_id,
                 is_bot=speaker.is_bot,
-                do_not_record=(account is not None and account.do_not_record) if may_map else None,
+                **named,
                 last_passage_number=last,
                 ended_at=speaker.retired_at,
                 joined_at=speaker.joined_at,
@@ -150,6 +149,17 @@ async def _people_out(
             )
         )
     return out
+
+
+def _account_facts(account: ChatIdentity | None, speaker: Speaker, *, may_map: bool) -> dict[str, Any]:
+    """What the speaker's account adds; whether it asked not to be recorded, only to those who may map people."""
+    if account is None:
+        return {"username": None, "verified": False, "do_not_record": False if may_map else None}
+    return {
+        "username": account.username,
+        "verified": account.user_id is not None and account.user_id == speaker.user_id,
+        "do_not_record": account.do_not_record if may_map else None,
+    }
 
 
 def _named(guest: ExternalParticipantOut) -> ExternalParticipantOut:

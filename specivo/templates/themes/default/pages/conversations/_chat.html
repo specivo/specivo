@@ -41,7 +41,8 @@
     {%- if ask.q %}{% trans q=ask.q %}Messages with "%(q)s"{% endtrans %}{% elif ask.thread %}{% trans %}Thread{% endtrans %}{% else %}{% trans %}Messages{% endtrans %}{% endif -%}
   </h2>
   {% if rows %}
-  <div class="sp-chat-scroll{% if older_query == "" and newer_query %} sp-chat-scroll-start{% endif %}" id="sp-chat-scroll" role="region" aria-labelledby="sp-chat-heading" tabindex="0" data-testid="chat-scroll">
+  {% set from_start = older_query == "" and newer_query %}
+  <div class="sp-chat-scroll {{ 'sp-chat-scroll-start' if from_start else '' }}" id="sp-chat-scroll" role="region" aria-labelledby="sp-chat-heading" tabindex="0" data-testid="chat-scroll">
     <ol class="sp-transcript-list sp-chat-list" data-sp-chat-list data-testid="chat-messages">
       {% include "pages/conversations/_messages.html" %}
     </ol>

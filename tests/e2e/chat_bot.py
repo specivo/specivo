@@ -1,0 +1,110 @@
+"""A bot of a chat app for browser tests: it connects a chat and sends messages over the same REST routes."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import textwrap
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+
+CHAT_ID = "-1002003004"
+DANA = {"external_user_id": "501", "display_name": "Dana Wong", "username": "dana"}
+ALEX = {"external_user_id": "700", "display_name": "Alex Rivera"}
+
+
+def _partitions() -> None:
+    """The partitions of the months, which the workers make at start (none runs here)."""
+    script = textwrap.dedent(
+        """
+        import asyncio
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+        from specivo.conversations import api as conversations
+        from specivo.core.config import get_settings
+
+        async def main():
+            engine = create_async_engine(get_settings().database_url)
+            try:
+                async with async_sessionmaker(engine)() as session:
+                    await conversations.ensure_partitions(session)
+                    await session.commit()
+            finally:
+                await engine.dispose()
+
+        asyncio.run(main())
+        """
+    )
+    done = subprocess.run(
+        ["uv", "run", "python", "-c", script], env={**os.environ}, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+
+
+def _ok(resp: httpx.Response) -> Any:
+    assert resp.status_code in (200, 201), resp.text
+    return resp.json()
+
+
+class ChatBot:
+    """A service account with a source, in one project."""
+
+    def __init__(self, api: httpx.Client, project_key: str, name: str = "ACME helper") -> None:
+        _partitions()
+        self.key = project_key
+        login = f"bot-{project_key.lower()}"
+        role = _ok(
+            api.post(
+                "/api/v1/admin/roles/",
+                json={"name": f"Bot {project_key}", "permissions": ["ingest_conversations"]},
+            )
+        )
+        user = _ok(
+            api.post(
+                "/api/v1/admin/users/",
+                json={
+                    "login": login,
+                    "email": f"{login}@example.com",
+                    "display_name": name,
+                    "is_service_account": True,
+                },
+            )
+        )
+        _ok(
+            api.post(f"/api/v1/projects/{project_key}/members/", json={"user_id": user["id"], "role_ids": [role["id"]]})
+        )
+        key = _ok(api.post(f"/api/v1/admin/users/{user['id']}/api-keys/", json={"name": "bot"}))
+        body = {"kind": "telegram", "name": f"{name} {project_key}", "service_account_id": user["id"]}
+        self.source = _ok(api.post("/api/v1/conversation-sources/", json=body))
+        self.http = httpx.Client(base_url=api.base_url, timeout=20, headers={"Authorization": f"Bearer {key['key']}"})
+        self.start = datetime.now(UTC).replace(microsecond=0) - timedelta(days=1)
+
+    def connect(self, code: str, title: str, chat_id: str = CHAT_ID) -> dict:
+        body = {"title": title, "type": "group", "connect_code": code}
+        return _ok(self.http.put(self._url(chat_id), json=body))
+
+    def send(self, *events: dict, chat_id: str = CHAT_ID) -> None:
+        for at in range(0, len(events), 50):
+            _ok(self.http.post(f"{self._url(chat_id)}events/", json={"events": events[at : at + 50]}))
+
+    def says(self, external_id: str, text: str, *, minute: int = 0, sender: dict | None = None, **fields: Any) -> dict:
+        return {
+            "type": "message",
+            "external_id": external_id,
+            "occurred_at": (self.start + timedelta(minutes=minute)).isoformat(),
+            "sender": sender or DANA,
+            "text": text,
+            **fields,
+        }
+
+    def _url(self, chat_id: str) -> str:
+        return f"/api/v1/conversation-sources/{self.source['id']}/chats/{chat_id}/"
+
+
+def connected(api: httpx.Client, key: str, title: str, **code: Any) -> ChatBot:
+    """A bot with one chat of the project connected."""
+    bot = ChatBot(api, key)
+    made = _ok(api.post(f"/api/v1/projects/{key}/conversations/connect-codes/", json=code))
+    bot.connect(made["code"], title)
+    return bot
