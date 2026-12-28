@@ -35,8 +35,7 @@ async def create(session: AsyncSession, project_id: int, data: ConnectCodeCreate
     await access.guard(session, actor, access.MANAGE, project_id)
     author = access.acts_for_person(actor) or actor.id
     await ports.people().lock_users(session, {author})
-    if not await ports.access().lock_project(session, project_id):
-        raise access.conversation_not_found()
+    actor = await access.lock_project_for_chat_write(session, actor, project_id)
     now = datetime.now(UTC)
     await session.execute(
         delete(ConnectCode).where(

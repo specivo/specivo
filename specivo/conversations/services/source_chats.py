@@ -155,7 +155,7 @@ async def _connect(
     code = await connect_codes.find_usable(session, sent_code, locked=True)
     if code is None or not project or author_id not in alive:
         raise await _code_invalid(session, source, actor)
-    await ingest_access.require_ingest(session, source, actor, project_id)
+    await ingest_access.require_ingest(session, source, actor, project_id, locked=True)
     if not await ports.access().account_holds(session, author_id, project_id, access.MANAGE):
         raise await _code_invalid(session, source, actor)
     chat = await _create(session, source, external_chat_id, code, _facts(data))

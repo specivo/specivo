@@ -67,7 +67,7 @@ from specivo.conversations.schemas.chat_people import (
 from specivo.conversations.services import chat_members, chat_text, identity_memory, ingest_access, link_codes
 from specivo.conversations.services.conversation_service import lock_many
 from specivo.core.constants import TRANSCRIPT_MAX_SPEAKER_CHARS
-from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
+from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 
 if TYPE_CHECKING:
@@ -238,6 +238,7 @@ async def set_link(
     if user_id not in alive or not await _is_person(session, user_id):
         raise ValidationError(_("Unknown user"), field="user_id")
     source = await _lock_source(session, source_id)
+    admin = await _recheck_admin(session, admin)
     identity = await _account(session, source, external_user_id)
     if identity.user_id != before:
         raise ConflictError(_("The link was changed by someone else; reload it and try again"))
@@ -263,7 +264,16 @@ async def remove_link(session: AsyncSession, source_id: int, external_user_id: s
     )
     if identity is None:
         raise _not_linked()
+    admin = await _recheck_admin(session, admin)
     await _take_back(session, _Link(identity, user_id, admin, BY_ADMINISTRATOR))
+
+
+async def _recheck_admin(session: AsyncSession, admin: User) -> User:
+    core = ports.access()
+    admin = await core.refresh_write_actor(session, admin)
+    if not core.is_instance_admin(admin):
+        raise PermissionDeniedError(_("Admin access required"))
+    return admin
 
 
 # ---------------------------------------------------------------------------

@@ -248,8 +248,7 @@ class ConversationService:
         roles = {m.user_id: m.role for m in data.members} | {actor.id: ROLE_OWNER}
         await self._usable(session, actor, set(roles) - {actor.id})
         await self._lock_users(session, roles)
-        if not await ports.access().lock_project(session, project_id):
-            raise access.conversation_not_found()
+        actor = await access.lock_project_for_chat_write(session, actor, project_id)
         chat = await conversation_service.create(
             session, kind=KIND_CHAT, project_id=project_id, author_id=actor.id, access=data.access, title=data.title
         )
