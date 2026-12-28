@@ -160,8 +160,10 @@ async def reopen(session: AsyncSession, conversation: Conversation, request_id: 
         raise ConflictError(_("The messages of this request were deleted"))
     request_bursts.reopen(request, datetime.now(UTC), await request_tracking.rules_of(session, chat.project_id))
     await request_reminders.settle(session, [request])
-    if request.assignee_id == assignee_id:  # else assigned at this very moment, and told by that
-        await request_reminders.assigned(session, chat, request, actor.id)
+    now = request.assignee_id
+    # Assigned to somebody else at this very moment: their account only if it is free, as the chat is locked by now.
+    if now == assignee_id or (now and await ports.people().lock_users(session, {now}, wait=False)):
+        await request_reminders.tell_assignee(session, chat, request, actor.id)
     await _audit(session, chat, actor, EVENT_REQUEST_REOPENED, request)
     await _done(session, chat, actor)
     return request

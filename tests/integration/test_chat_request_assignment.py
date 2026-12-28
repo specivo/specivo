@@ -189,6 +189,17 @@ async def test_a_reopened_request_is_told_of_again(
     assert await _rows(db_session, world) == {"member": ("request_assigned", 1, False)}
 
 
+async def test_reopening_keeps_a_notice_that_still_holds(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    await configure(client, world, request_requires_issue=True)
+    request = await _assign(client, world, await _ask(client, world, source), "member")
+    await sent(client, world, source, staff_says("s1", 0, thread="m1") | at(DUE))
+    assert (await act(client, world, "author", request, "reopen")).status_code == 200
+    assert await _rows(db_session, world) == {"member": ("request_assigned", 2, False)}
+    assert await _title(client, world) == ONE
+
+
 async def test_a_change_that_is_refused_tells_nobody(
     client: AsyncClient, world: World, db_session: AsyncSession, source: dict
 ) -> None:

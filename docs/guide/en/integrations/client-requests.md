@@ -105,8 +105,8 @@ first reminder has gone out already, and again when somebody reopens it. You get
 request yourself.
 
 It is the same notification as for the reminders: one per person and chat, without what was written.
-The request leaves it when you assign it to another person, and when it is answered, linked or
-dismissed; an overdue reminder stays with the person who got it. If the project wants an issue for each answered request, it stays until there is one.
+The request leaves it when it is answered, linked or dismissed, and when you assign it to another
+person. An overdue reminder stays with the first person in that last case. If the project wants an issue for each answered request, it stays until there is one.
 
 Both follow the category **Mentions and assignments** of your
 [notification settings](../notifications/settings.md), also for e-mail.

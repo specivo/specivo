@@ -99,12 +99,17 @@ async def settle(session: AsyncSession, requests: Iterable[Request]) -> None:
 
 
 async def assigned(session: AsyncSession, chat: Conversation, request: Request, actor_id: int) -> None:
-    """*request* has another assignee, or none, or waits again: its assignee is told that it is theirs, nobody else.
-
-    Not somebody who took it themselves, and not of a request that needs nothing.
-    """
+    """*request* has another assignee, or none: whoever had it is told no more that it is theirs, the new one is."""
     await session.flush()
     await ports.journal().requests_over(session, chat.id, [], [request.id])
+    await tell_assignee(session, chat, request, actor_id)
+
+
+async def tell_assignee(session: AsyncSession, chat: Conversation, request: Request, actor_id: int) -> None:
+    """Tell the assignee of *request*, whose account is locked, that it is theirs.
+
+    Not when they did it themselves, and not of a request that needs nothing.
+    """
     assignee = request.assignee_id
     if assignee is None or assignee == actor_id or not _needs(request):
         return
