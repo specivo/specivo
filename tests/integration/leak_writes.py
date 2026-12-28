@@ -728,12 +728,16 @@ _ORDER = (
 )  # fmt: skip
 WRITES = tuple(sorted(WRITES, key=lambda case: _ORDER.index(case.id)))
 
+HOLD_REASON = "a chat, not a meeting: who may set or clear a hold is in test_conversation_retention_api.py"
+
 #: Write routes of the area that are not meeting writes, or have no agent path, with the reason.
 EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
     ("PATCH", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
     ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
     ("PUT", "/api/v1/projects/{}/conversations/chat/{}/members/"): CHAT_REASON,
+    ("PUT", "/api/v1/projects/{}/conversations/chat/{}/legal-hold/"): HOLD_REASON,
+    ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/legal-hold/"): HOLD_REASON,
     ("POST", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/redact/"): CHAT_REASON,
     ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/"): CHAT_REASON,
     ("PATCH", "/api/v1/projects/{}/conversations/chat/{}/people/{}/"): PEOPLE_REASON,
