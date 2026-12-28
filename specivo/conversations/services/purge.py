@@ -57,7 +57,7 @@ from specivo.conversations.services import (
     transcript_redaction,
 )
 from specivo.conversations.services.ingest_hooks import IngestedMessage
-from specivo.conversations.services.transcript_redaction import LINEAGE_ACTIONS
+from specivo.conversations.services.transcript_redaction import LINEAGE_ACTIONS, REPLACED_KEY
 from specivo.core.sql_ids import id_in, values_in
 
 if TYPE_CHECKING:
@@ -208,8 +208,13 @@ async def _forget_rows(
     hidden: ColumnElement[bool],
     placeholder: str,
     purged_by_id: int,
+    *,
+    replaced: bool = False,
 ) -> None:
-    """The texts of history *rows*, their originals, and the redactions *hidden* selects."""
+    """The texts of history *rows*, their originals, and the redactions *hidden* selects.
+
+    *replaced*: marks those redactions as emptied by a replacing import, which refuses no later one.
+    """
     if rows:
         await session.execute(
             delete(PassageRevisionOriginal)
@@ -235,7 +240,7 @@ async def _forget_rows(
     for row in rows:
         _forget_text(row, placeholder)
         if row.id in markers:
-            row.details = {**(row.details or {}), "purged": True}
+            row.details = {**(row.details or {}), "purged": True, **({REPLACED_KEY: True} if replaced else {})}
     await session.flush()
 
 
@@ -291,9 +296,19 @@ async def count_replaced(session: AsyncSession, conversation: Conversation, plac
 
 
 async def forget_replaced(
-    session: AsyncSession, conversation: Conversation, labels: Collection[str], placeholder: str, purged_by_id: int
+    session: AsyncSession,
+    conversation: Conversation,
+    labels: Collection[str],
+    placeholder: str,
+    purged_by_id: int,
+    *,
+    by_import: bool = False,
 ) -> None:
-    """The history of replaced transcripts keeps no text, and no speaker's name but *labels*, whoever it was."""
+    """The history of replaced transcripts keeps no text, and no speaker's name but *labels*, whoever it was.
+
+    *by_import*: because the transcript was replaced, not because a person is erased. An administrator
+    may then still import (``transcript_redaction.has_purged_redactions``).
+    """
     if conversation.kind == KIND_CHAT:
         return
     found = await session.scalars(
@@ -309,6 +324,7 @@ async def forget_replaced(
         values_in(PassageRedaction.revision_id, [row.id for row in rows]),
         placeholder,
         purged_by_id,
+        replaced=by_import,
     )
     for row in rows:
         if row.details:

@@ -224,6 +224,15 @@ An administrator can [erase one person](configuration.md#erasure-requests) from 
 Restart `celery-worker` and `celery-beat` with the upgrade, because they do the work. A downgrade deletes the
 reports and the blocks, so erased people are recorded again; it brings no erased text back.
 
+### Edit history of replaced transcripts (migration `0264`)
+
+Replacing a meeting's transcript now deletes the edit history of the old one for good, and the
+upgrade does the same for transcripts that were replaced before. This includes text hidden by a
+redaction of the old transcript. The current transcript and its history stay, and so do import dates
+and authors. To keep the old history of a meeting, set a
+[legal hold](configuration.md#legal-hold) on it before the upgrade if your version has them, or take a
+backup: a downgrade does not bring the text back.
+
 ## Upgrading to 0.22.0
 
 ### Images from other sites are blocked

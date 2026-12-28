@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from runpy import run_path
 
@@ -12,6 +13,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import Connection, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.passage import PassageRedaction, PassageRevision, PassageRevisionOriginal
 from specivo.services import attachment_service, meeting_media_probe
 from tests.fixtures import meeting_media as samples
@@ -109,8 +111,37 @@ async def test_replace_clears_edit_split_merge_and_redaction_text(
     imports = [row for row in history_after if row["action"] == "import"]
     assert len(imports) == 2 and imports[0] == history_before[0]
     assert (await call(client, world, "participant", "GET", f"{world.base}{number}/media/stream/")).status_code == 404
-    blocked = await _replace(client, world, number)
-    assert blocked.status_code == 403 and _code(blocked) == "transcript_purged_redactions"
+    # The redaction is gone with the old words, but whoever could replace the transcript still can.
+    files = {"file": ("replacement.vtt", _vtt(("Speaker B", "By the author.")), "text/vtt")}
+    refused = await call(
+        client,
+        world,
+        "author",
+        "POST",
+        f"{world.base}{number}/transcript/",
+        files=files,
+        data={"mode": "replace", "force_redactions": "true"},
+    )
+    assert refused.status_code == 403 and _code(refused) == "transcript_redactions_forbidden"
+    assert (await _replace(client, world, number)).status_code == 201
+
+
+async def test_clearing_a_hold_clears_the_history_it_kept(
+    client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = "HISTORY-RELEASED-4T8W"
+    number = await _edited_transcript(client, world, marker)
+    with legacy_transcript_replacement(monkeypatch):
+        assert (await _replace(client, world, number)).status_code == 201
+    await _set_hold(client, world, number)
+    assert "conv.passage_revision_originals" in await tables_holding(db_session, marker)
+
+    headers = await admin_headers(client, world)
+    released = await client.delete(f"{world.base}{number}/legal-hold/", headers=headers)
+
+    assert released.status_code == 200, released.text
+    assert [table for table in await tables_holding(db_session, marker) if table.startswith("conv.")] == []
+    assert (await _replace(client, world, number)).status_code == 201
 
 
 async def test_the_api_preview_says_replacement_deletes_history(client: AsyncClient, world: World) -> None:
@@ -162,6 +193,17 @@ async def test_migration_clears_old_replacements_only_and_can_run_twice(
     current_number = next(iter(await _passages(client, world, first)))
     edited = await _edit(client, world, first, current_number, "author", text="Current text stays.")
     assert edited.status_code == 200, edited.text
+    # What an undo writes after the replacement about a passage of the old transcript.
+    late = PassageRevision(
+        kind="meeting",
+        id=uuid7_at(datetime.now(UTC)),
+        conversation_id=conversation.id,
+        passage_number=1,
+        action="unredact",
+        new_text=f"Late {markers[0]} words.",
+    )
+    db_session.add(late)
+    await db_session.commit()
 
     for operation in ("upgrade", "downgrade", "upgrade"):
         await db_session.run_sync(lambda session, step=operation: _migrate(session.connection(), step))
@@ -171,3 +213,4 @@ async def test_migration_clears_old_replacements_only_and_can_run_twice(
             assert "conv.passage_revision_originals" in await tables_holding(db_session, marker)
         current_history = (await _history(client, world, first))["items"][-1]
         assert current_history["old_text"] == "A new transcript."
+    assert (await _replace(client, world, first)).status_code == 201

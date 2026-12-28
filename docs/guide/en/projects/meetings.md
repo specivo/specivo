@@ -233,7 +233,7 @@ When the meeting already has a transcript, the preview asks what to do with it:
 
 - **Replace it**: the new passages take the place of the old ones. The old edit history's text is
   permanently deleted. Import dates and authors, and the fact that text was redacted, stay.
-  A legal hold keeps the transcript and its history.
+  A legal hold keeps the transcript and its history; old history it kept goes when the hold is cleared.
 - **Add these passages after it**: the new passages are numbered after the old ones, which stay as
   they are. Use **Shift times by** so their times continue those of the first file.
 
@@ -259,8 +259,9 @@ names the flag it needs (both when both apply). A flag is a confirmation, not a 
 into a meeting with redactions through an API key, an agent or a login token is refused with `403`
 (`transcript_redactions_forbidden`) whatever the flags say, and the refused attempt is recorded in the
 security audit log (`meeting_transcript_import_refused`). Replacing a transcript purges the redactions
-of its old passages. The meeting still counts as redacted and the recording keeps its access restrictions.
-Once a redaction was purged, every import is refused with `403`
+of its old passages. The meeting still counts as redacted, so the recording keeps its access restrictions
+and an administrator can import again with the same confirmation.
+Once a redaction was purged by hand, or a person was erased, every import is refused with `403`
 (`transcript_purged_redactions`), from anyone, administrators in a browser included, in either mode
 and whatever the flags, and an agent's dry run gets the same answer. Refused imports are audited as
 above. A speech service transcript that comes back for such a meeting, or was waiting for an import

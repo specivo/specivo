@@ -58,7 +58,9 @@ Import
       makes the hidden words unrecoverable and the undo of a purged
       redaction is refused; an import of the original file would bring them
       back by another route. :func:`refuse_purged` gives the same answer to a
-      dry run, which stores nothing and so is not audited.
+      dry run, which stores nothing and so is not audited. Redactions emptied
+      because the transcript was replaced do not count: whoever replaced it
+      confirmed that hidden words may come back, and may do so again.
     - The two flags confirm different consequences, so neither implies the
       other. Both are checked under the locks before anything is written; a
       refusal lists every consequence still unconfirmed in
@@ -510,7 +512,7 @@ class TranscriptService:
             auto_mapped = await _speakers.auto_match(session, conversation, actor, owner)
             await self._record(session, conversation, policy, owner, actor, result, upload, replaced, first_number)
             if upload.mode == MODE_REPLACE and first_number > 1 and not conversation.legal_hold:
-                await purge.forget_replaced(session, conversation, (), ERASED_PLACEHOLDER, actor.id)
+                await purge.forget_replaced(session, conversation, (), ERASED_PLACEHOLDER, actor.id, by_import=True)
             if verified:
                 await passage_revisions.set_unverified(
                     session, conversation, owner, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
