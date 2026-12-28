@@ -121,7 +121,8 @@ SURFACES: tuple[Surface, ...] = (
         MN + "/legal-hold/",
         shows=("lit:legal_hold",),
         missing=True,
-        soft_readers=("participant", "agent_T", "autonomous"),
+        # Needs manage_project, which nobody but administrators has here.
+        soft_readers=("author", "agent_admin", "participant", "agent_T", "autonomous"),
     ),
     Surface("meetings.speech", "api", MN + "/speech/", shows=("lit:availability",)),
     Surface("meetings.media.stream", "api", M + "/{mn}/media/stream/", binary=True, missing=True),

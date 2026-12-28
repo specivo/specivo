@@ -31,6 +31,9 @@ _ALLOWED = {
     "conversations/services/redaction_undo.py",
     # Names them to create, move and drop month partitions; moves whole rows in SQL, returns no text.
     "conversations/services/partitions.py",
+    # Count, plan and drop whole months, and delete rows with their messages; return no text.
+    "conversations/services/retention.py",
+    "conversations/services/retention_run.py",
     # Names PassageRedaction.purged_by_id only, to clear the id of a deleted user; reads no text.
     "conversations/services/soft_references.py",
 }
