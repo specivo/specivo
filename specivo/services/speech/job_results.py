@@ -232,8 +232,9 @@ async def _take_transcription(
         return "meeting_gone"
     if await conversations.has_purged_redactions(session, meeting.conversation_id):
         return await _refuse_purged(session, job, meeting)
-    if await conversations.has_redactions(session, meeting.conversation_id):
-        # The service's transcript holds the words a redaction hides: it is not kept for anyone.
+    too_old = await conversations.retention.too_old_to_import(session, meeting.conversation_id)
+    if too_old or await conversations.has_redactions(session, meeting.conversation_id):
+        # The service's transcript holds the words a redaction hides, or that expired: it is not kept for anyone.
         await _finish(session, job, meeting, RESULT_DISCARDED, "speech_transcript")
         await session.commit()
         return RESULT_DISCARDED

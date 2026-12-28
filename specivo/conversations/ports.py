@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import importlib
 import uuid
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -452,6 +452,10 @@ class ProjectFacts(Protocol):
 
     async def request_rules(self, session: AsyncSession, project_ids: Iterable[int]) -> dict[int, RequestRules]:
         """The rules for requests of each of *project_ids*; the defaults for one that sets nothing."""
+        ...
+
+    async def retention_days(self, session: AsyncSession, project_ids: Collection[int] | None = None) -> dict[int, int]:
+        """The days each project (of *project_ids*, else any) keeps its chats, for those that set a number."""
         ...
 
     async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:

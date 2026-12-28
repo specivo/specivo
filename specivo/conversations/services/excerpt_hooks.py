@@ -30,6 +30,8 @@ those passage links followed before excerpts, applied to each part:
   left with one passage becomes a part of that passage). An excerpt left
   without parts is removed, and core is told first (:func:`register_excerpts_removed`)
   so it removes or clears what pointed at it.
+- **retention** (:func:`expire`): the same for every passage of a stretch of
+  time at once, with nobody as the actor.
 - **replace import**: every excerpt of the conversation is removed the same way.
 
 After each change the excerpts it touched are normalised again
@@ -44,10 +46,10 @@ these run.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Update, and_, case, delete, func, literal, not_, or_, select, update
+from sqlalchemy import Update, and_, case, delete, func, literal, not_, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -64,9 +66,11 @@ if TYPE_CHECKING:
 #: What removed the excerpts, as core's audit names it.
 TRIGGER_DELETE = "delete"
 TRIGGER_REPLACE = "replace"
+TRIGGER_RETENTION = "retention"
 
-#: Core removes or clears what pointed at excerpts about to go: ``(session, excerpt ids, actor, trigger)``.
-ExcerptsRemoved = Callable[[AsyncSession, Sequence[int], "User", str], Awaitable[None]]
+#: Core removes or clears what pointed at excerpts about to go: ``(session, excerpt ids, actor, trigger)``;
+#: no actor when retention removes them.
+ExcerptsRemoved = Callable[[AsyncSession, Sequence[int], "User | None", str], Awaitable[None]]
 _removed_hooks: list[ExcerptsRemoved] = []
 
 _TOUCHED = "specivo:excerpts_touched"
@@ -86,7 +90,7 @@ def unregister_excerpts_removed(hook: ExcerptsRemoved) -> None:
         _removed_hooks.remove(hook)
 
 
-async def remove(session: AsyncSession, ids: Sequence[int], actor: User, trigger: str) -> None:
+async def remove(session: AsyncSession, ids: Sequence[int], actor: User | None, trigger: str) -> None:
     """Tell core, then delete the excerpts of *ids*."""
     from specivo.conversations import ports
 
@@ -457,6 +461,63 @@ async def on_delete(session: AsyncSession, passage_ids: Sequence[uuid.UUID], act
 async def on_clear(session: AsyncSession, conversation_id: int, actor: User) -> None:
     """Every passage of the conversation is deleted by *actor* (a replace import): every excerpt goes."""
     await remove(session, await excerpt_reads.ids_of_conversation(session, conversation_id), actor, TRIGGER_REPLACE)
+
+
+# ---------------------------------------------------------------------------
+# Retention
+# ---------------------------------------------------------------------------
+
+
+async def expire(
+    session: AsyncSession, conversation_ids: Collection[int], lower: uuid.UUID | None, upper: uuid.UUID
+) -> None:
+    """The passages of the conversations with an id from *lower* (None: the first) to before *upper* are about to go.
+
+    A range that reaches out of that stretch keeps the passages outside it.
+    """
+    mine = id_in(P.conversation_id, conversation_ids)
+
+    def _gone(column: Any) -> ColumnElement[bool]:
+        return column < upper if lower is None else and_(column >= lower, column < upper)
+
+    starts, ends = _gone(P.passage_id), _gone(P.end_passage_id)
+    touched = set(await session.scalars(select(P.excerpt_id).where(mine, or_(starts, ends)).distinct()))
+    if not touched:
+        return
+    await session.execute(
+        delete(P).where(mine, starts, or_(P.end_passage_id.is_(None), ends)).execution_options(**_UNSYNCED)
+    )
+    sides: tuple[tuple[Any, ColumnElement[bool], bool], ...] = (
+        (P.passage_id, starts, True),
+        (P.end_passage_id, ends, False),
+    )
+    for column, side, after in sides:
+        for passage_id in list(await session.scalars(select(column).where(mine, side).distinct())):
+            passage = await session.scalar(select(Passage).where(Passage.id == passage_id))
+            left = await _survivor(session, passage, lower, upper, after=after) if passage is not None else None
+            if passage is None or left is None:
+                await session.execute(delete(P).where(mine, column == passage_id).execution_options(**_UNSYNCED))
+            elif after:
+                await _move_starts(session, passage, left)
+            else:
+                await _move_ends(session, passage, left)
+    await remove(session, await _without_parts(session, touched), None, TRIGGER_RETENTION)
+
+
+async def _survivor(
+    session: AsyncSession, passage: Passage, lower: uuid.UUID | None, upper: uuid.UUID, *, after: bool
+) -> Passage | None:
+    """The nearest passage after (or before) *passage* in reading order that is not in the stretch that goes."""
+    order: Any = Passage.position
+    here: Any = passage.position
+    if passage.position is None:  # messages are read by their times
+        order, here = tuple_(Passage.occurred_at, Passage.number), (passage.occurred_at, passage.number)
+    stays = Passage.id >= upper if lower is None else or_(Passage.id >= upper, Passage.id < lower)
+    stmt = select(Passage).where(
+        Passage.kind == passage.kind, Passage.conversation_id == passage.conversation_id, stays
+    )
+    found = stmt.where(order > here).order_by(order) if after else stmt.where(order < here).order_by(order.desc())
+    return await session.scalar(found.limit(1))
 
 
 # ---------------------------------------------------------------------------

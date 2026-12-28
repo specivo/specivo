@@ -14,6 +14,10 @@
   month to three ahead, and the months waiting in its default partition
   (``specivo.services.conversation_partitions``). Audited as
   ``conversation_partitions_created`` when it created any.
+- apply_conversation_retention: daily, after both: delete the text of
+  conversations past their retention (``specivo.services.conversation_retention``),
+  audited as ``conversation_retention_applied``. What a run could not do,
+  the next one does.
 - index_conversations: when a worker starts, and daily: index the
   conversations the search index does not have yet, or that older rules cut
   (``specivo.services.conversation_index_backfill``), then queue the
@@ -39,6 +43,8 @@ _SWEEP_LOCK_KEY = "specivo:sweep_conversation_orphans"
 _SWEEP_LOCK_TIMEOUT = 1800  # seconds
 _INDEX_LOCK_KEY = "specivo:index_conversations"
 _INDEX_LOCK_TIMEOUT = 3600  # seconds
+_RETENTION_LOCK_KEY = "specivo:apply_conversation_retention"
+_RETENTION_LOCK_TIMEOUT = 7200  # seconds
 _GAPS_LOCK_KEY = "specivo:sweep_request_gaps"
 _GAPS_LOCK_TIMEOUT = 600  # seconds
 
@@ -91,6 +97,36 @@ async def _ensure_partitions_async() -> dict[str, list[str]]:
             created = await ensure_and_audit(session, commit=True)
             await session.commit()
     return created
+
+
+@celery_app.task(max_retries=0)
+def apply_conversation_retention() -> None:
+    """Delete the conversations' text past its retention; see the module docstring."""
+    try:
+        run_async(_apply_retention_async())
+    except Exception as exc:  # noqa: BLE001 - what is left goes with the next daily run
+        logger.warning("Conversation retention stopped: %s", describe_error(exc))
+
+
+async def _apply_retention_async() -> None:
+    from specivo.services import acting_principal
+    from specivo.services.conversation_retention import run_and_audit
+    from specivo.tasks._async import task_session
+
+    async with beat_lock(_RETENTION_LOCK_KEY, _RETENTION_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Conversation retention skipped: another worker holds the lock")
+            return
+        with acting_principal.autonomous():
+            async with task_session() as session:
+                result = await run_and_audit(session)
+    if result.did_anything:
+        logger.info(
+            "Conversation retention: %d months dropped, messages deleted from %d conversations, %d failures",
+            len(result.dropped),
+            len(result.messages),
+            len(result.failures),
+        )
 
 
 @celery_app.task(bind=True, ignore_result=True, max_retries=1, default_retry_delay=300)

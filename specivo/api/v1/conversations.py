@@ -181,7 +181,7 @@ async def update_chat(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> ConversationOut:
-    """Change the title, who may open it, or the status (``archived`` puts it away)."""
+    """Change the title, who may open it, the status (``archived`` puts it away) or how long messages are kept."""
     project, chat = await find_chat(
         db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
     )
@@ -198,7 +198,7 @@ async def delete_chat(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """Delete the chat with its messages, history and redactions, for good.
+    """Delete the chat with its messages, history and redactions, for good; 409 while a legal hold keeps it.
 
     When text of it is hidden and not purged: only a global or project
     administrator signed in in a browser (403), as for a purge.
@@ -208,6 +208,39 @@ async def delete_chat(
     )
     await _chats.delete(db, chat, current_user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def _hold(
+    db: AsyncSession, project_key: str, number: int, user: User, request: Request, *, held: bool
+) -> ConversationOut:
+    project, chat = await find_chat(db, project_key, number, user, Permission.MANAGE_PROJECT, request=request)
+    chat = await conversations.set_legal_hold(db, chat, user, held=held)
+    await db.refresh(chat)
+    return await _chats.to_out(db, project.key, chat, user)
+
+
+@router.put(f"{_CHAT}/legal-hold/", response_model=ConversationOut)
+async def set_legal_hold(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> ConversationOut:
+    """Keep the chat whatever its retention says, and refuse to delete it. Needs ``manage_project`` (403)."""
+    return await _hold(db, project_key, number, current_user, request, held=True)
+
+
+@router.delete(f"{_CHAT}/legal-hold/", response_model=ConversationOut)
+async def clear_legal_hold(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> ConversationOut:
+    """Let retention apply again: the next daily run deletes what is past it. Needs ``manage_project`` (403)."""
+    return await _hold(db, project_key, number, current_user, request, held=False)
 
 
 @router.put(f"{_CHAT}/members/", response_model=ConversationOut)

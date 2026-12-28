@@ -180,6 +180,9 @@ class AuditEvent(StrEnum):
     CONVERSATION_CONNECTED = "conversation_connected"
     CONVERSATION_UPDATED = "conversation_updated"
     CONVERSATION_DELETED = "conversation_deleted"
+    # A legal hold was set on a chat or a meeting's conversation, or cleared: ``kind`` and ``number``.
+    CONVERSATION_LEGAL_HOLD_SET = "conversation_legal_hold_set"
+    CONVERSATION_LEGAL_HOLD_CLEARED = "conversation_legal_hold_cleared"
     # The members of a chat changed: the user ids ``added``, ``removed`` and ``role_changed``, and the
     # ``origin`` of the added ones; never a name.
     CONVERSATION_MEMBERS_CHANGED = "conversation_members_changed"
@@ -316,6 +319,9 @@ class AuditEvent(StrEnum):
     # A project's ``search_impressions`` choice changed (details: ``project_key``, ``old``, ``new``, ``effective``).
     PROJECT_SEARCH_IMPRESSIONS_CHANGED = "project_search_impressions_changed"
     PROJECT_REPLY_BY_EMAIL_CHANGED = "project_reply_by_email_changed"
+    # A project's ``conversation_retention_days`` changed (details: ``project_key``, ``old``, ``new``; null
+    # follows the instance).
+    PROJECT_CONVERSATION_RETENTION_CHANGED = "project_conversation_retention_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -591,6 +597,10 @@ class AuditEvent(StrEnum):
     # The daily partition task created month partitions of a conversation kind (details: ``kind``,
     # ``created``: the partition names, ``autonomous``). Rows moved out of the default partition are logged.
     CONVERSATION_PARTITIONS_CREATED = "conversation_partitions_created"
+    # The daily retention run deleted conversations' text, or could not: the months dropped, held and blocked,
+    # the ids of conversations that lost messages one by one, counts, ``failures`` (an error's class), and
+    # ``autonomous``.
+    CONVERSATION_RETENTION_APPLIED = "conversation_retention_applied"
     # An event a receiver refused (``reason``: ``unknown_receiver``,
     # ``missing_signature``, ``invalid_signature``, ``secret_unreadable``,
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
@@ -860,6 +870,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CROSS_PROJECT_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
             AuditEvent.PROJECT_REPLY_BY_EMAIL_CHANGED,
+            AuditEvent.PROJECT_CONVERSATION_RETENTION_CHANGED,
             AuditEvent.PROJECT_SPEECH_SETTINGS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,
@@ -969,6 +980,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_CONNECTED,
             AuditEvent.CONVERSATION_UPDATED,
             AuditEvent.CONVERSATION_DELETED,
+            AuditEvent.CONVERSATION_LEGAL_HOLD_SET,
+            AuditEvent.CONVERSATION_LEGAL_HOLD_CLEARED,
             AuditEvent.CONVERSATION_MEMBERS_CHANGED,
             AuditEvent.CONVERSATION_SPEAKER_MAPPED,
             AuditEvent.CHAT_ACCOUNT_LINKED,
@@ -1073,6 +1086,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,
+            AuditEvent.CONVERSATION_RETENTION_APPLIED,
             AuditEvent.EMBEDDING_MODEL_REGISTERED,
             AuditEvent.EMBEDDING_MODEL_ACTIVATED,
             AuditEvent.EMBEDDING_MODEL_RETIRED,

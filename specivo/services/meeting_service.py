@@ -548,6 +548,7 @@ class MeetingService:
         """
         await guard(session, actor, Permission.DELETE_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.DELETE_MEETINGS, meeting)
+        await conversations.retention.refuse_held(session, meeting.conversation_id)
         restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
         externals = await meeting_participants.external_ids_of(session, meeting.id) if restricted else []
         readers = await reader_ids(session, meeting)

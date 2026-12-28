@@ -139,6 +139,8 @@ async def _require_write_permission(
         raise PermissionDeniedError(_("You do not have permission to delete meetings"))
     if permission is Permission.MANAGE_DECISIONS:
         raise PermissionDeniedError(_("You do not have permission to manage decisions"))
+    if permission is Permission.MANAGE_PROJECT:
+        raise PermissionDeniedError(_("You do not have permission to manage this project"))
     raise PermissionDeniedError(_("You do not have permission to manage meetings"))
 
 

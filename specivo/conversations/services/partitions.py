@@ -19,6 +19,8 @@ its foreign keys inside the group.
   waiting in the kind's default partition (a message from years ago).
 - :func:`drop_month`: one month of one kind, every sibling together;
   refused for a month that is not wholly in the past. Retention uses it.
+- :func:`months_before`: the months of a kind that are older than a date, and
+  :func:`hold_writers`, the lock retention takes before it decides about one.
 - :func:`missing_next_month`: the next month's partitions a kind in use
   lacks (the health warning).
 - :func:`blocked_months`: per kind, the months a history row of another
@@ -233,6 +235,36 @@ async def drop_month(session: AsyncSession, kind: str, month: date, *, today: da
     whole month back and is raised. The caller commits.
     """
     return await partition_retention.drop_month(session, group(kind), month, today=_this_month(today))
+
+
+async def months_before(session: AsyncSession, kind: str, first_kept: date) -> list[date]:
+    """The months of *kind* before *first_kept* that have partitions, or rows in a default partition; oldest first."""
+    tables = group(kind).tables
+    found = {
+        usage.month
+        for usage in _usage(kind, True, await _children(session, [table.parent for table in tables])).months
+        if usage.month
+    }
+    upper = month_bounds(first_kept)[0]
+    for table in tables:
+        if await partitioning.exists(session, table.default):
+            month = _MONTH_OF_KEY.format(key=table.key)
+            rows = await session.scalars(
+                text(f"SELECT DISTINCT {month} FROM {table.default} WHERE {table.key} < :upper"),  # noqa: S608
+                {"upper": upper},
+            )
+            found.update(at for at in rows if at is not None)
+    return sorted(month for month in found if month < first_kept)
+
+
+async def hold_writers(session: AsyncSession) -> None:
+    """Let nobody write a passage until the transaction ends, the lock a drop takes first anyway.
+
+    What must agree with the drop (whether a held conversation has rows, the excerpts of the month) is
+    settled under it. Waits as briefly as every other partition step.
+    """
+    await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": LOCK_TIMEOUT})
+    await session.execute(text(f"LOCK TABLE {SCHEMA}.conversations IN SHARE ROW EXCLUSIVE MODE"))
 
 
 async def missing_next_month(

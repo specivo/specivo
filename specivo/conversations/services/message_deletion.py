@@ -15,7 +15,8 @@ one here with :func:`delete_message`, always for good; when text of it is
 hidden, only who may purge a redaction (``redaction_rights.require_purge``),
 since the words kept for administrators go too. A deletion in the chat is not
 held up by that: ``purge`` promises that no copy stays, and a source that
-should keep one is set to ``hide``. Either way the
+should keep one is set to ``hide``. A legal hold is stronger than both: a person's
+deletion is refused (409), and the source's only hides (:func:`at_source`). Either way the
 message's key is ``deleted``: nothing the source sends later brings it back.
 
 The caller holds the conversation's row lock and audits
@@ -42,6 +43,7 @@ from specivo.conversations.services import (
     passage_revisions,
     redaction_rights,
     request_tracking,
+    retention,
     transcript_redaction,
 )
 from specivo.conversations.services.ingest_hooks import IngestedMessage
@@ -110,6 +112,11 @@ async def hide(
         await passage_hooks.on_redact(session, passage.id, 0, redaction.end or 0, len(REDACTED_PLACEHOLDER))
 
 
+def at_source(conversation: Conversation, setting: str) -> str:
+    """What a deletion at the source does here: what its *setting* says, but only hide while a legal hold keeps it."""
+    return HIDE if conversation.legal_hold else setting
+
+
 async def hidden_numbers(session: AsyncSession, conversation: Conversation) -> set[int]:
     """The messages deleted, here or at the source, and those with hidden text."""
     deleted = await session.scalars(
@@ -140,6 +147,7 @@ async def delete_message(session: AsyncSession, conversation: Conversation, numb
         raise NotFoundError(_("The conversation has no message with this number"))
     if passage.state == STATE_DELETED:
         return
+    await retention.refuse_held(session, conversation.id)
     if await transcript_redaction.redacted_among(session, conversation, [number], kept=True):
         await redaction_rights.require_purge(session, actor, conversation.project_id)
     await purge(session, conversation, passage, actor, BY_PERSON)

@@ -13,6 +13,7 @@ from fastapi import APIRouter
 from specivo.api.v1.admin.agent_issues import router as admin_agent_issues_router
 from specivo.api.v1.admin.audit import router as admin_audit_router
 from specivo.api.v1.admin.conversation_notices import router as admin_conversation_notices_router
+from specivo.api.v1.admin.conversation_retention import router as admin_conversation_retention_router
 from specivo.api.v1.admin.email import router as admin_email_router
 from specivo.api.v1.admin.embedding_models import router as admin_embedding_models_router
 from specivo.api.v1.admin.inbound_mail import router as admin_inbound_mail_router
@@ -71,6 +72,7 @@ from specivo.api.v1.link_graph_admin import router as link_graph_admin_router
 from specivo.api.v1.link_suggestions import router as link_suggestions_router
 from specivo.api.v1.links import router as links_router
 from specivo.api.v1.markdown import router as markdown_router
+from specivo.api.v1.meeting_legal_hold import router as meeting_legal_hold_router
 from specivo.api.v1.meeting_media import router as meeting_media_router
 from specivo.api.v1.meeting_outcomes import router as meeting_outcomes_router
 from specivo.api.v1.meeting_proposals import router as meeting_proposals_router
@@ -136,6 +138,7 @@ api_router.include_router(glossary_router)
 api_router.include_router(passage_links_router)
 api_router.include_router(excerpts_router)
 api_router.include_router(meeting_outcomes_router)
+api_router.include_router(meeting_legal_hold_router)
 api_router.include_router(meeting_proposals_router)
 api_router.include_router(meeting_media_router)
 api_router.include_router(meeting_speech_router)
@@ -181,6 +184,7 @@ api_router.include_router(speech_webhook_router)
 api_router.include_router(inbound_mail_router)
 api_router.include_router(admin_mail_sources_router)
 api_router.include_router(admin_conversation_notices_router)
+api_router.include_router(admin_conversation_retention_router)
 api_router.include_router(admin_inbound_mail_router)
 api_router.include_router(admin_user_mail_router)
 api_router.include_router(journal_mail_router)

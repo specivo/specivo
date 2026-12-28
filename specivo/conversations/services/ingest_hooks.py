@@ -9,9 +9,6 @@
   keeps its passage, whose text reads ``[deleted]``; what was derived from it
   has to go in the same transaction. A message can be new and changed in one
   batch: the new ones are announced first.
-- **The retention floor** (:data:`RetentionFloor`): the time before which a
-  conversation keeps nothing; an older message is ``dropped``. The latest
-  floor of those registered counts; none registered: everything is kept.
 
 Until a feature registers, nothing happens. The requests of a chat follow its
 messages without a hook (``request_tracking``): they need the reactions and
@@ -52,12 +49,9 @@ AfterIngest = Callable[[AsyncSession, Conversation, Sequence[IngestedMessage], s
 AfterChange = Callable[
     [AsyncSession, Conversation, Sequence[IngestedMessage], Sequence[IngestedMessage]], Awaitable[None]
 ]
-#: ``(session, conversation)``: the oldest time kept, or None.
-RetentionFloor = Callable[[AsyncSession, Conversation], Awaitable[datetime | None]]
 
 _after_ingest: list[AfterIngest] = []
 _after_change: list[AfterChange] = []
-_floors: list[RetentionFloor] = []
 
 
 def register_after_ingest(hook: AfterIngest) -> None:
@@ -68,11 +62,6 @@ def register_after_ingest(hook: AfterIngest) -> None:
 def register_after_change(hook: AfterChange) -> None:
     if hook not in _after_change:
         _after_change.append(hook)
-
-
-def register_retention_floor(hook: RetentionFloor) -> None:
-    if hook not in _floors:
-        _floors.append(hook)
 
 
 async def after_ingest(
@@ -96,9 +85,3 @@ async def after_change(
     ports.ensure_core()
     for hook in tuple(_after_change):
         await hook(session, conversation, changed, removed)
-
-
-async def retention_floor(session: AsyncSession, conversation: Conversation) -> datetime | None:
-    ports.ensure_core()
-    floors = [await hook(session, conversation) for hook in tuple(_floors)]
-    return max((floor for floor in floors if floor is not None), default=None)
