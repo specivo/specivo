@@ -111,6 +111,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.conversations.ensure_conversation_partitions",
                 "schedule": 86400,  # daily
             },
+            "dispatch-project-purges": {
+                "task": "specivo.tasks.project_purge.dispatch_project_purges",
+                "schedule": 60,
+                "options": {"expires": 55},
+            },
             "purge-wiki-trash": {
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",
                 "schedule": 86400,  # daily
@@ -428,6 +433,7 @@ from specivo.tasks import (  # noqa: E402, F401
     media,
     meetings,
     notifications,
+    project_purge,
     recurring,
     repositories,
     search,

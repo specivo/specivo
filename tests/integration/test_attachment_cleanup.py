@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
@@ -535,3 +535,37 @@ def test_committed_unlink_warns_and_keeps_a_path_outside_the_upload_dir(
     warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
     assert warnings == [f"Kept attachment file {outside.name}: its path is outside the upload directory"]
     assert "elsewhere" not in caplog.text
+
+
+async def test_project_purge_batches_remove_files_and_leave_other_projects_alone(
+    db_session: AsyncSession,
+    world: World,
+    _test_connection: AsyncConnection,
+    upload_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from specivo.services import project_purge
+
+    # The fixture binds all worker transactions to this test's rollback connection.
+    monkeypatch.setattr(
+        project_purge, "get_session_factory", lambda: async_sessionmaker(_test_connection, expire_on_commit=False)
+    )
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    author = world.user("author")
+    issue = await add_issue(db_session, world, "Purge plan")
+    attachment = await _attachment(db_session, "Issue", issue.id, author.id)
+    other_page = await _wiki_page(db_session, world.other.id)
+    unrelated = await _attachment(db_session, "WikiPage", other_page.id, author.id)
+    own_paths = AttachmentService().stored_paths(attachment)
+    other_paths = AttachmentService().stored_paths(unrelated)
+    project_id, own_id, other_id = world.project.id, attachment.id, unrelated.id
+    await project_purge.request_purge(db_session, world.project, world.user("admin"), None)
+    await db_session.commit()
+    assert all(path.is_file() for path in own_paths)
+
+    await project_purge.ProjectPurger(project_id, batch_size=1).run()
+
+    assert await db_session.scalar(select(Attachment.id).where(Attachment.id == own_id)) is None
+    assert await db_session.scalar(select(Attachment.id).where(Attachment.id == other_id)) == other_id
+    assert not any(path.exists() for path in own_paths)
+    assert all(path.is_file() for path in other_paths)

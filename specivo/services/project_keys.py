@@ -73,6 +73,7 @@ async def resolve_project_keys(session: AsyncSession, keys: Iterable[str]) -> di
     rows = await session.execute(
         select(matches.c.asked, Project.id, Project.key)
         .join(Project, Project.id == matches.c.project_id)
+        .where(Project.deleting_at.is_(None))
         .order_by(matches.c.rank.desc())
     )
     # Ordered retired first, so a current key overwrites an alias of the same text.

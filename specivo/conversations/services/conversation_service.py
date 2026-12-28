@@ -39,6 +39,7 @@ from specivo.conversations.models.conversation import (
 from specivo.conversations.models.identity import IdentityMemory
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.models.source import ConnectCode
+from specivo.core.delete_batches import Batch, Cascade
 from specivo.core.exceptions import NotFoundError
 
 
@@ -149,6 +150,39 @@ async def delete_conversation(session: AsyncSession, conversation_id: int) -> No
 async def ids_of_project(session: AsyncSession, project_id: int) -> list[int]:
     """The ids of every conversation of *project_id*."""
     return list(await session.scalars(select(Conversation.id).where(Conversation.project_id == project_id)))
+
+
+async def project_conversation_ids(session: AsyncSession, project_id: int, *, after: int, limit: int) -> list[int]:
+    """One page of ids for purging soft references held by the caller."""
+    return list(
+        await session.scalars(
+            select(Conversation.id)
+            .where(Conversation.project_id == project_id, Conversation.id > after)
+            .order_by(Conversation.id)
+            .limit(limit)
+        )
+    )
+
+
+async def project_purge_batches(session: AsyncSession) -> tuple[Batch, ...]:
+    """Bounded deletion plan for everything the conversations package owns for a project."""
+    plan = await Cascade.load(session, "conv", "conversations", "project_id")
+    if plan.self_cascades():
+        raise ValueError("A conversation purge needs an explicit rule for a self cascade")
+    batches = [batch for table in plan.order for batch in (*plan.cleanup(table), plan.delete(table))]
+    batches.extend(
+        Batch("conv", model.__tablename__, "r.project_id = :project_id")
+        for model in (ProjectCounter, ConnectCode, IdentityMemory)
+    )
+    return tuple(batches)
+
+
+async def project_has_purge_data(session: AsyncSession, project_id: int) -> bool:
+    """Whether a worker must make another pass before the core project can go."""
+    from sqlalchemy import exists, or_
+
+    models = (Conversation, ProjectCounter, ConnectCode, IdentityMemory)
+    return bool(await session.scalar(select(or_(*(exists().where(m.project_id == project_id) for m in models)))))
 
 
 async def lock_project(session: AsyncSession, project_id: int) -> list[int]:

@@ -608,7 +608,7 @@ async def check_permission(
         return False
 
     project = await session.get(Project, project_id)
-    if project is None:
+    if project is None or project.deleting_at is not None:
         return False
 
     roles = await get_user_roles(session, user, project)
@@ -665,6 +665,10 @@ async def projects_granting(
     return granted & await projects_with_module(session, granted, wanted)
 
 
+def _live_project_in_scope(project: Project) -> bool:
+    return project.deleting_at is None and project_in_scope(project.id)
+
+
 async def _projects_granting(
     session: AsyncSession,
     user: User,
@@ -674,7 +678,7 @@ async def _projects_granting(
     projects = list(projects)
     if user.is_anonymous and permission not in ANONYMOUS_PERMISSION_CEILING:
         return set()
-    reachable = [p for p in projects if project_in_scope(p.id)]
+    reachable = list(filter(_live_project_in_scope, projects))
     if acts_as_admin(user):
         return {p.id for p in reachable if admin_reaches(user, p.id)}
     if not reachable:

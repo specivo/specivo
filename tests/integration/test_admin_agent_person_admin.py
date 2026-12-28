@@ -338,3 +338,42 @@ async def test_stored_accounts_follow_the_same_rule_outside_a_request(
     assert await account_holds_admin(db_session, w.user("admin_loner"))
     assert await account_holds_admin(db_session, w.user("boss"))
     assert not await account_holds_admin(db_session, w.user("alex"))
+
+
+@pytest.mark.parametrize("who", (HELD, "admin_for_boss", "admin_loner", "boss"))
+async def test_project_purge_keeps_the_admin_gate_and_audits_the_actor(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: AdminWorld,
+    who: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from specivo.models.security_audit import SecurityAuditLog
+    from specivo.services import project_purge
+
+    w = world.w
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    if who == "boss":
+        _key, w.keys[who] = await ApiKeyService().create_key(db_session, w.user(who).id, "purge-personal")
+        await db_session.commit()
+    response = await send(client, w, who, "DELETE", f"/projects/{w.home.key}/")
+    project = await db_session.get_one(Project, w.home.id, populate_existing=True)
+    if who == HELD:
+        refused(response)
+        assert project.deleting_at is None
+        return
+    assert response.status_code == 204
+    assert project.deleting_at is not None
+    log = (
+        await db_session.scalars(
+            select(SecurityAuditLog).where(
+                SecurityAuditLog.project_id == project.id,
+                SecurityAuditLog.event_type == "project_delete_started",
+                SecurityAuditLog.user_id == w.user(who).id,
+            )
+        )
+    ).one()
+    if who == "admin_loner":
+        assert log.details["autonomous"] is True
+    else:
+        assert log.details["on_behalf_of"] == w.user("boss").id

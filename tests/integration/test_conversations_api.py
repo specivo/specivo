@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
 from specivo.conversations import ports
@@ -22,10 +22,9 @@ from specivo.models.passage_link import PassageLink
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.realtime.envelope import MessageType
-from specivo.services import acting_principal
+from specivo.services import acting_principal, project_purge
 from specivo.services.meeting_conversation import delete_project_transcripts
 from specivo.services.passage_link_rules import link_conversation
-from specivo.services.project_service import ProjectService
 from specivo.testing.factories.project import ProjectFactory
 from tests.integration.chat_world import (
     SENT,
@@ -145,15 +144,31 @@ async def test_delete_removes_everything_of_the_chat(
     assert (await create_chat(client, world))["number"] == 2  # a number is never used again
 
 
-async def test_a_projects_delete_takes_its_chats(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
-    await create_chat(client, world)
-    project_id = world.project.id
-    await ProjectService().delete(db_session, world.project)
-    await db_session.flush()
+async def test_a_projects_delete_takes_its_chats(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    _test_connection: AsyncConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    monkeypatch.setattr(
+        project_purge, "get_session_factory", lambda: async_sessionmaker(_test_connection, expire_on_commit=False)
+    )
+    made = await create_chat(client, world)
+    row = await chat_row(db_session, world, made["number"])
+    await add_message(db_session, row)
+    project_id, conversation_id = world.project.id, row.id
+    await db_session.commit()
+    assert (await call(client, world, "admin", "DELETE", f"/api/v1/projects/{world.project.key}/")).status_code == 204
+    assert (await call(client, world, "author", "GET", chat(world, 1))).status_code == 404
+    assert await conversations.ids_of_project(db_session, project_id) == [conversation_id]
+    await project_purge.ProjectPurger(project_id, batch_size=1).run()
     for model in (Conversation, ProjectCounter):
         assert (
             await db_session.scalar(select(func.count()).select_from(model).where(model.project_id == project_id)) == 0
         )
+    assert await db_session.scalar(select(func.count()).where(Passage.conversation_id == conversation_id)) == 0
 
 
 async def test_a_chat_is_not_made_in_a_project_that_is_gone(db_session: AsyncSession, world: World) -> None:

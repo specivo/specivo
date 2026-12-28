@@ -505,6 +505,7 @@ async def admin_projects(
 ) -> Response:
     """Render the admin projects management page."""
     from specivo.core.constants import DEFAULT_PROJECT_COLORS, project_color_names
+    from specivo.services.project_purge import list_progress
     from specivo.services.project_service import ProjectService
 
     svc = ProjectService()
@@ -549,6 +550,7 @@ async def admin_projects(
             "user": user,
             "active_page": "admin",
             "projects_data": projects_data,
+            "project_purges": await list_progress(db),
             "all_projects": active_projects,
             "project_colors": DEFAULT_PROJECT_COLORS,
             "project_color_names": project_color_names(),

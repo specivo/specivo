@@ -197,7 +197,7 @@ async def _authorize(session: AsyncSession, reply: _Reply) -> InboundReason | No
     except NotFoundError:
         return InboundReason.ISSUE_UNAVAILABLE
     project = await session.get(Project, issue.project_id, populate_existing=True)
-    if project is None or project.status != PROJECT_STATUS_ACTIVE:
+    if project is None or project.deleting_at is not None or project.status != PROJECT_STATUS_ACTIVE:
         return InboundReason.ISSUE_UNAVAILABLE
     reply.issue = issue
     if not reply.settings.project_enabled(project.settings):

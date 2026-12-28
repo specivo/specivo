@@ -223,13 +223,37 @@ class ProjectService:
                 project, modules = row
                 remember_project(session, key, project)
                 remember_modules(session, project.id, modules)
-        if project is not None and not project_in_scope(project.id):
+        if project is not None and (project.deleting_at is not None or not project_in_scope(project.id)):
             return None
         return project
 
     # -----------------------------------------------------------------------
     # Core CRUD
     # -----------------------------------------------------------------------
+
+    async def _parent_for_create(self, session: AsyncSession, key: str) -> Project:
+        from specivo.core.constants import MAX_PROJECT_DEPTH
+
+        parent = await self._get_by_key(session, key)
+        if parent is not None:
+            stmt = (
+                select(Project)
+                .where(Project.id == parent.id, Project.deleting_at.is_(None))
+                .with_for_update(read=True, key_share=True)
+                .execution_options(populate_existing=True)
+            )
+            parent = await session.scalar(stmt)
+        if parent is None:
+            raise NotFoundError(f"Parent project '{key}' not found")
+        depth = parent.path.count(".") + 1 if parent.path else 1
+        if depth >= MAX_PROJECT_DEPTH:
+            raise AppError(
+                code="max_depth_exceeded",
+                message=f"Maximum project nesting depth of {MAX_PROJECT_DEPTH} exceeded.",
+                status_code=422,
+                details={"max_depth": MAX_PROJECT_DEPTH, "current_depth": depth},
+            )
+        return parent
 
     async def create(
         self,
@@ -244,23 +268,7 @@ class ProjectService:
         No membership is added: only global admins create projects, and they
         can reach every project without one.
         """
-        parent: Project | None = None
-        if data.parent_key:
-            parent = await self._get_by_key(session, data.parent_key)
-            if parent is None:
-                raise NotFoundError(f"Parent project '{data.parent_key}' not found")
-
-            # Enforce maximum nesting depth
-            from specivo.core.constants import MAX_PROJECT_DEPTH
-
-            parent_depth = parent.path.count(".") + 1 if parent.path else 1
-            if parent_depth >= MAX_PROJECT_DEPTH:
-                raise AppError(
-                    code="max_depth_exceeded",
-                    message=f"Maximum project nesting depth of {MAX_PROJECT_DEPTH} exceeded.",
-                    status_code=422,
-                    details={"max_depth": MAX_PROJECT_DEPTH, "current_depth": parent_depth},
-                )
+        parent = await self._parent_for_create(session, data.parent_key) if data.parent_key else None
 
         path = self._build_path(
             data.identifier,
@@ -474,7 +482,7 @@ class ProjectService:
         """List all projects (including archived). Admin use only."""
         if not is_global_admin(user):
             raise AppError(code="forbidden", message="Admin access required", status_code=403)
-        stmt = select(Project).order_by(Project.status, Project.name)
+        stmt = select(Project).where(Project.deleting_at.is_(None)).order_by(Project.status, Project.name)
         return list((await session.execute(stmt)).scalars().all())
 
     async def update(

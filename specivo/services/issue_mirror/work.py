@@ -373,8 +373,8 @@ async def git_and_project(session: AsyncSession, integration: RepositoryIntegrat
 
     git = await get_git_user(session)
     project = await session.get(Project, integration.project_id)
-    if project is None:  # pragma: no cover - the integration is deleted with its project
-        raise ValueError("The project of the integration is gone")
+    if project is None or project.deleting_at is not None:
+        raise PermissionDeniedError("The project of the integration is unavailable")
     if not await check_permission(git, project.id, Permission.ADD_ISSUES, session):
         raise PermissionDeniedError("$git may not add issues in this project; save the mirror settings again")
     return git, project

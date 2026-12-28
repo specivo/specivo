@@ -31,6 +31,19 @@
     </button>
   </div>
 
+  {% if project_purges %}
+  <section class="card sp-card-pad sp-mb-md" aria-labelledby="project-purges-heading">
+    <h2 class="sp-card-h3" id="project-purges-heading">{% trans %}Projects being deleted{% endtrans %}</h2>
+    <ul style="margin-bottom: 0;">
+      {% for key, count in project_purges %}
+      <li><bdi>{{ key }}</bdi> ·
+        {% trans count=count %}{{ count }} row removed{% pluralize %}{{ count }} rows removed{% endtrans %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
   <div class="card" style="padding: var(--sp-space-lg);">
     <table class="issue-table">
       <thead>
