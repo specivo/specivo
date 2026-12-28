@@ -13,7 +13,7 @@ on a request somebody changed since it was read is refused (409).
 - **assign**: somebody who may open the chat (422 for anybody else, whatever
   the cause). They are told, unless they did it themselves.
 - **dismiss**: an open or answered one. **reopen**: an answered or dismissed
-  one; it waits from now on. One with an issue is neither until the link goes.
+  one; it waits from now on, and its assignee is told again. One with an issue is neither until the link goes.
 - **Links** (:func:`follow_links`): a link from a message to an issue makes
   its request ``linked``; without one it is answered if it was, else open.
 
@@ -148,6 +148,10 @@ async def dismiss(
 
 
 async def reopen(session: AsyncSession, conversation: Conversation, request_id: int, actor: User) -> Request:
+    # Told again below: their account before the conversation, as in :func:`assign`.
+    assignee_id = await session.scalar(select(Request.assignee_id).where(Request.id == request_id))
+    if assignee_id is not None:
+        await ports.people().lock_users(session, {assignee_id})
     chat = await _begin(session, conversation, actor)
     request = await get(session, chat, request_id)
     if request.status not in (ANSWERED, DISMISSED):
@@ -156,6 +160,8 @@ async def reopen(session: AsyncSession, conversation: Conversation, request_id: 
         raise ConflictError(_("The messages of this request were deleted"))
     request_bursts.reopen(request, datetime.now(UTC), await request_tracking.rules_of(session, chat.project_id))
     await request_reminders.settle(session, [request])
+    if request.assignee_id == assignee_id:  # else assigned at this very moment, and told by that
+        await request_reminders.assigned(session, chat, request, actor.id)
     await _audit(session, chat, actor, EVENT_REQUEST_REOPENED, request)
     await _done(session, chat, actor)
     return request

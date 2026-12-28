@@ -99,7 +99,7 @@ async def settle(session: AsyncSession, requests: Iterable[Request]) -> None:
 
 
 async def assigned(session: AsyncSession, chat: Conversation, request: Request, actor_id: int) -> None:
-    """*request* has another assignee, or none: whoever had it is told no more that it is theirs, the new one is.
+    """*request* has another assignee, or none, or waits again: its assignee is told that it is theirs, nobody else.
 
     Not somebody who took it themselves, and not of a request that needs nothing.
     """

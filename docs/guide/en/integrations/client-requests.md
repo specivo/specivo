@@ -100,12 +100,13 @@ Every five minutes Specivo looks for requests that wait too long, and sends a
 
 ### Who a request is assigned to
 
-When you assign a request to somebody else, they get a notification at once, also when the first
-reminder has gone out already. You get none when you take a request yourself.
+When you assign a request that waits to somebody else, they get a notification at once, also when the
+first reminder has gone out already, and again when somebody reopens it. You get none when you take a
+request yourself.
 
 It is the same notification as for the reminders: one per person and chat, without what was written.
 The request leaves it when you assign it to another person, and when it is answered, linked or
-dismissed. If the project wants an issue for each answered request, it stays until there is one.
+dismissed; an overdue reminder stays with the person who got it. If the project wants an issue for each answered request, it stays until there is one.
 
 Both follow the category **Mentions and assignments** of your
 [notification settings](../notifications/settings.md), also for e-mail.

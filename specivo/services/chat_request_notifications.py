@@ -103,7 +103,7 @@ async def _tell(
             project_id=project_id,
             issue_id=None,
             journal_id=None,
-            actor_id=actor.id if actor is not None else None,
+            actor_id=None,  # never shown; and naming the actor would lock their account after the chat
             at=utcnow(),
             conversation_id=conversation_id,
             requests=requests,
@@ -168,7 +168,8 @@ async def settle(
     gone = {"requests": set(reminders), "assigned": set(assignments)}
     of_chat = Notification.conversation_id == conversation_id
     # Looked at first without a lock: most changes of a request are about nothing anybody was told.
-    if not any(_names(data, gone) for data in await session.scalars(select(Notification.data).where(of_chat))):
+    in_use = await session.scalars(select(Notification.data).where(of_chat, Notification.done_at.is_(None)))
+    if not any(_names(data, gone) for data in in_use):
         return
     # All rows of the chat, not only those that name the requests: somebody may be merging two of them.
     rows = await session.scalars(

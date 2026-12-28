@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core import notification_templates as tpl
-from specivo.models.notification import REQUEST_KEYS, Notification
+from specivo.models.notification import REQUEST_KEYS, Notification, NotificationReason
 from specivo.models.project import Project
 from specivo.models.user import User
 
@@ -115,5 +115,9 @@ def _chat_view(
         url="",  # chats have no page yet
         type=CHAT_SUBJECT,
     )
-    view.title = counts_of(row, held).title()
+    counts = counts_of(row, held)
+    view.title = counts.title()
+    if counts.assigned and not counts.overdue:  # why a row was written may be over, and this left of it
+        view.reason = NotificationReason.REQUEST_ASSIGNED.value
+        view.reason_label = str(tpl.REASON_LABELS[view.reason])
     return view

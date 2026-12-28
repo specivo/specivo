@@ -140,7 +140,8 @@ async def test_a_reminder_joins_the_row_and_outlives_the_assignment(
     assert (rows["member"][2], rows["participant"]) == (False, ("request_assigned", 1, False))
     assert await _title(client, world) == "1 client request is overdue, 1 more is assigned to you"
     await sent(client, world, source, staff_says("s1", 0, thread="m1") | at(DUE))
-    assert await _title(client, world) == ONE
+    [item] = (await _inbox(client, world, "member"))[0]
+    assert (item["title"], item["reason"]) == (ONE, "request_assigned")
     assert (await _rows(db_session, world))["participant"][2] is True
 
 
@@ -177,6 +178,17 @@ async def test_an_answered_request_that_needs_an_issue_is_still_theirs(
     assert (await _rows(db_session, world))["participant"][2] is True
 
 
+async def test_a_reopened_request_is_told_of_again(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    request = await _ask(client, world, source)
+    assert (await act(client, world, "author", request, "dismiss")).status_code == 200
+    await _assign(client, world, request, "member")
+    assert await _rows(db_session, world) == {}
+    assert (await act(client, world, "author", request, "reopen")).status_code == 200
+    assert await _rows(db_session, world) == {"member": ("request_assigned", 1, False)}
+
+
 async def test_a_change_that_is_refused_tells_nobody(
     client: AsyncClient, world: World, db_session: AsyncSession, source: dict
 ) -> None:
@@ -203,7 +215,7 @@ async def test_an_agent_needs_its_person_in_the_chat(
     )
     await db_session.commit()
     answer = await act(client, world, "author", second, assignee_id=world.user("agent").id)
-    assert answer.status_code in (200, 422), answer.text
+    assert answer.status_code == 200, answer.text
     assert set(await _rows(db_session, world)) == {"agent_for_author"}
 
 
