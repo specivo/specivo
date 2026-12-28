@@ -163,6 +163,14 @@ def address_spellings(stored: str) -> tuple[str, ...]:
     return (stored, f"{local}@{unicode_domain}") if unicode_domain != domain else (stored,)
 
 
+def readable_email(stored: str) -> str:
+    """Display a validated A-label domain in Unicode, preserving the local part."""
+    local, at, domain = stored.rpartition("@")
+    if not local or not at or not domain.isascii():
+        return stored
+    return address_spellings(stored)[-1]
+
+
 def email_lookup_key(value: str) -> str:
     """The lower-cased stored form of *value*, to compare with ``lower(email)``; *value* lower-cased if it is none."""
     return (stored_email(value) or value.strip()).lower()

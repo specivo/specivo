@@ -32,7 +32,7 @@
       {% trans %}Your email address was changed{% endtrans %}
     </div>
     <div style="font-size:var(--sp-font-size-sm);color:var(--sp-text-muted);margin-bottom:var(--sp-space-xl);line-height:1.5;">
-      {% trans address=new_email %}Your account now uses %(address)s. Your other sessions were signed out.{% endtrans %}
+      {% trans address=new_email | readable_email %}Your account now uses %(address)s. Your other sessions were signed out.{% endtrans %}
     </div>
     <a href="{{ base }}/login/" class="sp-btn-login" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none;">
       {% trans %}Continue{% endtrans %}
@@ -41,7 +41,7 @@
     <div style="font-size:var(--sp-font-size-sm);color:var(--sp-text-muted);margin-bottom:var(--sp-space-lg);line-height:1.5;">
       {% trans %}Use this address for your account from now on:{% endtrans %}
     </div>
-    <div class="sp-email-change-address" style="margin-bottom:var(--sp-space-xl);">{{ new_email }}</div>
+    <div class="sp-email-change-address" style="margin-bottom:var(--sp-space-xl);"><bdi>{{ new_email | readable_email }}</bdi></div>
     <form method="post" action="{{ base }}/confirm-email/">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="token" value="{{ token }}">
