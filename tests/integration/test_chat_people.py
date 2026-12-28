@@ -211,7 +211,9 @@ async def test_on_whose_behalf_a_mapping_was_made(
     if kind is None:
         assert speaker.mapped_by is None and "Dana" not in resp.text
         refused = await db_session.scalar(
-            select(SecurityAuditLog).where(SecurityAuditLog.event_type == "on_behalf_of_refused")
+            select(SecurityAuditLog).where(
+                SecurityAuditLog.event_type == "on_behalf_of_refused", SecurityAuditLog.user_id == actor
+            )
         )
         assert refused is not None and refused.permission == "manage_conversations"
         return

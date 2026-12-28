@@ -296,6 +296,7 @@ CONTEXT_PACK_KIND_WEIGHTS: dict[str, float] = {
     "relation": 0.5,
     "typed_link": 0.5,
     "passage": 0.7,
+    "request": 0.8,
     "text_link": 0.6,
     "concept": 0.3,
 }

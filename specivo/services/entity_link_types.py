@@ -11,6 +11,7 @@ other node is an *item*, and each item type has exactly one handler here:
 - ``meeting``: a meeting (``meeting:ACME/12``; the anchor ``#p41`` names no
   node), read by the meetings' one rule (``meeting_visibility``); a root, and
   a walk or path steps through it. Its edges are ``entity_link_meetings``.
+- ``conversation``: a chat (``chat:ACME/7``), ``entity_link_conversation_type``.
 - ``decision``: a decision of the decision log (``decision:ACME/12``). Its
   visibility is the decision log's read rule (``decision_access``:
   ``view_issues`` or ``view_wiki`` in its project), it describes itself with
@@ -56,7 +57,7 @@ a ``NotFoundError``.
 
 Adding a type
 -------------
-Write one ``ItemType`` subclass with its ``name``, ``parse_ref``, ``resolve``
+Write one ``ItemType`` subclass (``entity_link_item_base``) with its ``name``, ``parse_ref``, ``resolve``
 (if it can be a root), ``load_visible`` and ``describe``, and add an instance
 to :data:`ITEM_TYPES`. The edges that reach the new type are written by the
 edge readers (``entity_link_frontier.frontier_edges`` and the batched path readers
@@ -67,7 +68,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, override
+from typing import TYPE_CHECKING, Any, override
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -83,12 +84,14 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.api_key_scope import admin_reaches
+from specivo.services.entity_link_conversation_type import CONVERSATION as CONVERSATION
+from specivo.services.entity_link_conversation_type import ConversationType
+from specivo.services.entity_link_item_base import ItemType, NumberedType, VisibilityReader, keyed_body
 from specivo.services.entity_link_refs import (
     ANCHOR_COMMENT,
     ANCHOR_NOT_ALLOWED,
     ANCHOR_PASSAGE,
     MALFORMED,
-    PROJECT_KEY_RE,
     UNKNOWN_TYPE,
     Anchor,
     ItemRef,
@@ -119,74 +122,6 @@ class UnknownItemTypeError(NotFoundError):
     def __init__(self, node_type: str) -> None:
         super().__init__(f"Unknown item type {node_type!r}")
         self.node_type = node_type
-
-
-class VisibilityReader(Protocol):
-    """What a handler needs of ``entity_link_reader.GraphReader``: the reader, and its cached answers."""
-
-    session: AsyncSession
-    user: User
-
-    async def load(self, nodes: Iterable[NodeKey]) -> None: ...
-
-    def visible(self, node: NodeKey) -> bool: ...
-
-
-class ItemType:
-    """One item type of the link graph; see the module docstring."""
-
-    name: ClassVar[str]
-    # The scheme of its refs (``wiki`` in ``wiki:ACME/slug``); None for an issue, which has none.
-    scheme: ClassVar[str | None] = None
-    # Read again on the next hop of a walk, and stepped through by a path.
-    expands: ClassVar[bool] = False
-    # The ``result_type`` of a search hit of this type, if search returns it.
-    search_result_type: ClassVar[str | None] = None
-    # Can be the root of a read (``resolve_root``); the other types are not found there.
-    rootable: ClassVar[bool] = False
-    # Ids of this Python type are shown without a check and described elsewhere (a hand-entered SHA).
-    unchecked_id: ClassVar[type | None] = None
-    # The anchors a ref of this type may carry (``entity_link_refs.ANCHOR_*``).
-    anchor_kinds: ClassVar[frozenset[str]] = frozenset()
-
-    def parse_body(self, rest: str) -> tuple[str | None, Any]:
-        """``(project key, key)`` of the body after the scheme; ``RefError`` when malformed."""
-        try:
-            return None, self._parse_rest(rest.strip())
-        except RefError:
-            raise
-        except ValueError as exc:
-            raise RefError(MALFORMED, str(exc)) from None
-
-    def format_body(self, project_key: str | None, key: Any) -> str:  # noqa: ARG002 - the types without a key
-        """The body after the scheme: the inverse of :meth:`parse_body`."""
-        return str(key)
-
-    def parse_ref(self, ref: str) -> Any | None:
-        """What *ref* names if it is of this type; None if it is not; ValueError if malformed."""
-        scheme, sep, rest = ref.partition(":")
-        if not sep or scheme.strip().lower() != self.scheme:
-            return None
-        return self._parse_rest(rest.strip())
-
-    def _parse_rest(self, rest: str) -> Any:
-        raise NotImplementedError
-
-    async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
-        """The node *parsed* (from *ref*) names, if *user* may see it; only a ``rootable`` type has one."""
-        raise NotImplementedError
-
-    def needs_no_check(self, node_id: Any) -> bool:
-        """A node shown without a visibility check or a description here (a hand-entered commit SHA)."""
-        return self.unchecked_id is not None and isinstance(node_id, self.unchecked_id)
-
-    async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
-        """The ids of *ids* that the reader may see."""
-        raise NotImplementedError
-
-    async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
-        """The display data of *ids*; an id that no longer exists is left out."""
-        raise NotImplementedError
 
 
 class IssueType(ItemType):
@@ -510,7 +445,7 @@ class PullRequestType(ItemType):
         return out
 
 
-class MeetingType(ItemType):
+class MeetingType(NumberedType):
     """A meeting (``meeting:ACME/12``); a passage of it is an anchor (``meeting:ACME/12#p41``); see the module doc."""
 
     name = MEETING
@@ -518,20 +453,6 @@ class MeetingType(ItemType):
     expands = True
     rootable = True
     anchor_kinds = frozenset({ANCHOR_PASSAGE})
-
-    @override
-    def _parse_rest(self, rest: str) -> tuple[str, int]:
-        project_key, number = keyed_body(rest, "A meeting ref is meeting:KEY/<number>, e.g. meeting:ACME/12")
-        return project_key, parse_number(number.strip(), "A meeting number")
-
-    @override
-    def parse_body(self, rest: str) -> tuple[str | None, Any]:
-        """``ACME/12`` gives ``("ACME", 12)``."""
-        return self._parse_rest(rest.strip())
-
-    @override
-    def format_body(self, project_key: str | None, key: Any) -> str:
-        return f"{(project_key or '').upper()}/{key}"
 
     @override
     async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
@@ -573,7 +494,7 @@ class MeetingType(ItemType):
         }
 
 
-class DecisionType(ItemType):
+class DecisionType(NumberedType):
     """A decision of the decision log (``decision:ACME/12``); see the module docstring."""
 
     name = DECISION
@@ -581,20 +502,6 @@ class DecisionType(ItemType):
     expands = True
     rootable = True
     search_result_type = "decision"
-
-    @override
-    def _parse_rest(self, rest: str) -> tuple[str, int]:
-        project_key, number = keyed_body(rest, "A decision ref is decision:KEY/<number>, e.g. decision:ACME/12")
-        return project_key, parse_number(number.strip(), "A decision number")
-
-    @override
-    def parse_body(self, rest: str) -> tuple[str | None, Any]:
-        """``ACME/12`` gives ``("ACME", 12)``."""
-        return self._parse_rest(rest.strip())
-
-    @override
-    def format_body(self, project_key: str | None, key: Any) -> str:
-        return f"{(project_key or '').upper()}/{key}"
 
     @override
     async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
@@ -645,15 +552,6 @@ class DecisionType(ItemType):
         return out
 
 
-def keyed_body(rest: str, message: str) -> tuple[str, str]:
-    """``("ACME", "<rest>")`` of ``ACME/<rest>``, the key in upper case; ``RefError`` without a key."""
-    project_key, sep, tail = rest.strip().partition("/")
-    project_key = project_key.strip()
-    if not sep or PROJECT_KEY_RE.fullmatch(project_key) is None:
-        raise RefError(MALFORMED, message)
-    return project_key.upper(), tail
-
-
 async def _linked_to_visible_issue(reader: VisibilityReader, pairs: Iterable[Any]) -> set[Any]:
     """The items of ``(item id, issue id)`` *pairs* with at least one issue the reader may see."""
     pairs = list(pairs)
@@ -672,6 +570,7 @@ ITEM_TYPES: dict[str, ItemType] = {
         PullRequestType(),
         MeetingType(),
         DecisionType(),
+        ConversationType(),
     )
 }
 # The types a walk reads again on the next hop and a path steps through.
@@ -705,7 +604,7 @@ def parse_item_ref(text: str) -> ItemRef:
     """The :class:`ItemRef` *text* is; ``RefError`` (a ``ValueError`` with a code) when it is none.
 
     ``issue:`` is optional before an issue key. A scheme no item type has
-    (``tag:``, ``chat:``) is ``unknown_type``; an anchor the type does not
+    (``tag:``) is ``unknown_type``; an anchor the type does not
     take is ``anchor_not_allowed``; an ``@<time>`` ending is
     ``unsupported_time``. Pure: no database, so the answer says nothing about
     what exists.

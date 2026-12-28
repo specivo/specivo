@@ -177,7 +177,8 @@ off. Every change is recorded in the security audit log.
 A fifth kind, **meeting speakers** (`meeting_speaker`), connects the people who spoke in a meeting's
 transcript to the meeting. It has no box on this tab yet: set it through the REST API, in the
 project's `graph_people_edges` (see
-[Meetings in the link graph](meeting-passages.md#meetings-in-the-link-graph)).
+[Meetings in the link graph](meeting-passages.md#meetings-in-the-link-graph)). A sixth,
+`conversation_speaker`, does the same for the users who wrote in a chat, and is set the same way.
 
 ### Concept extraction (AI)
 

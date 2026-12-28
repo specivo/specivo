@@ -14,6 +14,7 @@ Node (``type``)           Ref                     Edge from an issue or page
 ``user``                  ``user:<login>``        ``assigned_to``; opt-in people edges (``entity_link_people``)
 ``commit``                ``commit:<sha12>``      ``commit`` (the ``commits`` metadata)
 ``concept``               ``concept:KEY/<name>``  ``mentions`` (``entity_link_concepts``)
+``client``                ``client:<key>``        ``client_of``; from a chat ``with_client`` (``entity_link_clients``)
 ========================  ======================  ===================================
 
 Metadata nodes come from the issue metadata keys a project lists in
@@ -31,7 +32,7 @@ the repository links itself; otherwise it is a node of its own, ref
 
 Hubs
 ----
-Tag, component, metadata, version, sprint, user and concept nodes are hubs: one of them
+Tag, component, metadata, version, sprint, user, concept and client nodes are hubs: one of them
 may join hundreds of items. A hub is expanded (its members listed) only when
 it is the root of the read, or when its edge kind is asked for explicitly.
 Otherwise it is a leaf that carries ``degree``: how many items the reader may
@@ -52,6 +53,7 @@ Visibility
   (``entity_link_people.shows_status``): their history stays in the graph.
 - A concept is visible to a reader who may see a source that mentions it
   (``entity_link_concepts``), never because of its project alone.
+- A client is visible as its clients page is (``entity_link_clients``).
 - Members of a hub are filtered like every other node, in SQL, so a degree
   never counts what the reader may not see.
 """
@@ -76,6 +78,7 @@ from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
+from specivo.services.entity_link_clients import CLIENT_KINDS, KIND_WITH_CLIENT, NODE_CLIENT, ClientReader
 from specivo.services.entity_link_concepts import (
     KIND_MENTIONS,
     NODE_CONCEPT,
@@ -107,7 +110,7 @@ KIND_IN_SPRINT = "in_sprint"
 KIND_ASSIGNED_TO = "assigned_to"
 # The hub edges read from an issue's own row (its fields and metadata).
 FIELD_KINDS = frozenset({KIND_IN_COMPONENT, KIND_IN_METADATA, KIND_TARGETS_VERSION, KIND_IN_SPRINT, KIND_ASSIGNED_TO})
-HUB_KINDS = FIELD_KINDS | {KIND_TAGGED, KIND_MENTIONS} | PEOPLE_KINDS
+HUB_KINDS = FIELD_KINDS | {KIND_TAGGED, KIND_MENTIONS} | PEOPLE_KINDS | CLIENT_KINDS
 
 NODE_TAG = "tag"
 NODE_COMPONENT = "component"
@@ -124,12 +127,14 @@ HUB_KIND_OF = {
     NODE_SPRINT: KIND_IN_SPRINT,
     NODE_USER: KIND_ASSIGNED_TO,
     NODE_CONCEPT: KIND_MENTIONS,
+    NODE_CLIENT: KIND_WITH_CLIENT,
 }
+# The kinds that join a member to a hub besides its main one.
+_MORE_KINDS_OF = {NODE_USER: PEOPLE_KINDS, NODE_CLIENT: CLIENT_KINDS}
 HUB_TYPES = frozenset(HUB_KIND_OF)
-# Node type -> every kind of edge that joins a member to it: a person also through the people edges.
+# Node type -> every kind of edge that joins a member to it.
 HUB_KINDS_OF: dict[str, frozenset[str]] = {
-    node_type: frozenset({kind}) | (PEOPLE_KINDS if node_type == NODE_USER else frozenset())
-    for node_type, kind in HUB_KIND_OF.items()
+    node_type: frozenset({kind}) | _MORE_KINDS_OF.get(node_type, frozenset()) for node_type, kind in HUB_KIND_OF.items()
 }
 
 COMPONENT_KEY = "component"
@@ -143,18 +148,20 @@ _SHA = re.compile(r"^[0-9a-f]{7,64}$")
 #: A windowed field-hub read scans at most this many rows per member it may keep (``cap``).
 DATED_SCAN_FACTOR = 10
 _PROJECT_REF_SCHEMES = (NODE_TAG, NODE_COMPONENT, NODE_METADATA, NODE_VERSION, NODE_SPRINT, NODE_CONCEPT)
-HUB_REF_SCHEMES = (*_PROJECT_REF_SCHEMES, NODE_USER)
+HUB_REF_SCHEMES = (*_PROJECT_REF_SCHEMES, NODE_USER, NODE_CLIENT)
 
 
 def member_kinds(node_type: str, kinds: Iterable[str]) -> frozenset[str]:
     """The kinds that list the members of a hub of *node_type* in a read of *kinds*.
 
-    The hub's own kinds among *kinds*, else its main kind (a hub root lists
-    its members whatever the read names): ``user:alex`` with
+    The hub's own kinds among *kinds*, else its main kind (a client: both its
+    chats and its issues), as a hub root lists its members whatever the read names: ``user:alex`` with
     ``types=["commented"]`` lists what alex commented on, without
     ``assigned_to`` it lists the issues assigned to alex.
     """
     own = frozenset(kinds) & HUB_KINDS_OF[node_type]
+    if node_type == NODE_CLIENT:
+        return own or CLIENT_KINDS
     return own or frozenset({HUB_KIND_OF[node_type]})
 
 
@@ -346,6 +353,7 @@ class HubReader:
         # The kinds of the read: a person's degree counts the items that point at them through these.
         self.kinds: frozenset[str] = frozenset({KIND_ASSIGNED_TO})
         self.people = PeopleReader(self)
+        self.clients = ClientReader(self)
 
     def set_window(self, window: TimeWindow | None) -> EdgeClock | None:
         from specivo.services.entity_link_time import EdgeClock
@@ -400,6 +408,10 @@ class HubReader:
         wanted = {n for n in nodes if n[0] in HUB_TYPES and n not in self._visible}
         if not wanted:
             return
+        clients = {n for n in wanted if n[0] == NODE_CLIENT}
+        seen = await self.clients.visible({n[1] for n in clients})
+        self._visible.update({n: n[1] in seen for n in clients})
+        wanted -= clients
         await self._load_hub_projects(wanted)
         await self._load_projects(set(self._hub_project.values()))
         for node in wanted - await decide_people(self.session, self.user, wanted, self._visible):
@@ -459,6 +471,8 @@ class HubReader:
             concepts = await concept_member_edges(self, hub, cap, wiki_readable=readable)
             self.count_cap(concepts, cap)
             return concepts
+        if hub[0] == NODE_CLIENT:
+            return await self.clients.member_edges(hub[1], wanted, cap)
         people = await self.people.member_edges(hub[1], wanted, cap) if hub[0] == NODE_USER else []
         if HUB_KIND_OF[hub[0]] not in wanted:
             return people
@@ -565,6 +579,10 @@ class HubReader:
         if by_type[NODE_USER]:
             for person_id, count in (await self._person_degrees(by_type[NODE_USER])).items():
                 counts[(NODE_USER, person_id)] = count
+        if by_type[NODE_CLIENT]:
+            kinds = member_kinds(NODE_CLIENT, self.kinds)
+            for client_id, count in (await self.clients.degrees(by_type[NODE_CLIENT], kinds)).items():
+                counts[(NODE_CLIENT, client_id)] = count
         await self._field_degrees(by_type, clause, counts)
         if by_type[NODE_TAG]:
             await self._tag_degrees(by_type[NODE_TAG], clause, counts)
@@ -659,6 +677,7 @@ class HubReader:
                         f"{node_type}:{key}/{name}", node_type, name, status, f"/projects/{key}/{path}/{hub_id}/", key
                     )
         out.update(await self.people.describe(by_type[NODE_USER]))
+        out.update(await self.clients.describe(by_type[NODE_CLIENT]))
         for node_type in (NODE_COMPONENT, NODE_METADATA):
             for node_id in by_type[node_type]:
                 out[(node_type, node_id)] = _metadata_link_node(node_type, node_id, keys[node_id[0]])

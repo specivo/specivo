@@ -18,12 +18,13 @@ The grammar::
     body    = [ "issue:" ] KEY "-" N          an issue          ACME-12
             | "wiki:" KEY "/" slug            a wiki page       wiki:ACME/release-process
             | "meeting:" KEY "/" N            a meeting         meeting:ACME/12
+            | "chat:" KEY "/" N               a chat            chat:ACME/7
             | "decision:" KEY "/" N           a decision        decision:ACME/12
             | "attachment:" N | "commit:" SHA | "pr:" N
             | "version:" KEY "/" name-or-id   a version         version:ACME/1.4.0
             | "sprint:" KEY "/" name-or-id    a sprint          sprint:ACME/Sprint 12
             | "pattern:" KEY "/" N            a recurring pattern  pattern:ACME/3
-    anchor  = "p" N                           a passage of a meeting      meeting:ACME/12#p41
+    anchor  = "p" N                           a passage of a meeting, a message of a chat  meeting:ACME/12#p41
             | N                               a comment of an issue/page  ACME-12#3, wiki:ACME/slug#2
     time    = reserved for point-in-time refs (metric weeks): parsed and refused for now
 
@@ -72,7 +73,7 @@ class RefError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Anchor:
-    """A place inside an item: a passage of a meeting (``p41``) or a comment of an issue or page (``3``)."""
+    """A place in an item: a meeting's passage or a chat's message (``p41``), a comment of an issue or page (``3``)."""
 
     kind: str
     number: int

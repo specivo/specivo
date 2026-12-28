@@ -146,7 +146,7 @@ async def test_mcp_lines_and_the_context_pack_flag_the_quote_whose_span_an_edit_
     shown = split_marked("\n".join(await _link_lines(db_session, participant, ("issue", issue.id))))
     notes = [line for line in shown.outside if line.startswith("Span dropped:")]
     assert len(notes) == 1 and anchor in notes[0] and "showing the whole passage" in notes[0], shown.outside
-    quotes = [b for b in shown.blocks if b.label == "meeting quotes"]
+    quotes = [b for b in shown.blocks if b.label == "conversation quotes"]
     assert len(quotes) == 1 and EDITED in "\n".join(quotes[0].lines)
     assert (await _pack_citation(client, world, issue_key(world, "Export")))["span_dropped"] is True
 

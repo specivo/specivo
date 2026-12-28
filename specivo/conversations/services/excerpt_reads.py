@@ -67,6 +67,8 @@ class QuotePassage:
     speaker_id: int | None
     start_ms: int | None
     text: str
+    # A chat message: when it was sent.
+    said_at: datetime | None = None
 
 
 @dataclass(slots=True)

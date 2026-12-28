@@ -47,6 +47,8 @@ here (:func:`register_ports`).
   (:mod:`~specivo.conversations.services.request_reminders`), and the excerpts of
   whole messages that link them to issues
   (:mod:`~specivo.conversations.services.chat_excerpts`).
+- **Chats for the link graph**: the ones a reader may open, their quotes and
+  who wrote in them (:mod:`~specivo.conversations.services.graph_reads`).
 - **What was said** in the chats of clients, in numbers
   (:mod:`~specivo.conversations.services.activity`).
 - **Policies** of the kinds register here; core hears of a chat that is
@@ -175,6 +177,7 @@ from specivo.conversations.services import (
     notice_texts,
     retention,
 )
+from specivo.conversations.services import graph_reads as chat_graph
 from specivo.conversations.services import request_list as chat_request_list
 from specivo.conversations.services import request_reminders as chat_reminders
 from specivo.conversations.services import request_report as chat_request_report
@@ -555,6 +558,7 @@ __all__ = [
     "notice_for_source",
     "notice_texts",
     "chat_excerpts",
+    "chat_graph",
     "chat_people",
     "chat_request_list",
     "chat_request_report",

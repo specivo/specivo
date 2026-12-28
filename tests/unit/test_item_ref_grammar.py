@@ -19,6 +19,7 @@ from specivo.services.entity_link_refs import (
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
+    CONVERSATION,
     ISSUE,
     ITEM_TYPES,
     MEETING,
@@ -95,6 +96,7 @@ def test_parsed_parts() -> None:
     assert parse_item_ref("ACME-12#3") == ItemRef(ISSUE, "ACME", 12, Anchor(ANCHOR_COMMENT, 3))
     assert parse_item_ref("wiki:ACME/Release_Process") == ItemRef(WIKI_PAGE, "ACME", "Release_Process")
     assert parse_item_ref("meeting:ACME/12#p41") == ItemRef(MEETING, "ACME", 12, Anchor(ANCHOR_PASSAGE, 41))
+    assert parse_item_ref("chat:ACME/7#p1532") == ItemRef(CONVERSATION, "ACME", 7, Anchor(ANCHOR_PASSAGE, 1532))
     assert parse_item_ref("attachment:7") == ItemRef(ATTACHMENT, None, 7)
     assert parse_item_ref("commit:ABCD") == ItemRef(COMMIT, None, "abcd")
     assert parse_item_ref("pr:3") == ItemRef(PULL_REQUEST, None, 3)
@@ -145,7 +147,8 @@ def test_builders_write_the_same_text() -> None:
         ("pattern:3", MALFORMED),
         ("version:ACME/1.4.0#2", ANCHOR_NOT_ALLOWED),
         ("pattern:ACME/3#p1", ANCHOR_NOT_ALLOWED),
-        ("chat:ACME/7#p1532", UNKNOWN_TYPE),
+        ("chat:ACME/x", MALFORMED),
+        ("chat:ACME/7#2", ANCHOR_NOT_ALLOWED),
         ("tag:ACME/backend", UNKNOWN_TYPE),
         ("meeting:ACME/12#41", ANCHOR_NOT_ALLOWED),
         ("ACME-12#p3", ANCHOR_NOT_ALLOWED),

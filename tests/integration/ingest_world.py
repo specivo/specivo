@@ -23,7 +23,6 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations import api as conversations
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import Passage
 from specivo.models.role import Role
@@ -31,6 +30,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.user import ServiceAccountFactory
 from tests.integration.chat_world import build_chat_world, chats
+from tests.integration.conversation_partition_helpers import ensure_partitions
 from tests.integration.meeting_world import World, call, join
 
 SOURCES = "/api/v1/conversation-sources/"
@@ -73,7 +73,7 @@ async def _also(db: AsyncSession, world: World, who: str, role: Role) -> None:
 
 async def prepare(db: AsyncSession) -> None:
     """What the workers do at start: the partitions a first message needs."""
-    await conversations.ensure_partitions(db)
+    await ensure_partitions(db)
 
 
 async def create_source(client: AsyncClient, world: World, bot: str = "bot", **fields: Any) -> dict:
