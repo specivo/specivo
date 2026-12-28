@@ -9,7 +9,7 @@ defaults to true for a chat open to its project and an issue in that same
 project when that is not public: the issue has readers the chat has not. In
 a chat with hidden words nothing is copied, whatever was asked. The copy is
 plain text and is recorded (``quote_copies``); a message hidden or deleted
-later stays in it.
+later stays in it, and whoever hides or deletes it is told (``chat_quote_copies``).
 """
 
 from __future__ import annotations

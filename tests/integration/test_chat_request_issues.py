@@ -4,21 +4,31 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import Conversation
 from specivo.models.client import Client, ClientProject
 from specivo.models.issue import Issue
 from specivo.models.passage_link import PassageLink
+from specivo.models.passage_quote_copy import PassageQuoteCopy
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import client_issues
+from specivo.services.issue_service import IssueService
 from specivo.testing.no_ai import AiGuard
 from tests.integration.browser_session import browser_headers
-from tests.integration.ingest_world import conversation_of
+from tests.integration.ingest_world import conversation_of, sent, stored
 from tests.integration.meeting_world import World, call, forget_audit_throttle, join
-from tests.integration.request_world import act, build_request_world, in_chat, listed, one_request, with_staff
+from tests.integration.request_world import (
+    act,
+    build_request_world,
+    client_says,
+    in_chat,
+    listed,
+    one_request,
+    with_staff,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
@@ -182,3 +192,122 @@ async def test_deleting_the_chat_takes_its_links(
     assert (await call(client, world, "deleter", "DELETE", url)).status_code == 204
     assert await db_session.scalar(linked) == 0
     assert await db_session.scalar(select(Issue.id).where(Issue.id == made["issue_id"])) == made["issue_id"]
+
+
+# ---------------------------------------------------------------------------
+# Copies of what is hidden or deleted later
+# ---------------------------------------------------------------------------
+
+
+async def _copied(client: AsyncClient, world: World, source: dict, **fields: object) -> dict:
+    """An issue with the words of a request of two messages, 1 and 2; message 3 is in no issue."""
+    request = await one_request(client, world, source, FIRST, SECOND)
+    made = await act(client, world, "author", request, "issue", **_new(world, copy_quote=True, **fields))
+    assert made.json()["quote_copied"] is True, made.text
+    await sent(client, world, source, client_says("q3", 9, thread="5"))
+    return made.json()
+
+
+async def _gone(client: AsyncClient, db: AsyncSession, world: World, source: dict, who: str = "author") -> dict:
+    resp = await call(client, world, who, "GET", await in_chat(db, world, source, "quote-copies/"))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def test_who_hides_or_deletes_a_message_learns_of_its_copies(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    made = await _copied(client, world, source)
+    assert await _gone(client, db_session, world, source) == {"issues": [], "decisions": [], "hidden_count": 0}
+    other = await call(client, world, "author", "DELETE", await in_chat(db_session, world, source, "passages/3/"))
+    assert (other.status_code, other.json()["quote_copies"]["issues"]) == (200, [])
+
+    deleted = await call(client, world, "author", "DELETE", await in_chat(db_session, world, source, "passages/1/"))
+    assert [i["ref"] for i in deleted.json()["quote_copies"]["issues"]] == [made["issue_ref"]]
+    headers = await browser_headers(client, world.user("author").login)
+    url = await in_chat(db_session, world, source, "passages/2/redact/")
+    version = next(m.lock_version for m in await stored(db_session, source) if m.number == 2)
+    hidden = await client.post(url, json={"start": 0, "end": 3, "lock_version": version}, headers=headers)
+    client.cookies.clear()
+    assert hidden.status_code == 200, hidden.text
+    assert [i["ref"] for i in hidden.json()["quote_copies"]["issues"]] == [made["issue_ref"]]
+    listed_now = await _gone(client, db_session, world, source)
+    assert ([i["ref"] for i in listed_now["issues"]], listed_now["hidden_count"]) == ([made["issue_ref"]], 0)
+
+
+async def test_an_issue_the_redactor_may_not_see_is_only_counted(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    made = await _copied(client, world, source)
+    issue = await db_session.get_one(Issue, made["issue_id"])
+    issue.is_private, issue.author_id, issue.assigned_to_id = True, world.user("manager").id, None
+    await db_session.commit()
+    url = await in_chat(db_session, world, source, "passages/1/")
+    deleted = await call(client, world, "author", "DELETE", url)
+    assert deleted.json()["quote_copies"] == {"issues": [], "decisions": [], "hidden_count": 1}
+    listing = await call(client, world, "author", "GET", await in_chat(db_session, world, source, "quote-copies/"))
+    assert listing.json()["hidden_count"] == 1
+    for resp in (deleted, listing):
+        assert made["issue_ref"] not in resp.text and "Open the gate" not in resp.text
+
+
+async def test_a_deletion_at_the_source_shows_in_the_list(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    made = await _copied(client, world, source)
+    # The record stays when the link goes, and when the message does.
+    links = await in_chat(db_session, world, source, "links/")
+    [link] = (await call(client, world, "author", "GET", links)).json()
+    assert (await call(client, world, "author", "DELETE", f"{links}{link['id']}/")).status_code == 204
+    await sent(client, world, source, {"type": "delete", "external_id": "q1"})
+    assert [i["ref"] for i in (await _gone(client, db_session, world, source))["issues"]] == [made["issue_ref"]]
+    record = await db_session.scalar(
+        select(PassageQuoteCopy)
+        .where(PassageQuoteCopy.issue_id == made["issue_id"])
+        .execution_options(populate_existing=True)
+    )
+    assert record is not None and record.copied_numbers == [1, 2]
+    raw = await db_session.scalar(
+        text("SELECT row_to_json(c)::text FROM passage_quote_copies c WHERE id = :id"), {"id": record.id}
+    )
+    assert raw and not any(word in raw for word in ("gate", "shut", "7731", "Please"))
+
+
+async def test_a_copy_is_listed_until_its_issue_is_gone(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    """The history of an issue keeps the first description, so an edit does not remove the words."""
+    made = await _copied(client, world, source)
+    await sent(client, world, source, {"type": "delete", "external_id": "q1"})
+    url = f"/api/v1/issues/{made['issue_ref']}/"
+    lock = (await call(client, world, "author", "GET", url)).json()["lock_version"]
+    edited = await call(client, world, "author", "PATCH", url, json={"description": "Done.", "lock_version": lock})
+    assert edited.status_code == 200, edited.text
+    assert len((await _gone(client, db_session, world, source))["issues"]) == 1
+    issue = await db_session.get_one(Issue, made["issue_id"], populate_existing=True)
+    await IssueService().delete(db_session, issue, world.user("author"))
+    await db_session.commit()
+    assert await _gone(client, db_session, world, source) == {"issues": [], "decisions": [], "hidden_count": 0}
+
+
+async def test_only_who_manages_the_chat_lists_the_copies(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    url = await in_chat(db_session, world, source, "quote-copies/")
+    codes = {who: (await call(client, world, who, "GET", url)).status_code for who in ("author", "member", "manager")}
+    assert codes == {"author": 200, "member": 404, "manager": 404}
+    await _open_to_project(db_session, source)
+    assert (await call(client, world, "member", "GET", url)).status_code == 403
+
+
+async def test_an_issue_without_the_words_counts_for_its_own_messages_only(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    """Its subject may repeat them; the messages of other requests it has nothing to do with."""
+    request = await one_request(client, world, source, FIRST)
+    made = (await act(client, world, "author", request, "issue", **_new(world))).json()
+    await sent(client, world, source, client_says("q3", 9, thread="5"), {"type": "delete", "external_id": "q3"})
+    assert (await _gone(client, db_session, world, source))["issues"] == []
+    await sent(client, world, source, {"type": "delete", "external_id": "q1"})
+    [copy] = (await _gone(client, db_session, world, source))["issues"]
+    assert (copy["ref"], copy["quote_copy"]) == (made["issue_ref"], "unknown")

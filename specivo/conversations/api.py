@@ -179,7 +179,7 @@ from specivo.conversations.services.ingest_hooks import (
     register_retention_floor,
 )
 from specivo.conversations.services.link_codes import create as create_link_code
-from specivo.conversations.services.message_deletion import delete_message
+from specivo.conversations.services.message_deletion import delete_message, hidden_numbers
 from specivo.conversations.services.message_list import MessageFilters, list_messages
 from specivo.conversations.services.message_list import redact as redact_message
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
@@ -330,6 +330,7 @@ __all__ = [
     "format_ref",
     "is_conversation_visible",
     "delete_message",
+    "hidden_numbers",
     "list_messages",
     "parse_ref",
     "redact_message",

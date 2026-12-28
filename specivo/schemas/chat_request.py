@@ -6,8 +6,9 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from specivo.conversations.schemas.conversation import MessageRedactOut
 from specivo.conversations.schemas.request import RequestOut
-from specivo.schemas.passage_link import LinkType, TargetType
+from specivo.schemas.passage_link import LinkType, QuoteCopiesOut, TargetType
 
 _MAX_INT = 2_147_483_647
 
@@ -72,3 +73,15 @@ class RequestIssueOut(BaseModel):
     url: str
     quote_copied: bool
     request: RequestOut
+
+
+class ChatMessageRedactOut(MessageRedactOut):
+    """The message after a redaction, and the issues that still hold a copy of it."""
+
+    quote_copies: QuoteCopiesOut
+
+
+class ChatMessageDeleteOut(BaseModel):
+    """A message was deleted: the issues that still hold a copy of it."""
+
+    quote_copies: QuoteCopiesOut

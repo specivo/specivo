@@ -452,6 +452,21 @@ deletion still hold the text until they expire.
 Hiding text in a message, a part of it or all of it, also hides the names and texts of all its
 attachments.
 
+### Issues that hold a copy
+
+An issue made from [a request](client-requests.md#create-an-issue) can repeat what the client wrote.
+Hiding or deleting the message does not change the issue, so Specivo says which issues to look at:
+
+- The answer to hiding or deleting a message lists them in `quote_copies`.
+- `GET /api/v1/projects/ACME/conversations/chat/7/quote-copies/` lists the issues with copies of all
+  messages of the chat that are hidden or deleted by now, also of those deleted in the chat itself. It
+  needs **Manage conversations**.
+
+`issues` names the issues you may see, `hidden_count` counts the others: somebody who can open them has to
+look. `quote_copy` is `copied` when the messages were copied, and `unknown` when the issue was made
+without them but its title or description may repeat them. An issue stays in the list when you
+change its description, because its history still shows the old one. Only deleting the issue removes the words.
+
 ## What is recorded
 
 Each batch keeps the API key, the agent session and the person the account works for, or that it

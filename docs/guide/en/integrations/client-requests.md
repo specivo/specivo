@@ -88,7 +88,8 @@ More people can often read the issue than the chat. So `copy_quote` decides whet
 messages are copied into the description. Without it they are copied only from a chat that is open to
 the whole project, into an issue of the same project, if that project is not public. In a chat with
 hidden text nothing is copied, even with `"copy_quote": true`. The answer says in `quote_copied` what
-was done. A copy stays in the issue when the message is hidden or deleted later.
+was done. A copy stays in the issue when the message is hidden or deleted later,
+and Specivo lists it: see [Issues that hold a copy](chat-sources.md#issues-that-hold-a-copy).
 
 ### Link messages to an issue
 
