@@ -85,6 +85,7 @@ from specivo.conversations.services import (
     ingest_messages,
     message_deletion,
     request_tracking,
+    retention,
     transcript_redaction,
 )
 from specivo.conversations.services.ingest_batch import INVALID, PAUSED, RESULTS, AnyEvent, Batch
@@ -139,7 +140,7 @@ async def ingest(
         source=source,
         actor=actor,
         batch_id=row.id,
-        floor=await ingest_hooks.retention_floor(session, chat),
+        floor=await retention.floor_of(session, chat),
         latest=now + CLOCK_AHEAD,
         oldest=now - OLDEST,
         keys=await ingest_batch.known_keys(session, chat.id, good),
@@ -259,7 +260,7 @@ async def _audit(batch: Batch, mode: str, counts: dict[str, int]) -> None:
             chat,
             batch.actor,
             batch.deleted,
-            mode=settings_of(batch.source).on_source_delete,
+            mode=message_deletion.at_source(chat, settings_of(batch.source).on_source_delete),
             origin=message_deletion.BY_SOURCE,
             source_id=source_id,
         )

@@ -78,6 +78,7 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
     journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), audit_source=AsyncMock(), changed=AsyncMock())
     journal.requests_over = AsyncMock()
     facts = MagicMock(
+        retention_days=AsyncMock(return_value={}),
         facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}),
         search_config=AsyncMock(return_value="english"),
         request_rules=AsyncMock(return_value={_PROJECT: request_rules({})}),

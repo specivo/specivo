@@ -204,8 +204,11 @@ async def _rule_links_on(session: AsyncSession, passage_id: uuid.UUID) -> list[P
     )
 
 
-async def excerpts_removed(session: AsyncSession, ids: Sequence[int], actor: User, trigger: str) -> None:
-    """Excerpts *ids* go with their passages (*trigger*: ``delete`` or ``replace``); see the module docstring."""
+async def excerpts_removed(session: AsyncSession, ids: Sequence[int], actor: User | None, trigger: str) -> None:
+    """Excerpts *ids* go with their passages; see the module docstring.
+
+    *trigger*: ``delete``, ``replace``, or ``retention`` (with no actor).
+    """
     from specivo.services import passage_link_audit
 
     wanted = list(ids)

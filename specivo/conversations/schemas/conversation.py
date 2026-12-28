@@ -10,6 +10,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from specivo.conversations.schemas.notice import ChatNoticeOut
 from specivo.conversations.schemas.people import ClientRefOut, ParticipantUserOut
+from specivo.core.constants import CONVERSATION_RETENTION_MAX_DAYS
 
 TITLE_MAX = 255
 MAX_MEMBERS = 500
@@ -78,6 +79,17 @@ class ConversationUpdate(BaseModel):
         default=None, gt=0, le=2_147_483_647, description="One of the project's clients; null: none"
     )
 
+    conversation_retention_days: int | None = Field(
+        default=None,
+        ge=1,
+        le=CONVERSATION_RETENTION_MAX_DAYS,
+        description=(
+            "Days the chat keeps its messages, not more than the instance keeps them (422); the project may ask for "
+            "fewer, and the fewest count. Older ones are deleted for good once a day. A shorter time needs "
+            "delete_conversations. null: no days of its own"
+        ),
+    )
+
     @model_validator(mode="after")
     def _required_stay_set(self) -> Self:
         for name in ("title", "access", "status"):
@@ -123,6 +135,8 @@ class ConversationListItem(BaseModel):
 
 
 class ConversationOut(ConversationListItem):
+    conversation_retention_days: int | None = Field(description="Days this chat keeps its messages; null: no own days")
+    legal_hold: bool | None = Field(description="Whether retention deletes nothing of it; null unless you may set it")
     members: list[MemberOut]
 
 

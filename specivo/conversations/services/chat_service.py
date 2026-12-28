@@ -72,17 +72,19 @@ from specivo.conversations.services import (
     chat_notice,
     conversation_service,
     identity_memory,
+    legal_hold,
     redaction_rights,
+    retention,
     transcript_redaction,
 )
 from specivo.conversations.services.passage_reads import escape_like
-from specivo.core.exceptions import ConflictError, ValidationError
+from specivo.core.exceptions import ConflictError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 
 if TYPE_CHECKING:
     from specivo.models.user import User
 
-_FIELDS = ("title", "access", "status", "client_id")
+_FIELDS = ("title", "access", "status", "client_id", "conversation_retention_days")
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +226,8 @@ class ConversationService:
             **_fields(conversation, project_key, clients, notices),
             author=_of(people, conversation.author_id),
             member_count=len(rows),
+            conversation_retention_days=conversation.conversation_retention_days,
+            legal_hold=await legal_hold.shown_to(session, conversation, reader),
             members=[
                 MemberOut(
                     user=people[row.user_id], role=cast("Any", row.role), origin=row.origin, created_at=row.created_at
@@ -272,6 +276,9 @@ class ConversationService:
         if "status" in changed and chat.status == STATUS_PENDING:
             # Not archived either: from there it could be made active without ever being confirmed.
             raise ValidationError(_("A pending conversation cannot change its status"), field="status")
+        kept_days = chat.conversation_retention_days
+        if "conversation_retention_days" in changed and data.conversation_retention_days is not None:
+            await _require_may_expire(session, actor, chat, data.conversation_retention_days)
         if "access" in changed:
             await access.require_owner(session, actor, access.MANAGE, chat)
         before = await access.reader_ids(session, chat)
@@ -279,7 +286,10 @@ class ConversationService:
             setattr(chat, name, wanted[name])
         await session.flush()
         await access.person_opens(session, actor, access.MANAGE, chat)
-        await self._audit(session, chat, actor, EVENT_CONVERSATION_UPDATED, {"changed": changed})
+        details: dict[str, Any] = {"changed": changed}
+        if "conversation_retention_days" in changed:
+            details |= {"old_days": kept_days, "new_days": chat.conversation_retention_days}
+        await self._audit(session, chat, actor, EVENT_CONVERSATION_UPDATED, details)
         await self._announce(session, chat, actor, before, changed)
         return chat
 
@@ -329,10 +339,13 @@ class ConversationService:
         """Delete the chat with its messages, history, redactions and members, for good.
 
         When text of it is hidden and not purged, only who may purge that (403): the words kept for
-        administrators go too. Deleting the project asks nobody again and takes its chats along.
+        administrators go too. 409 while a legal hold keeps it. Deleting the project asks nobody again
+        and takes its chats along.
         """
         await access.guard(session, actor, access.DELETE, conversation.project_id, conversation=conversation)
         chat = await access.recheck_under_lock(session, actor, access.DELETE, conversation)
+        if chat.legal_hold:
+            raise retention.on_hold()
         if await transcript_redaction.keeps_hidden_text(session, chat):
             await redaction_rights.require_purge(session, actor, chat.project_id)
         readers = await access.reader_ids(session, chat)
@@ -430,6 +443,14 @@ async def require_client(
     """422 unless *actor* may give a chat of the project this client; says the same whatever is wrong with it."""
     if not await ports.clients().may_choose(session, actor, project_id, client_id, current):
         raise ValidationError(_("This is not a client of the project"), field="client_id")
+
+
+async def _require_may_expire(session: AsyncSession, actor: User, chat: Conversation, days: int) -> None:
+    """A shorter time deletes messages for good, so it needs the right to delete chats (403); 422 for too many days."""
+    kept = chat.conversation_retention_days
+    if (kept is None or days < kept) and not await access.may_write(session, actor, chat.project_id, access.DELETE):
+        raise PermissionDeniedError(_("Only who may delete conversations may keep their messages for a shorter time"))
+    retention.require_shorter(days, (chat.kind,))
 
 
 async def _clients(session: AsyncSession, conversations: Sequence[Conversation]) -> dict[int, ClientRefOut]:

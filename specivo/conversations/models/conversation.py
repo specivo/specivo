@@ -37,6 +37,12 @@ message there can be: when the chat was connected, or its oldest message.
 ``notice_*`` is the recording notice its bot posted last, ``first_notice_at``
 when it posted the first one; all NULL while nobody there was told
 (:mod:`~specivo.conversations.services.chat_notice`).
+
+Retention (:mod:`~specivo.conversations.services.retention`):
+``conversation_retention_days`` keeps a chat's messages for a shorter time
+than the instance does; ``legal_hold`` keeps everything, whatever the
+settings say; ``retention_floor`` is the time before which messages were
+deleted and none is stored again, and only moves forward.
 """
 
 from __future__ import annotations
@@ -124,6 +130,7 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
             " IN (0, 5)",
             name="ck_conversations_notice",
         ),
+        CheckConstraint("conversation_retention_days > 0", name="ck_conversations_retention_days"),
         # Soft references (no foreign key): a core delete clears them by these (soft_references).
         Index("ix_conversations_author_id", "author_id", postgresql_where=text("author_id IS NOT NULL")),
         Index("ix_conversations_client_id", "client_id", postgresql_where=text("client_id IS NOT NULL")),
@@ -165,6 +172,9 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
     notice_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     notice_external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     first_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    conversation_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    legal_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    retention_floor: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: The rules its search chunks were made by; another number has the backfill index it again.
     search_index_version: Mapped[int] = mapped_column(
         SmallInteger, nullable=False, default=SEARCH_INDEX_VERSION, server_default=text("0")
@@ -237,7 +247,11 @@ class MessageKey(Base):
     """One external message id of a conversation; hash partitioned by ``conversation_id``."""
 
     __tablename__ = "message_keys"
-    __table_args__ = ({"schema": SCHEMA, "postgresql_partition_by": "HASH (conversation_id)"},)
+    __table_args__ = (
+        # Retention finds the keys of expired messages by the time in their ids.
+        Index("ix_message_keys_conversation_passage", "conversation_id", "passage_id"),
+        {"schema": SCHEMA, "postgresql_partition_by": "HASH (conversation_id)"},
+    )
 
     conversation_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey(f"{SCHEMA}.conversations.id", ondelete="CASCADE"), primary_key=True

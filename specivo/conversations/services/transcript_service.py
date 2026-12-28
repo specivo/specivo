@@ -142,6 +142,7 @@ from specivo.conversations.services import (
     passage_hooks,
     passage_revisions,
     redaction_undo,
+    retention,
     transcript_parsing,
     transcript_redaction,
 )
@@ -488,6 +489,7 @@ class TranscriptService:
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
         owner = await policy.begin_import(session, conversation, actor, request)
+        await retention.check_import(session, conversation, policy.base_time(owner), upload.mode == MODE_REPLACE)
         await _check_not_purged(session, policy, owner, actor, conversation, upload)
         consequences = await self._consequences(session, conversation, upload)
         refusal = _needs_confirmation(consequences, upload)

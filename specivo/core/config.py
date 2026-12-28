@@ -518,6 +518,14 @@ class Settings(BaseSettings):
     # 1, still keeps the current month and the whole month before it.
     credential_audit_retention_months: int = Field(default=24, ge=0)
 
+    # Conversations: whole months kept per kind (UTC, besides the current one), 0 keeps everything.
+    # Older months are deleted daily (``apply_conversation_retention``) with their history, hidden
+    # text and search index. Environment settings for the same reason as the audit log's: a lower
+    # value deletes for good. A project or a chat may ask for less, never for more.
+    conversation_retention_chat_months: int = Field(default=24, ge=0, le=1200)
+    conversation_retention_email_months: int = Field(default=36, ge=0, le=1200)
+    conversation_retention_meeting_months: int = Field(default=0, ge=0, le=1200)
+
     # Wiki trash: days a deleted page stays restorable before the daily purge
     # deletes it for good, with its history, comments and attachments. 0 keeps
     # the trash forever.

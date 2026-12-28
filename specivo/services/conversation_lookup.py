@@ -82,4 +82,6 @@ async def _require(
     if not await check_permission(user, project.id, permission, session, request):
         if permission is Permission.DELETE_CONVERSATIONS:
             raise PermissionDeniedError(_("You do not have permission to delete conversations"))
+        if permission is Permission.MANAGE_PROJECT:
+            raise PermissionDeniedError(_("You do not have permission to manage this project"))
         raise PermissionDeniedError(_("You do not have permission to manage conversations"))

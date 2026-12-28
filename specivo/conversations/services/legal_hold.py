@@ -1,0 +1,44 @@
+"""Legal holds: retention deletes nothing of a held conversation, and nobody deletes it or its messages.
+
+Set and cleared with ``manage_project``, on a chat and on a meeting's
+conversation alike, by a person or a key that may open it (the steps of a
+write, :mod:`specivo.conversations.access`). Audited
+(``conversation_legal_hold_set``, ``_cleared``); who may read the
+conversation is not told. After a hold is cleared the next daily run deletes
+what is past its retention.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.conversations import access, ports
+from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.policy import EVENT_LEGAL_HOLD_CLEARED, EVENT_LEGAL_HOLD_SET
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
+
+#: The permission, as core names it.
+PERMISSION = "manage_project"
+
+
+async def set_hold(session: AsyncSession, conversation: Conversation, actor: User, *, held: bool) -> Conversation:
+    """Set or clear the hold; no change and no audit row when it is so already."""
+    await access.guard(session, actor, PERMISSION, conversation.project_id, conversation=conversation)
+    locked = await access.recheck_under_lock(session, actor, PERMISSION, conversation)
+    if locked.legal_hold == held:
+        return locked
+    locked.legal_hold = held
+    await session.flush()
+    await ports.journal().audit(session, locked, actor, EVENT_LEGAL_HOLD_SET if held else EVENT_LEGAL_HOLD_CLEARED, {})
+    return locked
+
+
+async def shown_to(session: AsyncSession, conversation: Conversation, reader: User) -> bool | None:
+    """Whether it is held, for a reader who may set a hold; None for anybody else."""
+    if await access.may_write(session, reader, conversation.project_id, PERMISSION):
+        return conversation.legal_hold
+    return None

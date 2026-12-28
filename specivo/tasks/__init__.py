@@ -11,6 +11,7 @@ from celery.schedules import crontab
 from celery.signals import after_setup_logger, after_setup_task_logger, worker_init, worker_process_init
 
 from specivo.core.celery_beat import default_schedule_file
+from specivo.core.constants import CONVERSATION_RETENTION_AT
 from specivo.core.task_limits import FamilyTimeLimits
 
 # Use REDIS_URL env var directly for the broker — avoids triggering
@@ -123,6 +124,11 @@ celery_app.config_from_object(
             "index-conversations": {
                 "task": "specivo.tasks.conversations.index_conversations",
                 "schedule": crontab(minute=50, hour=2),
+            },
+            # Conversations past CONVERSATION_RETENTION_*_MONTHS, or the days a project or a chat asks for.
+            "apply-conversation-retention": {
+                "task": "specivo.tasks.conversations.apply_conversation_retention",
+                "schedule": crontab(minute=CONVERSATION_RETENTION_AT.minute, hour=CONVERSATION_RETENTION_AT.hour),
             },
             "purge-wiki-trash": {
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",

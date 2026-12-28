@@ -57,7 +57,7 @@ async def delete(batch: Batch, out: EventOut, event: DeleteEvent) -> EventOut:
     passage = await passage_of(batch, key)
     if passage is None:
         await message_deletion.close_key(session, chat, event.external_id)
-    elif settings_of(batch.source).on_source_delete == message_deletion.HIDE:
+    elif message_deletion.at_source(chat, settings_of(batch.source).on_source_delete) == message_deletion.HIDE:
         owner = await policy_for(chat.kind).owner(session, chat)
         await message_deletion.hide(session, chat, owner, passage, batch.actor)
         batch.changed.append(IngestedMessage.of(passage))

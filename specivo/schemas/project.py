@@ -12,6 +12,7 @@ from specivo.core.constants import (
     CONCEPT_EXTRACTION_MAX_RUN_LIMIT,
     CONCEPT_MAX_CONFIDENCE_THRESHOLD,
     CONCEPT_MIN_CONFIDENCE_THRESHOLD,
+    CONVERSATION_RETENTION_MAX_DAYS,
     GRAPH_METADATA_KEY_MAX_LENGTH,
     GRAPH_METADATA_KEYS_MAX,
     MEETING_MEDIA_RETENTION_MAX_DAYS,
@@ -287,6 +288,15 @@ class ProjectUpdate(BaseModel):
             "once a day; the transcript stays. 0 keeps recordings, the default."
         ),
     )
+    conversation_retention_days: int | None = Field(
+        default=None,
+        ge=1,
+        le=CONVERSATION_RETENTION_MAX_DAYS,
+        description=(
+            "Days the project's chats keep their messages, when shorter than the instance keeps them (422 for more); "
+            "older ones are deleted for good once a day. Explicit null follows the instance. Meetings are not affected."
+        ),
+    )
     # Currency the project's money reports use. Only applied when present in
     # the payload: a code sets the override (it must be an enabled currency),
     # null or "" clears it so the instance reporting currency applies.
@@ -448,6 +458,8 @@ class ProjectOut(BaseModel):
     graph_people_edges: list[str] | None = None
     # Detail only: days after which meeting recordings are deleted (0 keeps them).
     meeting_media_retention_days: int | None = None
+    # Null follows the instance.
+    conversation_retention_days: int | None = None
     # The project's own reporting currency; ``None`` means it follows the
     # instance setting. Left ``None`` for anonymous visitors.
     reporting_currency_code: str | None = None

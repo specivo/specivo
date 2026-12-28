@@ -184,15 +184,16 @@ async def audit_rule_links_added(
         )
 
 
-async def audit_dropped(session: AsyncSession, actor: User, links: Sequence[DroppedLink], trigger: str) -> None:
-    """Write ``meeting_passage_links_dropped`` for *links*, removed by *actor*; nothing when there are none."""
+async def audit_dropped(session: AsyncSession, actor: User | None, links: Sequence[DroppedLink], trigger: str) -> None:
+    """Write ``meeting_passage_links_dropped`` for *links*, removed by *actor* (None: retention), if there are any."""
     if not links:
         return
     from specivo.services.meeting_service import principal_details
 
     conversation_ids = sorted({dropped.conversation_id for dropped in links})
     meetings = await _meeting_columns(session, conversation_ids)
-    principal = principal_details(actor)
+    principal = principal_details(actor) if actor is not None else {"autonomous": True}
+    user_id = actor.id if actor is not None else None
     for conversation_id in conversation_ids:
         meeting = meetings.get(conversation_id)
         columns = _resource(meeting)
@@ -206,5 +207,5 @@ async def audit_dropped(session: AsyncSession, actor: User, links: Sequence[Drop
                 **principal,
             }
             await _audit.log_event(
-                session, AuditEvent.MEETING_PASSAGE_LINKS_DROPPED, user_id=actor.id, details=details, **columns
+                session, AuditEvent.MEETING_PASSAGE_LINKS_DROPPED, user_id=user_id, details=details, **columns
             )

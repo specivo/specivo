@@ -34,7 +34,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from specivo.services import acting_principal
+from specivo.services import acting_principal, conversation_retention
 from specivo.services.cross_project_suggestions import audit_opt_in, project_opted_in
 from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_access_widening import refuse_key_widening_access
@@ -88,12 +88,15 @@ async def apply_audited_settings(
     """Write *changes* into ``project.settings`` and audit the agent and privacy switches among them."""
     from specivo.services.link_review import audit_agent_confirm_setting
 
+    if actor is not None:
+        await conversation_retention.refuse_shortening(session, project, changes, actor)
     agents_confirmed = agent_confirm_allowed(project.settings)
     people = people_edge_values(project.settings)
     impressions = project_setting(project.settings)
     cross_suggestions = project_opted_in(project.settings)
     speech = speech_settings.settings_of(project)
     reply_by_email = project_reply_by_email(project.settings)
+    kept_days = conversation_retention.retention_days(project.settings)
     # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.
     settings = {**(project.settings or {}), **changes}
     if PROJECT_REPLY_BY_EMAIL in changes and settings[PROJECT_REPLY_BY_EMAIL] is None:
@@ -107,6 +110,7 @@ async def apply_audited_settings(
     )
     await speech_settings.audit_change(session, project, speech, actor, request)
     await audit_reply_by_email_setting(session, project, reply_by_email, actor, request)
+    await conversation_retention.audit_setting(session, project, kept_days, actor, request)
 
 
 def refuse_key_widening_people_edges(

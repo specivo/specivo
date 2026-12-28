@@ -32,7 +32,7 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from typing import Any
 
 from sqlalchemy import String, cast, exists, func, or_, select
@@ -63,6 +63,8 @@ from specivo.services.api_key_scope import acts_as_admin, current_project_scope,
 from specivo.services.conversation_embeddings import CoreEmbeddingModels
 from specivo.services.conversation_journal import CoreJournal
 from specivo.services.conversation_request_settings import instance_timezone, request_rules
+from specivo.services.conversation_retention import SETTING as RETENTION_SETTING
+from specivo.services.conversation_retention import retention_days
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
     ExternalParticipantService,
@@ -474,6 +476,13 @@ class CoreProjectFacts:
         timezone = await instance_timezone(session)
         return {project_id: request_rules(stored.get(project_id), timezone) for project_id in ids}
 
+    async def retention_days(self, session: AsyncSession, project_ids: Collection[int] | None = None) -> dict[int, int]:
+        asked = select(Project.id, Project.settings).where(Project.settings.has_key(RETENTION_SETTING))
+        if project_ids is not None:
+            asked = asked.where(Project.id.in_(sorted(project_ids)))
+        found = {pid: retention_days(settings) for pid, settings in (await session.execute(asked)).tuples()}
+        return {pid: days for pid, days in found.items() if days is not None}
+
     async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:
         return await conversation_notice.read_details(session)
 
@@ -516,6 +525,7 @@ def install() -> None:
         meeting_conversation,
         meeting_outcome_hooks,
         meeting_series_memory,
+        meeting_transcript_expiry,
         passage_link_hooks,
     )
     from specivo.services.speech import meeting_hooks  # noqa: F401

@@ -19,8 +19,7 @@ here (:func:`register_ports`).
   :mod:`~specivo.conversations.services.connect_codes`), a source's chats and
   cursors (:mod:`~specivo.conversations.services.source_chats`), batches of
   messages (:mod:`~specivo.conversations.services.ingest`) and the hooks after
-  one (:func:`register_after_ingest`, :func:`register_after_change`,
-  :func:`register_retention_floor`).
+  one (:func:`register_after_ingest`, :func:`register_after_change`).
 - **The recording notice** (:mod:`~specivo.conversations.services.notice_texts`):
   its texts, and the one a bot posts (:func:`notice_for_source`).
 - **Transcripts**: import, review, redaction, speakers, history.
@@ -65,6 +64,10 @@ here (:func:`register_ports`).
   month out of it, :func:`rebuild_search_index` cuts a conversation again.
 - **Embeddings** of its chunks (:mod:`~specivo.conversations.services.vector_store`):
   what lacks a vector, storing them, the index of a model, forgetting one.
+- **Retention** (:mod:`~specivo.conversations.services.retention`): how long
+  conversations are kept, what the next run deletes, the run itself
+  (:func:`apply_retention`), what core clears with a transcript
+  (:func:`register_expired`), and legal holds (:func:`set_legal_hold`).
 - **Partitions** of the passage tables per kind
   (:mod:`~specivo.conversations.services.partitions`): the sibling groups
   for the registry, create ahead, drop a past month, the health check's
@@ -82,6 +85,7 @@ from specivo.conversations.access import (
     audit_hidden_write,
     conversation_not_found,
     format_ref,
+    may_write,
     parse_ref,
     visible_conversations_clause,
     visible_ids_of_client,
@@ -162,6 +166,7 @@ from specivo.conversations.services import (
     chat_people,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
     notice_texts,
+    retention,
 )
 from specivo.conversations.services import request_list as chat_request_list
 from specivo.conversations.services import request_reminders as chat_reminders
@@ -220,11 +225,10 @@ from specivo.conversations.services.ingest_hooks import (
     AfterChange,
     AfterIngest,
     IngestedMessage,
-    RetentionFloor,
     register_after_change,
     register_after_ingest,
-    register_retention_floor,
 )
+from specivo.conversations.services.legal_hold import set_hold as set_legal_hold
 from specivo.conversations.services.link_codes import create as create_link_code
 from specivo.conversations.services.message_deletion import delete_message, hidden_numbers
 from specivo.conversations.services.message_list import MessageFilters, list_messages, speaker_labels
@@ -270,6 +274,11 @@ from specivo.conversations.services.passage_reads import (
 )
 from specivo.conversations.services.passage_revisions import RevisionReader, transcript_changed_at
 from specivo.conversations.services.redaction_undo import can_undo as can_undo_redaction
+from specivo.conversations.services.retention import MonthPlan
+from specivo.conversations.services.retention_run import Failure as RetentionFailure
+from specivo.conversations.services.retention_run import Result as RetentionResult
+from specivo.conversations.services.retention_run import apply as apply_retention
+from specivo.conversations.services.retention_run import register_expired
 from specivo.conversations.services.soft_references import AGENT_SESSION as REF_AGENT_SESSION
 from specivo.conversations.services.soft_references import API_KEY as REF_API_KEY
 from specivo.conversations.services.soft_references import EXTERNAL_PARTICIPANT as REF_EXTERNAL_PARTICIPANT
@@ -386,13 +395,20 @@ __all__ = [
     "KIND_EMAIL",
     "KIND_MEETING",
     "MODULE",
+    "MonthPlan",
+    "RetentionFailure",
+    "RetentionResult",
+    "may_write",
+    "apply_retention",
+    "register_expired",
+    "retention",
+    "set_legal_hold",
     "PERMISSION_DELETE",
     "PERMISSION_MANAGE",
     "AfterChange",
     "AfterIngest",
     "Audience",
     "IngestedMessage",
-    "RetentionFloor",
     "SourceService",
     "create_connect_code",
     "ingest_batch_group",
@@ -403,7 +419,6 @@ __all__ = [
     "read_cursor",
     "register_after_change",
     "register_after_ingest",
-    "register_retention_floor",
     "store_cursor",
     "upsert_source_chat",
     "ConversationFilters",

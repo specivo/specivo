@@ -3,6 +3,8 @@
 Single source of truth -- import from here, never duplicate values.
 """
 
+from datetime import time
+
 from specivo.core.i18n import gettext_lazy as _l
 
 # Authentication
@@ -474,6 +476,10 @@ MEETING_MEDIA_STALE_PART_MARGIN_SECONDS = 30 * 60
 # Project setting: days after a meeting was held that its media file is deleted (0 keeps it).
 MEETING_MEDIA_RETENTION_SETTING = "meeting_media_retention_days"
 MEETING_MEDIA_RETENTION_MAX_DAYS = 36_500
+#: The most days a project or a chat can name; the instance's own setting is usually less.
+CONVERSATION_RETENTION_MAX_DAYS = 36_500
+#: When conversations past their retention are deleted every day (UTC), after the partitions and the search index.
+CONVERSATION_RETENTION_AT = time(3, 20)
 # Meeting recordings are stored in this subdirectory of the attachments directory, so the isolated
 # media worker can be given them (read-only) and no other attachment.
 MEETING_MEDIA_SUBDIR = "meeting-media"
