@@ -2,7 +2,8 @@
 
 When a client writes in a chat, somebody should answer. Specivo keeps a **request** for what clients
 wrote until staff answer, the messages are linked to an issue, or somebody says that nothing is needed.
-It uses the order and the times of the messages only: no AI reads them.
+It uses the order and the times of the messages only: no AI is needed for it. If you like, an AI can
+[suggest](#suggestions-of-an-ai) what looks like a request, and a person decides.
 
 Requests work in every chat that a [chat source](chat-sources.md) sends. For now you work with them
 through the REST API.
@@ -48,6 +49,8 @@ A person with **Manage project settings** sets them with `PATCH /api/v1/projects
 | `request_gap_hours` | Working hours until a request without an answer is overdue, from 0.25 to 240. Default 4 |
 | `request_issue_gap_hours` | Working hours until an answered request without an issue is overdue, where one is needed. The same bounds. Default 24 |
 | `working_hours` | When your team works, see below |
+| `conversation_suggestions_auto` | Whether the project's AI provider is asked for [suggestions](#suggestions-of-an-ai) after new messages. Default `false` |
+| `ai_agent_confirm` | Whether AI agents may accept and reject suggestions of others. Default `false` |
 
 ### Working hours
 
@@ -163,11 +166,74 @@ This needs **Manage conversations**, and the right to edit the issue or the wiki
 issue makes the request of these messages `linked`. When you remove the last one, the request is
 `answered` if it was, otherwise `open` again.
 
+### Which issue it may be about
+
+`GET /api/v1/projects/ACME/conversation-requests/{id}/suggested-issues/` lists up to five issues of the
+project that are nearest in meaning to the request, of those you may see. It uses the
+embedding model of the semantic search; nothing is sent to an AI provider and nothing is stored.
+
+- `available` is `false` when your instance has no embedding model.
+- `indexed` is `false` while the messages are not in the semantic search yet. Ask again in a few minutes.
+- `score` is 1 for the same meaning. Link the issue yourself if it is the right one.
+
+## Suggestions of an AI
+
+An AI can point out what the rule cannot know. Nothing changes until a person accepts it:
+
+| `kind` | It says | When you accept |
+|---|---|---|
+| `request` | These messages of clients, with nobody else writing in between, look like a request. The project's AI provider is asked for these with `marked_only` | They become a request, which waits from now on |
+| `no_reply_needed` | This open request needs no reply, for example a "thank you". The provider is asked for these with `every_client_message` | The request is dismissed |
+
+Suggestions come from an AI agent (over MCP or REST), or from the
+[AI provider of the project](../projects/index.md#concept-extraction-ai) if it has one.
+
+| Call | Purpose |
+|---|---|
+| `GET …/conversations/chat/7/request-suggestions/` | What waits for a decision. With `status=accepted` or `status=rejected` the latest decided ones. `available` says whether the project has a provider |
+| `POST …/request-suggestions/run/` | Ask the project's provider about the latest messages. The suggestions appear in the list a little later. At most once in two minutes for each chat |
+| `POST …/request-suggestions/` with `items` | For agents: suggest something, see below |
+| `POST …/request-suggestions/{id}/accept/` | Do what it says. `409` when the chat has changed in the meantime |
+| `POST …/request-suggestions/{id}/reject/` | Leave everything as it is. The same messages are not suggested again |
+
+Everybody who may open the chat can read the suggestions. The rest needs **Manage conversations**.
+
+- A suggestion names the messages by number and holds none of their text. When one of
+  the messages is edited, hidden or deleted, an open suggestion about it goes.
+- `decided_channel` says how one was decided: `browser` by a person signed in, `api_key` by an agent,
+  `login_token` by a script that uses a person's sign-in.
+- An API key or a login token can accept or reject only if the project setting `ai_agent_confirm` is on, and never accepts
+  what its own account suggested.
+
+### What the AI provider gets
+
+A run sends the numbers and the text of the latest messages, up to 100 of them and about 20,000 characters
+in all, and whether a client or your staff wrote each. It does not say who wrote a message; a name inside
+the text is sent as written. Of a long message only the first 1,000 characters are sent. Hidden text is sent as its placeholder, deleted messages are not sent. Only the
+provider of this project gets them. The tokens appear in the [AI usage](../projects/ai-usage.md) of the
+person who asked, with the tool `specivo-conversations`.
+
+With `"conversation_suggestions_auto": true` a run also starts by itself, about five minutes after a new
+message and at most once in that time for each chat. Only a person signed in with **Manage project
+settings** can switch it on, and the project needs a provider first. When nothing new is there to ask about, nothing is sent. The usage is logged in the name of this
+person, and only chats this person may open and manage are sent: for a members-only chat they must be a
+member. The runs stop when they lose the right to manage the project. When the provider is removed, the setting is switched off.
+
+### Suggestions of your own agent
+
+```json
+{"items": [{"kind": "request", "passage_numbers": [18, 19], "quote": "open the gate"}]}
+```
+
+Up to 50 items a call. Each is checked by itself; the answer says for each whether it was stored
+or why it was dropped (`reason`). The `quote` must be literally in one of the messages. It shows that the agent
+has read them, and is not stored. For `no_reply_needed` name all messages of the request.
+
 ## Over MCP
 
 With the `conversations` [toolset](../ai-agents/connecting.md#choose-toolsets), an AI agent
 works on requests with `specivo_conversation_requests` (list, mark, link to an issue, create an issue,
-assign, dismiss, reopen), and reads the messages with `specivo_read_conversation`. An agent
+assign, dismiss, reopen, and suggest, accept and reject [suggestions](#suggestions-of-an-ai)), and reads the messages with `specivo_read_conversation`. An agent
 that acts for a person sees and changes only the requests that person could. Linking a range of messages
 and removing a link go through REST. The reports below are
 `specivo_conversation_report`.

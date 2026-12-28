@@ -23,6 +23,9 @@ change of the choice is audited (``project_search_impressions_changed``).
 key may not switch it (or its remote vendors and automatic transcription) on,
 and every change is audited (``specivo.services.speech.project_settings``).
 
+``conversation_suggestions_auto`` sends new chat messages to the project's AI
+provider: the same (``specivo.services.request_suggestion_settings``).
+
 Changing project settings needs ``manage_project`` in the first place
 (``PATCH /projects/{key}/``); :func:`refuse_key_privilege_settings` runs before
 anything changes, :func:`apply_audited_settings` writes the settings and audits
@@ -34,7 +37,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from specivo.services import acting_principal, conversation_retention
+from specivo.services import acting_principal, conversation_retention, request_suggestion_settings
 from specivo.services.cross_project_suggestions import audit_opt_in, project_opted_in
 from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_access_widening import refuse_key_widening_access
@@ -58,6 +61,7 @@ def refuse_key_privilege_settings(actor: User | None, project: Project, data: Pr
     refuse_key_widening_access(actor, widening=data.is_public is True and not project.is_public)
     refuse_key_widening_impressions(actor, project, data)
     speech_settings.refuse_key_widening(actor, project, data.speech)
+    request_suggestion_settings.refuse_key_enabling(actor, project.settings, data)
 
 
 def refuse_key_widening_impressions(actor: User | None, project: Project, data: ProjectUpdate) -> None:
@@ -97,6 +101,7 @@ async def apply_audited_settings(
     speech = speech_settings.settings_of(project)
     reply_by_email = project_reply_by_email(project.settings)
     kept_days = conversation_retention.retention_days(project.settings)
+    suggests = request_suggestion_settings.suggests_by_itself(project.settings)
     # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.
     settings = {**(project.settings or {}), **changes}
     if PROJECT_REPLY_BY_EMAIL in changes and settings[PROJECT_REPLY_BY_EMAIL] is None:
@@ -111,6 +116,7 @@ async def apply_audited_settings(
     await speech_settings.audit_change(session, project, speech, actor, request)
     await audit_reply_by_email_setting(session, project, reply_by_email, actor, request)
     await conversation_retention.audit_setting(session, project, kept_days, actor, request)
+    await request_suggestion_settings.audit_change(session, project, suggests, actor, request)
 
 
 def refuse_key_widening_people_edges(

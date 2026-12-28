@@ -11,11 +11,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from specivo.conversations import api as conversations
 from specivo.conversations.schemas.request import RequestDismiss, RequestOut
 from specivo.core.exceptions import AppError, ValidationError
+from specivo.mcp.tools.conversation_suggestions import SUGGESTION_OPS, suggestion_op
 from specivo.mcp.tools.conversations import (
     check_list_page,
     client_id_of,
@@ -65,6 +66,8 @@ class RequestArgs:
     copy_quote: bool | None = None
     reason: str | None = None
     lock_version: int | None = None
+    suggestion_id: int | None = None
+    items: list[Any] | None = None
     limit: int = 20
     offset: int = 0
 
@@ -254,13 +257,15 @@ _CHANGES: dict[str, Callable[[AsyncSession, User, RequestArgs], Awaitable[_Done]
     "dismiss": _dismiss,
     "reopen": _reopen,
 }
-REQUEST_OPS: tuple[str, ...] = ("list", *_CHANGES)
+REQUEST_OPS: tuple[str, ...] = ("list", *_CHANGES, *SUGGESTION_OPS)
 
 
 async def _conversation_requests(session: AsyncSession, user: User, op: str, args: RequestArgs) -> str:
     """List requests or work on one; see ``specivo_conversation_requests``."""
     if op == "list":
         return await _list(session, user, args)
+    if op in SUGGESTION_OPS:
+        return await suggestion_op(session, user, op, args.ref, args.suggestion_id, args.items)
     if op not in _CHANGES:
         raise ValidationError(message=f"Invalid op '{op}'. Must be one of: {', '.join(REQUEST_OPS)}", field="op")
     chat, request_id, done = await _CHANGES[op](session, user, args)

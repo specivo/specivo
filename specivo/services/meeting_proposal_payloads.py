@@ -30,7 +30,6 @@ link       ``target`` (``ACME-12`` or ``wiki:ACME/slug``), ``link_type``
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -39,6 +38,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as SchemaError
 
+from specivo.core.untrusted_text import normalise_space, strip_controls
 from specivo.models.decision import TITLE_MAX as DECISION_TITLE_MAX
 from specivo.models.meeting_action_item import TEXT_MAX as ACTION_TEXT_MAX
 from specivo.models.meeting_proposal import (
@@ -178,26 +178,6 @@ def _describe(error: SchemaError) -> str:
     return f"{where or 'item'}: invalid value"
 
 
-def strip_controls(value: str, *, keep_lines: bool) -> str:
-    """*value* without control or format characters; with *keep_lines* a line break stays, a tab becomes a space.
-
-    A zero-width joiner stays (emoji sequences need it); ``\\r\\n`` and ``\\r`` become ``\\n``.
-    """
-    value = value.replace("\r\n", "\n").replace("\r", "\n")
-    kept = []
-    for ch in value:
-        category = unicodedata.category(ch)
-        if ch == "\n" and keep_lines:
-            kept.append(ch)
-        elif ch == "\t" or category in ("Zl", "Zp") or ch == "\n":
-            kept.append(" ")
-        elif category == "Cc" or (category == "Cf" and ch != "‍"):
-            continue
-        else:
-            kept.append(ch)
-    return "".join(kept)
-
-
 def clean_text(value: str, *, one_line: bool) -> str:
     """A cleaned string: :func:`strip_controls`, then single spaces (one-line) or trimmed lines (long text)."""
     text = strip_controls(value, keep_lines=not one_line)
@@ -287,11 +267,6 @@ def merged_payload(kind: str, payload: Mapping[str, Any], edits: Mapping[str, An
         else:
             merged[name] = value
     return clean_payload(kind, merged)
-
-
-def normalise_space(text: str) -> str:
-    """*text* with every run of white space as one space, trimmed: the form excerpts are compared in."""
-    return _SPACE.sub(" ", text).strip()
 
 
 def quote_in_passages(quote: str, texts: Iterable[str]) -> bool:

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from specivo.conversations.schemas.conversation import MessageRedactOut
-from specivo.conversations.schemas.request import RequestOut
+from specivo.conversations.schemas.request import RequestOut, SuggestionOut
 from specivo.schemas.passage_link import LinkType, QuoteCopiesOut, TargetType
 
 _MAX_INT = 2_147_483_647
@@ -73,6 +74,66 @@ class RequestIssueOut(BaseModel):
     url: str
     quote_copied: bool
     request: RequestOut
+
+
+class SuggestedIssue(BaseModel):
+    ref: str
+    title: str
+    url: str
+    score: float = Field(description="Cosine similarity: 1 is the same meaning")
+
+
+class SuggestedIssuesOut(BaseModel):
+    """The nearest issues of the project the caller may see, best first."""
+
+    available: bool = Field(description="False without an embedding model")
+    indexed: bool = Field(description="Whether the request's messages have a vector yet; they get one in a while")
+    items: list[SuggestedIssue]
+
+
+class SuggestionsIn(BaseModel):
+    """``POST .../chat/{n}/request-suggestions/``: what an agent suggests, each item checked on its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[Any] = Field(
+        min_length=1,
+        max_length=50,
+        description=(
+            "Items {kind, passage_numbers, quote}. kind: request (clients' messages in no request that look like "
+            "one) or no_reply_needed (all the messages of one open request that needs no reply). At most 20 "
+            "numbers, of one thread; those of a request follow each other. quote: a literal excerpt of one of "
+            "these messages; it is checked, not stored."
+        ),
+    )
+
+
+class SuggestionOutcomeOut(BaseModel):
+    index: int
+    status: Literal["proposed", "dropped"]
+    reason: str | None = Field(
+        default=None,
+        description=(
+            "Why it was dropped: invalid, message_not_found, not_a_client_message, several_threads, "
+            "messages_in_between, "
+            "quote_not_in_messages, already_a_request, no_open_request, request_has_more_messages, "
+            "already_suggested or too_many_open_suggestions"
+        ),
+    )
+    suggestion: SuggestionOut | None = None
+
+
+class SuggestionOutcomesOut(BaseModel):
+    items: list[SuggestionOutcomeOut]
+
+
+class SuggestionAcceptedOut(BaseModel):
+    suggestion: SuggestionOut
+    request: RequestOut
+
+
+class SuggestionRunOut(BaseModel):
+    queued: bool = Field(description="False when no worker could be reached; try again later")
 
 
 class ChatMessageRedactOut(MessageRedactOut):

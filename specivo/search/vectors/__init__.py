@@ -100,6 +100,7 @@ __all__ = [
     "entity_items_after",
     "entity_neighbours",
     "largest_entity_kind",
+    "nearest_issues",
     "lacks_embedding",
     "model_indexes_valid",
     "nearest",
@@ -543,6 +544,7 @@ from specivo.search.vectors.documents import (  # noqa: E402 - it builds on the 
     entity_items_after,
     entity_neighbours,
     largest_entity_kind,
+    nearest_issues,
     refresh_entity_vectors,
     rescope_entity_vectors,
 )

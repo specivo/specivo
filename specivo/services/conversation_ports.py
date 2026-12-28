@@ -531,6 +531,7 @@ def install() -> None:
         meeting_series_memory,
         meeting_transcript_expiry,
         passage_link_hooks,
+        request_suggestion_run,
     )
     from specivo.services.speech import meeting_hooks  # noqa: F401
 

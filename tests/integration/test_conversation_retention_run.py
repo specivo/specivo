@@ -20,6 +20,7 @@ from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.request import Request
+from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.conversations.models.search import PassageChunk
 from specivo.conversations.services import partitions, retention_run
 from specivo.core.config import get_settings
@@ -379,6 +380,21 @@ async def test_requests_and_message_keys_go_with_their_messages(session: AsyncSe
     assert keys.all() == ["2", "3"]
     left = await session.scalars(select(Request.last_at).where(Request.conversation_id == chat))
     assert left.all() == [RECENT]
+
+
+async def test_suggestions_go_with_the_messages_they_name(session: AsyncSession) -> None:
+    chat = await _conversation(session)
+    await _passage(session, chat, EXPIRED)
+    session.add_all(
+        RequestSuggestion(
+            conversation_id=chat, kind="request", passage_numbers=[n], last_at=at, status="proposed", origin="llm"
+        )
+        for n, at in ((1, EXPIRED), (2, RECENT))
+    )
+    await session.commit()
+    await _run(session)
+    stmt = select(RequestSuggestion.passage_numbers).where(RequestSuggestion.conversation_id == chat)
+    assert (await session.scalars(stmt)).all() == [[2]]
 
 
 async def test_a_month_that_is_busy_is_noted_and_goes_the_next_day(

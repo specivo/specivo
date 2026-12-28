@@ -20,6 +20,7 @@ from specivo.conversations.models.passage import (
     Speaker,
 )
 from specivo.conversations.models.request import Request
+from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.conversations.models.search import PassageChunk, PassageEmbedding
 from specivo.conversations.models.source import ConnectCode, IngestBatch, Source
 
@@ -49,6 +50,7 @@ __all__ = [
     "PassageRevisionOriginal",
     "ProjectCounter",
     "Request",
+    "RequestSuggestion",
     "Source",
     "Speaker",
     "Thread",

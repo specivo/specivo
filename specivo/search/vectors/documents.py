@@ -8,6 +8,7 @@ module names the vector tables.
 - :func:`entity_neighbours` ranks the nearest issues and pages of items for
   the suggested links: exactly while a project holds few vectors of a kind,
   through the model's HNSW index above the caller's threshold.
+- :func:`nearest_issues` ranks a project's issues by a vector from elsewhere (a client's request).
 - :func:`centred_to_root` (the context pack's similarity bonus), and the two
   rankings of the suggestion evaluation.
 """
@@ -20,12 +21,16 @@ from typing import Any
 from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import (
     ColumnElement,
+    Float,
     Integer,
     String,
+    and_,
     bindparam,
+    cast,
     delete,
     func,
     literal,
+    literal_column,
     or_,
     select,
     text,
@@ -39,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.constants import SIMILAR_LINKS_MAX_PEERS
 from specivo.core.sql_ids import id_in
 from specivo.core.vector_partitions import vector_cast
+from specivo.models.issue import Issue
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.vectors import ChunkEmbedding, EntityVector
 from specivo.search.vectors import (
@@ -303,6 +309,47 @@ async def _ranked_neighbours(
             bindparam("kind_type", type_=String, literal_execute=True),
         )
     return list(await session.execute(statement, params | targets))
+
+
+async def nearest_issues(
+    session: AsyncSession,
+    model_id: int,
+    project_id: int,
+    vector: str,
+    *where: ColumnElement[bool],
+    limit: int,
+    index_above: int,
+    ef_search: int | None = None,
+) -> list[tuple[Issue, float]]:
+    """The project's issues whose document vector is nearest to *vector* (a pgvector literal), best first.
+
+    With their cosine similarity. *where*: conditions over ``issues`` they must meet (what a reader may
+    see), part of the search itself: an issue left out neither shows nor takes a place. Ranked exactly
+    up to *index_above* issues, through the model's index above that, as :func:`entity_neighbours`.
+    """
+    model = literal(int(model_id), Integer, literal_execute=True)
+    here = (EntityVector.model_id == model, EntityVector.project_id == project_id, EntityVector.source_type == "issue")
+    count = int(await session.scalar(select(func.count()).select_from(EntityVector).where(*here)) or 0)
+    if not count:
+        return []
+    column, dims = "entity_vectors.vector", None
+    if count > index_above and await _prepare_neighbour_scan(
+        session, model_id, limit, [(project_id, "issue", count)], ef_search
+    ):
+        dims = int(await session.scalar(select(EmbeddingModel.dimensions).where(EmbeddingModel.id == model_id)) or 0)
+        column = vector_cast(column, dims)
+    distance = literal_column(f"({column})").op("<=>", return_type=Float())(
+        cast(literal(vector, String), HALFVEC(dims))
+    )
+    rows = await session.execute(
+        select(Issue, (1 - distance).label("score"))
+        .join(SearchSource, and_(SearchSource.source_type == "issue", SearchSource.entity_id == Issue.id))
+        .join(EntityVector, EntityVector.search_source_id == SearchSource.id)
+        .where(*here, *where)
+        .order_by(distance)
+        .limit(limit)
+    )
+    return [(issue, float(score)) for issue, score in rows.tuples()]
 
 
 async def _prepare_neighbour_scan(

@@ -13,7 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import KIND_CHAT, Conversation
 from specivo.conversations.models.request import ANSWERED, OPEN, Request
-from specivo.conversations.schemas.request import RequestConversationOut, RequestIssueRef, RequestOut
+from specivo.conversations.models.request_suggestion import SUGGESTION_ORIGINS, RequestSuggestion
+from specivo.conversations.schemas.request import RequestConversationOut, RequestIssueRef, RequestOut, SuggestionOut
+from specivo.conversations.services import request_suggestions
 from specivo.conversations.services.request_bursts import waits
 from specivo.conversations.services.speaker_names import names_of_speakers
 from specivo.core.sql_ids import id_in
@@ -139,15 +141,21 @@ class _Seen:
 class _People:
     assignees: Mapping[int, Any]
     actors: Mapping[int, Any]
+    #: Who accepted the suggestion a request was made from, by request id.
+    confirmed: Mapping[int, int]
 
 
 async def _people(session: AsyncSession, reader: User, project_id: int, requests: Collection[Request]) -> _People:
+    suggested = [r.id for r in requests if r.origin in SUGGESTION_ORIGINS]
+    confirmed = await request_suggestions.confirmed_by(session, suggested)
     actors = {uid for r in requests for uid in (r.dismissed_by_id, r.created_by_id, r.created_on_behalf_of_id)}
+    actors |= set(confirmed.values())
     assignees = {r.assignee_id for r in requests}
     people = ports.people()
     return _People(
         await people.people_out(session, reader, cast("set[int]", assignees - {None})),
         await people.actors_out(session, reader, project_id, cast("set[int]", actors - {None})),
+        confirmed,
     )
 
 
@@ -182,7 +190,41 @@ def _out(request: Request, chat: Conversation, seen: _Seen, people: _People, cli
         origin=request.origin,
         created_by=people.actors.get(request.created_by_id or 0),
         on_behalf_of=people.actors.get(request.created_on_behalf_of_id or 0),
+        confirmed_by=people.actors.get(people.confirmed.get(request.id, 0)),
         lock_version=request.lock_version,
         created_at=request.created_at,
         updated_at=request.updated_at,
     )
+
+
+async def suggestions_out(
+    session: AsyncSession, reader: User, chat: Conversation, suggestions: Sequence[RequestSuggestion]
+) -> list[SuggestionOut]:
+    """The suggestions as *reader*, who may open the chat, sees them."""
+    named = {
+        uid
+        for s in suggestions
+        for uid in (s.proposed_by_id, s.proposed_on_behalf_of_id, s.decided_by_id, s.decided_on_behalf_of_id)
+        if uid is not None
+    }
+    people = await ports.people().actors_out(session, reader, chat.project_id, named)
+    return [
+        SuggestionOut(
+            id=s.id,
+            kind=cast("Any", s.kind),
+            passage_numbers=s.passage_numbers,
+            request_id=s.request_id,
+            status=cast("Any", s.status),
+            origin=cast("Any", s.origin),
+            model=s.origin_detail if s.origin == "llm" else None,
+            proposed_by=people.get(s.proposed_by_id or 0),
+            on_behalf_of=people.get(s.proposed_on_behalf_of_id or 0),
+            autonomous=s.proposed_autonomous,
+            decided_by=people.get(s.decided_by_id or 0),
+            decided_on_behalf_of=people.get(s.decided_on_behalf_of_id or 0),
+            decided_channel=cast("Any", s.decided_channel),
+            decided_at=s.decided_at,
+            created_at=s.created_at,
+        )
+        for s in suggestions
+    ]

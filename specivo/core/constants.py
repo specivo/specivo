@@ -379,6 +379,17 @@ CONCEPT_EXTRACTION_MAX_SOURCE_FAILURES = 3
 # Wall-clock limit of one run (its lock lasts longer), and the pause between two manual runs of a project.
 CONCEPT_EXTRACTION_MAX_RUN_SECONDS = 5 * 3600
 CONCEPT_EXTRACTION_RUN_COOLDOWN_SECONDS = 600
+# Suggestions about requests in chats, with the project's own AI provider: how many of the latest messages one
+# run reads, how much of each and of all of them it sends, and the answer's size; the pause between two runs
+# somebody asks for in a chat, and how long after a message an automatic run starts (at most one in that time).
+REQUEST_SUGGESTION_MESSAGES = 100
+REQUEST_SUGGESTION_MESSAGE_CHARS = 1_000
+REQUEST_SUGGESTION_INPUT_CHARS = 20_000
+REQUEST_SUGGESTION_OUTPUT_TOKENS = 1_500
+REQUEST_SUGGESTION_COOLDOWN_SECONDS = 120
+REQUEST_SUGGESTION_AUTO_SECONDS = 300
+# An automatic run does not ask about the very same messages again for this long.
+REQUEST_SUGGESTION_SAME_SECONDS = 86_400
 
 # Celery tasks
 CELERY_MAX_RETRIES = 3
