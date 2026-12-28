@@ -1,4 +1,4 @@
-"""Render ``conversation`` notification rows: client requests of a chat that wait too long.
+"""Render ``conversation`` notification rows: client requests of a chat that wait too long or are the reader's.
 
 A row stores ids only. The chat's name and ref, the project and how many
 requests it is about are resolved when the row is read, and only when the
@@ -9,6 +9,7 @@ reader (an agent's person too) may open the chat now; otherwise the row is
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core import notification_templates as tpl
-from specivo.models.notification import Notification
+from specivo.models.notification import REQUEST_KEYS, Notification, NotificationReason
 from specivo.models.project import Project
 from specivo.models.user import User
 
@@ -36,9 +37,9 @@ async def complete(
         return views
     chats = await visible_chats(session, reader, rows)
     opened = [row for row in rows if row.conversation_id in chats]
-    waiting = await conversations.chat_reminders.still_told_of(session, {i for row in opened for i in requests_of(row)})
+    held = await still_held(session, opened)
     return [
-        view if row.conversation_id is None else _chat_view(view, row, chats.get(row.conversation_id), waiting)
+        view if row.conversation_id is None else _chat_view(view, row, chats.get(row.conversation_id), held)
         for view, row in zip(views, rows, strict=True)
     ]
 
@@ -54,19 +55,48 @@ async def visible_chats(session: AsyncSession, reader: User, rows: Sequence[Noti
     return {i: (chat, projects[chat.project_id]) for i, chat in chats.items() if chat.project_id in projects}
 
 
-def requests_of(row: Notification) -> list[int]:
-    return [i for i in (row.data or {}).get("requests") or [] if type(i) is int]
+async def still_held(session: AsyncSession, rows: Sequence[Notification]) -> conversations.chat_reminders.Held:
+    """What still holds of what *rows* say."""
+    ids = {i for row in rows for key in REQUEST_KEYS for i in _ids(row, key)}
+    return await conversations.chat_reminders.held(session, ids)
 
 
-def title_of(count: int) -> str:
-    return tpl.REQUESTS_OVERDUE.format(count=count) if count else str(tpl.REQUESTS_SETTLED)
+def _ids(row: Notification, key: str) -> set[int]:
+    return {i for i in (row.data or {}).get(key) or [] if type(i) is int}
+
+
+@dataclass(frozen=True, slots=True)
+class Counts:
+    """How many requests a row is about: overdue ones, and others assigned to its reader."""
+
+    overdue: int
+    assigned: int
+
+    def __bool__(self) -> bool:
+        return bool(self.overdue or self.assigned)
+
+    def title(self) -> str:
+        if not self:
+            return str(tpl.REQUESTS_SETTLED)
+        if not self.overdue:
+            return tpl.REQUESTS_ASSIGNED.format(count=self.assigned)
+        overdue = tpl.REQUESTS_OVERDUE.format(count=self.overdue)
+        if not self.assigned:
+            return overdue
+        return tpl.REQUESTS_ALSO_ASSIGNED.format(count=self.assigned, overdue=overdue)
+
+
+def counts_of(row: Notification, held: conversations.chat_reminders.Held) -> Counts:
+    overdue = held.reminded & _ids(row, "requests")
+    theirs = {i for i in _ids(row, "assigned") if held.assignees.get(i) == row.user_id}
+    return Counts(len(overdue), len(theirs - overdue))
 
 
 def _chat_view(
     view: NotificationView,
     row: Notification,
     found: tuple[conversations.Conversation, Project] | None,
-    waiting: set[int],
+    held: conversations.chat_reminders.Held,
 ) -> NotificationView:
     from specivo.services.notification_render import ProjectView, SubjectView
 
@@ -85,5 +115,9 @@ def _chat_view(
         url="",  # chats have no page yet
         type=CHAT_SUBJECT,
     )
-    view.title = title_of(len(waiting.intersection(requests_of(row))))
+    counts = counts_of(row, held)
+    view.title = counts.title()
+    if counts.assigned and not counts.overdue:  # why a row was written may be over, and this left of it
+        view.reason = NotificationReason.REQUEST_ASSIGNED.value
+        view.reason_label = str(tpl.REASON_LABELS[view.reason])
     return view

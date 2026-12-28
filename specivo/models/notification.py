@@ -25,6 +25,8 @@ merge target and the unread count index.
 * ``requests``: for a ``conversation`` row, the ids of the chat's requests it
   is about; one that waits no more leaves, and the last one takes the row
   to done (``chat_request_notifications.settle``);
+* ``assigned``: for a ``conversation`` row, those that were assigned to the
+  reader and still need something; they leave in the same way;
 * ``subject``: for a ``system`` row about something other than an issue or a
   meeting, ``{"type", "id"}`` (a recurring pattern whose authorship moved
   away from the reader); the row merges only with rows about the same one.
@@ -69,7 +71,7 @@ class NotificationKind(StrEnum):
     ISSUE_CHANGE = "issue_change"
     # A meeting the user takes part in was created, changed, or they were added to it.
     MEETING = "meeting"
-    # Client requests of a chat the user may open wait too long.
+    # Client requests of a chat the user may open: they wait too long, or were assigned to the user.
     CONVERSATION = "conversation"
     # Without an issue or a meeting: about nothing, or about a ``data["subject"]`` (a recurring
     # pattern taken over from the reader). The only kind that may have no project.
@@ -91,6 +93,8 @@ class NotificationReason(StrEnum):
     REQUEST_ESCALATED = "request_escalated"
     # Requests of a chat that are due: to the people responsible.
     REQUEST_OVERDUE = "request_overdue"
+    # Requests of a chat that somebody assigned to the user.
+    REQUEST_ASSIGNED = "request_assigned"
     # An instance alert every active administrator gets (incoming mail health).
     ADMINISTRATOR = "administrator"
 
@@ -109,6 +113,9 @@ KINDS: tuple[str, ...] = tuple(k.value for k in NotificationKind)
 #: Reasons, strongest first: a user who qualifies twice gets the first.
 REASONS: tuple[str, ...] = tuple(r.value for r in NotificationReason)
 CATEGORIES: tuple[str, ...] = tuple(c.value for c in NotificationCategory)
+
+#: ``data`` keys with ids of a chat's requests; merged rows keep those of both.
+REQUEST_KEYS: tuple[str, ...] = ("requests", "assigned")
 
 _KIND_CATEGORY: dict[str, NotificationCategory] = {
     NotificationKind.MENTION: NotificationCategory.DIRECT,
@@ -229,13 +236,12 @@ def merge_data(older: Mapping[str, Any] | None, newer: Mapping[str, Any] | None)
     newer = newer or {}
     events = [*(older.get("events") or []), *(newer.get("events") or [])]
     events.sort(key=lambda e: str(e.get("at") or ""))
-    actors: list[int] = []
-    for actor_id in [*(newer.get("actor_ids") or []), *(older.get("actor_ids") or [])]:
-        if actor_id is not None and actor_id not in actors:
-            actors.append(actor_id)
+    actor_ids = [*(newer.get("actor_ids") or []), *(older.get("actor_ids") or [])]
+    actors = list(dict.fromkeys(actor_id for actor_id in actor_ids if actor_id is not None))
     merged = {**older, **newer, "events": events[-MAX_EVENTS:], "actor_ids": actors[:MAX_ACTORS]}
-    if "requests" in merged:
-        merged["requests"] = sorted({*(older.get("requests") or []), *(newer.get("requests") or [])})
+    for key in REQUEST_KEYS:
+        if key in merged:
+            merged[key] = sorted({*(older.get(key) or []), *(newer.get(key) or [])})
     return merged
 
 

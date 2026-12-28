@@ -76,7 +76,7 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
         listable_user_ids=AsyncMock(side_effect=lambda _s, _viewers, ids: set(ids)),
     )
     journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), audit_source=AsyncMock(), changed=AsyncMock())
-    journal.reminders_over = AsyncMock()
+    journal.requests_over = AsyncMock()
     facts = MagicMock(
         facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}),
         request_rules=AsyncMock(return_value={_PROJECT: request_rules({})}),

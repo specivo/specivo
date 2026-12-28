@@ -484,8 +484,17 @@ class Journal(Protocol):
         """
         ...
 
-    async def reminders_over(self, session: AsyncSession, conversation_id: int, request_ids: Sequence[int]) -> None:
-        """These requests of a chat wait no more: what people were told about them is done."""
+    async def requests_over(
+        self, session: AsyncSession, conversation_id: int, reminders: Sequence[int], assignments: Sequence[int]
+    ) -> None:
+        """What people were told about requests of a chat is done: that *reminders* wait too long, and that
+        *assignments* are theirs."""
+        ...
+
+    async def request_assigned(
+        self, session: AsyncSession, conversation: ConversationRef, request_id: int, assignee_id: int, actor_id: int
+    ) -> None:
+        """Tell *assignee_id*, who may open the chat and whose account is locked, that a request is theirs now."""
         ...
 
     async def changed(

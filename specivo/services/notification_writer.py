@@ -127,6 +127,7 @@ REASON_RANK: dict[str, int] = {
             NotificationReason.WATCHING,
             NotificationReason.REQUEST_ESCALATED,
             NotificationReason.REQUEST_OVERDUE,
+            NotificationReason.REQUEST_ASSIGNED,
         )
     )
 }
@@ -176,9 +177,9 @@ class RowSpec:
     meeting_id: int | None = None
     #: What a ``system`` row is about, ``(type, id)``: kept as ``data["subject"]``.
     subject: tuple[str, int] | None = None
-    #: The chat of a ``conversation`` row, and the ids of its requests the row is about.
+    #: The chat of a ``conversation`` row, and the ids of its requests the row is about, by ``data`` key.
     conversation_id: int | None = None
-    request_ids: list[int] = field(default_factory=list)
+    requests: dict[str, list[int]] = field(default_factory=dict)
 
     @property
     def group_key(self) -> str:
@@ -651,9 +652,7 @@ def _row_data(row: RowSpec) -> dict[str, Any]:
         data[EMAIL_ONLY_KEY] = True
     if row.subject is not None:
         data["subject"] = {"type": row.subject[0], "id": row.subject[1]}
-    if row.request_ids:
-        data["requests"] = sorted(row.request_ids)
-    return data
+    return data | row.requests
 
 
 async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[WrittenRow]:

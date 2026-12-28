@@ -68,7 +68,7 @@ from specivo.core.sql_ids import id_in, id_not_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
-from specivo.models.notification import KINDS, MAX_ACTORS, MAX_EVENTS, Notification, merge_data
+from specivo.models.notification import KINDS, MAX_ACTORS, MAX_EVENTS, REQUEST_KEYS, Notification, merge_data
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
@@ -269,8 +269,8 @@ async def _visible_issue_rows(session: AsyncSession, reader: User) -> ColumnElem
 
 #: ``ON CONFLICT DO UPDATE`` value of ``data`` when an event merges into the unread row of its group:
 #: the incoming ``events`` appended (oldest first, the newest :data:`MAX_EVENTS` kept) and the
-#: incoming ``actor_ids`` put first (distinct, :data:`MAX_ACTORS` kept), and both rows' ``requests``, as
-#: ``merge_data`` does.
+#: incoming ``actor_ids`` put first (distinct, :data:`MAX_ACTORS` kept), and the ids both rows have
+#: under :data:`REQUEST_KEYS`, as ``merge_data`` does.
 UPSERT_MERGED_DATA = text(
     "notifications.data || jsonb_build_object("
     "'events', (SELECT coalesce(jsonb_agg(e ORDER BY ord), '[]'::jsonb) FROM ("
@@ -282,11 +282,13 @@ UPSERT_MERGED_DATA = text(
     "coalesce(excluded.data->'actor_ids', '[]'::jsonb) || coalesce(notifications.data->'actor_ids', '[]'::jsonb)"
     ") WITH ORDINALITY AS t(a, ord) WHERE a <> 'null'::jsonb GROUP BY a ORDER BY first_seen LIMIT :max_actors"
     ") AS distinct_actors))"
-    " || CASE WHEN jsonb_exists(excluded.data, 'requests') THEN jsonb_build_object("
-    "'requests', (SELECT jsonb_agg(DISTINCT r ORDER BY r) FROM jsonb_array_elements("
-    "coalesce(notifications.data->'requests', '[]'::jsonb) || (excluded.data->'requests')) AS t(r)))"
-    " ELSE '{}'::jsonb END"
-).bindparams(max_events=MAX_EVENTS, max_actors=MAX_ACTORS)
+    " || (SELECT coalesce(jsonb_object_agg(key, ids), '{}'::jsonb) FROM unnest(:request_keys) AS k(key), LATERAL ("
+    "SELECT jsonb_agg(DISTINCT r ORDER BY r) AS ids FROM jsonb_array_elements("
+    "coalesce(notifications.data->key, '[]'::jsonb) || (excluded.data->key)) AS t(r)"
+    ") AS both_rows WHERE jsonb_exists(excluded.data, key))"
+).bindparams(
+    bindparam("request_keys", list(REQUEST_KEYS), type_=ARRAY(Text)), max_events=MAX_EVENTS, max_actors=MAX_ACTORS
+)
 
 
 def _group_lock_name(user_id: int, key: str) -> str:
