@@ -93,6 +93,9 @@ async def test_the_cache_key_follows_the_options_and_name(db_session: AsyncSessi
 async def test_the_rrule_event_moves_sequence_and_stamp_with_its_first_day(
     db_session: AsyncSession, cw: CalendarWorld
 ) -> None:
+    # The stamp is the later of the last edit and the first day: a real edit time would win from 28 Dec 2026 on.
+    cw.pattern.updated_at = NOW
+    await db_session.commit()
     options = FeedOptions(frozenset({"recurring"}))
     key = uid("pattern", cw.pattern.id)
     read = []
