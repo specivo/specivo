@@ -18,7 +18,7 @@
   <div class="sp-chat-body">
     {% if r.reply %}
     {% if r.reply.number %}
-    <a class="sp-chat-reply" href="{{ r.reply.url | prefixed }}" data-sp-chat-reply-to="{{ r.reply.number }}" data-testid="message-reply"><span class="sp-chat-reply-who">{% trans name=r.reply.name %}In reply to %(name)s{% endtrans %}</span> <span>{{ r.reply.text }}</span></a>
+    <a class="sp-chat-reply" href="{{ r.reply.url | prefixed }}" data-sp-chat-reply-to="{{ r.reply.number }}"{% if r.reply.speaker_id %} data-sp-reply-speaker="{{ r.reply.speaker_id }}"{% endif %} data-testid="message-reply"><span class="sp-chat-reply-who">{% trans name=r.reply.name %}In reply to %(name)s{% endtrans %}</span> <span>{{ r.reply.text }}</span></a>
     {% else %}
     <p class="sp-chat-reply" data-testid="message-reply">{% trans %}In reply to a message that is not recorded{% endtrans %}</p>
     {% endif %}
@@ -43,7 +43,7 @@
       {% else %}<span class="sp-chat-mark" data-testid="message-mark" data-mark="{{ mark.code }}">{{ mark.label }}</span>{% endif %}
       {% endfor %}
       {% if r.thread_size > 1 and not ask.thread %}
-      <a class="sp-chat-chip" href="{{ chat_url | prefixed }}?thread={{ r.thread_id }}" data-testid="message-thread">{% trans count=r.thread_size %}Thread, {{ count }} message{% pluralize %}Thread, {{ count }} messages{% endtrans %}</a>
+      <a class="sp-chat-chip" href="{{ thread_url(r.thread_id) | prefixed }}" data-testid="message-thread">{% trans count=r.thread_size %}Thread, {{ count }} message{% pluralize %}Thread, {{ count }} messages{% endtrans %}</a>
       {% endif %}
       {% for link in r.links %}
       <a class="sp-chat-chip" href="{{ link.url | prefixed }}" title="{{ link.target_title }}" data-testid="message-link">{{ link.target_ref }}<span class="sp-visually-hidden">: {{ link.target_title }}</span></a>

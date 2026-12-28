@@ -4,21 +4,22 @@
 {% from "components/filter_combobox.html" import person_combobox %}
 {% set p = person %}
 {% set unmapped = not p.mapped_by and not p.is_bot %}
-{% set action = (chat_url | prefixed) ~ "people/" ~ p.id ~ "/" %}
-<li class="sp-chat-person sp-transcript-hue-{{ hue(p.id) }}{% if unmapped %} sp-speaker-row-unmapped{% endif %}" id="sp-chat-person-{{ p.id }}" tabindex="-1" data-testid="person-row" data-speaker="{{ p.id }}">
+{% set action = chat_url ~ "people/" ~ p.id ~ "/" %}
+<li class="sp-chat-person sp-transcript-hue-{{ hue(p.id) }}{% if unmapped %} sp-speaker-row-unmapped{% endif %}" id="sp-chat-person-{{ p.id }}" tabindex="-1"{% if error %} aria-describedby="sp-chat-person-{{ p.id }}-error"{% endif %} data-testid="person-row" data-speaker="{{ p.id }}">
   <div class="sp-chat-person-head">
     <span class="sp-chat-person-name" data-testid="person-name">{{ p.name }}</span>
     {% if p.is_bot %}<span class="sp-meeting-person-tag" data-testid="person-role">{% trans %}Bot{% endtrans %}</span>
     {% elif p.role == "staff" %}<span class="sp-meeting-badge sp-meeting-badge-scheduled" data-testid="person-role">{% trans %}Staff{% endtrans %}</span>
     {% else %}<span class="sp-meeting-badge sp-meeting-badge-held" data-testid="person-role">{% trans %}Client{% endtrans %}</span>{% endif %}
     {% if unmapped %}<span class="sp-meeting-badge sp-meeting-badge-unverified" data-testid="person-unmapped">{% trans %}Not mapped{% endtrans %}</span>{% endif %}
-    {% if p.do_not_record %}<span class="sp-meeting-badge sp-meeting-badge-restricted" data-testid="person-not-recorded" title="{{ _('What this account sends is not kept, as its owner asked') }}">{% trans %}Not recorded{% endtrans %}</span>{% endif %}
+    {% if p.do_not_record %}<span class="sp-meeting-badge sp-meeting-badge-restricted" data-testid="person-not-recorded">{% trans %}Not recorded{% endtrans %}</span>{% endif %}
   </div>
   <p class="sp-chat-person-facts">
     {% if p.name != p.label or p.username %}<span>{% trans %}In the chat:{% endtrans %} {{ p.label }}{% if p.username %} (@{{ p.username }}){% endif %}</span>{% endif %}
-    {% if p.last_passage_number %}<a href="{{ chat_url | prefixed }}?at={{ p.last_passage_number }}#p{{ p.last_passage_number }}">{% trans count=p.passage_count %}{{ count }} message{% pluralize %}{{ count }} messages{% endtrans %}<span class="sp-visually-hidden">, {% trans name=p.name %}the last one of %(name)s{% endtrans %}</span></a>
+    {% if p.last_passage_number %}<a href="{{ message_url(p.last_passage_number) | prefixed }}">{% trans count=p.passage_count %}{{ count }} message{% pluralize %}{{ count }} messages{% endtrans %}<span class="sp-visually-hidden">, {% trans name=p.name %}the last one of %(name)s{% endtrans %}</span></a>
     {% else %}<span>{% trans %}No messages{% endtrans %}</span>{% endif %}
     {% if p.left_at %}<span>{% trans when=p.left_at | localdt(user.timezone, 'yMMMd') %}Left on %(when)s{% endtrans %}</span>{% endif %}
+    {% if p.do_not_record %}<span>{% trans %}What this account sends is not kept, as its owner asked{% endtrans %}</span>{% endif %}
     <span data-testid="person-how">
       {%- if p.verified %}{% trans %}Confirmed the account{% endtrans %}
       {%- elif p.mapped_by == "auto" %}{% trans %}Matched automatically{% endtrans %}
@@ -30,7 +31,7 @@
   </p>
   {% if rights.manage and not p.is_bot %}
   {% if unmapped and p.suggestions %}
-  <form class="sp-chat-suggestions" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="closest li" hx-swap="outerHTML" data-testid="person-suggestions">
+  <form class="sp-chat-suggestions" method="post" action="{{ action | prefixed }}" hx-post="{{ action | prefixed }}" hx-target="closest li" hx-swap="outerHTML" role="group" aria-label="{% trans label=p.label %}Who is %(label)s{% endtrans %}" data-testid="person-suggestions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <span>{% trans %}Is it{% endtrans %}</span>
     {% for s in p.suggestions %}
@@ -40,7 +41,7 @@
   </form>
   {% endif %}
   {% if not p.verified and not p.ended_at %}
-  <form class="sp-speaker-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="closest li" hx-swap="outerHTML" data-testid="person-form">
+  <form class="sp-speaker-form" method="post" action="{{ action | prefixed }}" hx-post="{{ action | prefixed }}" hx-target="closest li" hx-swap="outerHTML" data-testid="person-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label class="sp-visually-hidden" for="sp-chat-person-{{ p.id }}-target">{% trans label=p.label %}Who is %(label)s{% endtrans %}</label>
     {{ person_combobox("target", "sp-chat-person-" ~ p.id ~ "-target", _("People"),
@@ -52,5 +53,5 @@
   </form>
   {% endif %}
   {% endif %}
-  {% if error %}<p class="form-error" role="alert" data-testid="person-error">{{ error }}</p>{% endif %}
+  <p class="form-error" id="sp-chat-person-{{ p.id }}-error" role="alert" data-sp-chat-failed data-message="{{ _('That did not work. Reload the page and try again.') }}"{% if error %} data-testid="person-error"{% else %} hidden{% endif %}>{{ error or "" }}</p>
 </li>

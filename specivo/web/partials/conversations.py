@@ -29,6 +29,7 @@ from specivo.conversations.schemas.source import ConnectCodeCreate
 from specivo.core.constants import MAX_DB_INT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
+from specivo.core.rate_limit import rate_limit
 from specivo.services import chat_pages
 from specivo.services.client_service import ClientService
 from specivo.services.conversation_lookup import find_chat, find_project
@@ -85,6 +86,8 @@ async def messages_partial(
     project, chat = await find_chat(db, project.key, number, user, request=request)
     page = OpenChat(request, db, user, project, chat)
     context = {**await page.base_context(), **await page.messages(ask)}
+    if context["lost"] is not None:
+        context |= {"rows": [], "older_query": "", "newer_query": "", "gone_beside": True}
     # It goes beside the messages that are there already, so it leads on in its own direction only.
     if ask.before is not None:
         context["newer_query"] = ""
@@ -198,6 +201,7 @@ async def connect_code(
     db: AsyncSession = DB_SESSION,
     access: str = Form("members", max_length=12),
     client_id: str = Form("", max_length=12),
+    _rl: None = Depends(rate_limit("chat_connect_code", max_requests=10, window_seconds=60)),
 ) -> Response:
     """Make a connect code and show it, this once."""
     project = await find_project(db, project.key, user, Permission.MANAGE_CONVERSATIONS, request=request)

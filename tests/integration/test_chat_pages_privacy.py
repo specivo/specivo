@@ -7,6 +7,8 @@ clients are not told by id either: a client's name shows only to a reader who se
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -178,3 +180,8 @@ async def test_the_dialog_names_only_bots_that_work_in_the_project(client: Async
     assert service.status_code == 201, service.text
     made = await submit(client, world, "author", "connect/", htmx=True, access="members")
     assert "Harbour bot" in made.text and "Quartz bot" not in made.text
+    code = re.search(r"/conversations/(connect/\d+/)", made.text)
+    assert code is not None and (await view(client, world, "author", code.group(1))).status_code == 204
+    for who in ("chats_only", "manager", "member", "issues_only", "outsider"):
+        answer = await view(client, world, who, code.group(1))
+        assert answer.status_code in (403, 404) and "Harbour" not in answer.text, who

@@ -8,6 +8,7 @@
 </li>
 {% endmacro %}
 {% if older_query %}{{ beside(older_query, "older", _("Older messages")) }}{% endif %}
+{% if gone_beside %}<li class="sp-chat-more" data-sp-chat-end data-testid="messages-gone">{% trans %}The messages here changed.{% endtrans %} <a href="{{ chat_url | prefixed }}">{% trans %}Load the chat again{% endtrans %}</a></li>{% endif %}
 {% for r in rows %}
 {% if r.day %}<li class="sp-chat-day" data-day="{{ r.day_iso }}" data-testid="chat-day"><h3>{{ r.day }}</h3></li>{% endif %}
 {% include "pages/conversations/_message.html" %}

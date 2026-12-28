@@ -56,6 +56,7 @@ class ReplyRef:
     name: str = ""
     text: str = ""
     url: str = ""
+    speaker_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +173,9 @@ class ChatPlace:
     def message_url(self, number: int) -> str:
         return chat_url(self.project_key, self.number, number)
 
+    def thread_url(self, thread_id: int) -> str:
+        return chat_url(self.project_key, self.number, thread=thread_id)
+
 
 def _reply(message: MessageOut, found: Messages, place: ChatPlace) -> ReplyRef | None:
     if not message.is_reply:
@@ -179,7 +183,7 @@ def _reply(message: MessageOut, found: Messages, place: ChatPlace) -> ReplyRef |
     target = found.window.answered.get(message.reply_to_number or 0)
     if target is None:
         return ReplyRef(None)
-    return ReplyRef(target.number, _name(target), _excerpt(target), place.message_url(target.number))
+    return ReplyRef(target.number, _name(target), _excerpt(target), place.message_url(target.number), target.speaker_id)
 
 
 def _same_turn(message: MessageOut, before: MessageOut, zone: tzinfo) -> bool:

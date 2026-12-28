@@ -149,9 +149,11 @@ class DaysPreview:
 
 
 async def preview_days(session: AsyncSession, conversation: Conversation, days: int | None) -> DaysPreview:
-    """What the next run deletes of the conversation when it is kept for *days*; nothing while a hold keeps it."""
-    if conversation.legal_hold:
-        return DaysPreview(None, 0)
+    """What a run deletes of the conversation when it is kept for *days*.
+
+    A legal hold does not change the answer: the messages go once it is lifted, and whoever may not know of the
+    hold must not learn of it here.
+    """
     current = await rules(session, {conversation.project_id})
     floor = current.floor(conversation.kind, conversation.project_id, days, datetime.now(UTC))
     if floor is None:

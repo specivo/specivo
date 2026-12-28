@@ -159,6 +159,7 @@ async def test_the_citation_check_knows_chats(client: AsyncClient, db_session: A
     inside = await check("participant")
     assert [r["visible"] for r in inside] == [True, True, False, False]
     assert inside[0]["url"] == chat_url_of_ref(chat.ref) and inside[0]["updated_at"] is not None
+    assert "?at=1#p1" in inside[1]["url"] and inside[1]["url"] == chat_url_of_ref(f"{chat.ref}#p1")
     for who in OUTSIDE:
         found = await check(who)
         assert not any(r["visible"] for r in found)

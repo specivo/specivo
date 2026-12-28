@@ -7,7 +7,7 @@
 <h2 class="sp-meeting-panel-title">{% if history_message %}{% trans number=history_message %}Changes to message %(number)s{% endtrans %}{% else %}{% trans %}History of the messages{% endtrans %}{% endif %}</h2>
 {% if history_message %}
 <p class="sp-chat-history-nav">
-  <a href="{{ chat_url | prefixed }}?at={{ history_message }}#p{{ history_message }}" data-testid="history-back">{% trans %}Back to the message{% endtrans %}</a>
+  <a href="{{ message_url(history_message) | prefixed }}" data-testid="history-back">{% trans %}Back to the message{% endtrans %}</a>
   <a href="{{ chat_url | prefixed }}?tab=history" data-testid="history-all">{% trans %}All changes{% endtrans %}</a>
 </p>
 {% endif %}
@@ -21,7 +21,7 @@
         {%- if rev.on_behalf_of %} <span class="sp-meeting-history-for">{% trans name=rev.on_behalf_of %}for %(name)s{% endtrans %}</span>{% endif -%}
       </span>
       <span>{{ actions.get(rev.action, rev.action) }}
-        {%- if rev.passage_number %} <a href="{{ chat_url | prefixed }}?at={{ rev.passage_number }}#p{{ rev.passage_number }}" aria-label="{% trans number=rev.passage_number %}Message %(number)s{% endtrans %}">#{{ rev.passage_number }}</a>{% endif %}
+        {%- if rev.passage_number %} <a href="{{ message_url(rev.passage_number) | prefixed }}" aria-label="{% trans number=rev.passage_number %}Message %(number)s{% endtrans %}">#{{ rev.passage_number }}</a>{% endif %}
         {%- if rev.redacted %} <span class="sp-meeting-person-tag" data-testid="history-hidden">{% trans %}Text hidden{% endtrans %}</span>{% endif %}
       </span>
       <time class="sp-meeting-history-when" datetime="{{ rev.created_at.isoformat() }}">{{ rev.created_at | localdt(user.timezone) }}</time>

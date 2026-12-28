@@ -165,6 +165,17 @@ async def change_member(
     await _chats.replace_members(session, chat, MembersReplace(members=listed, lock_version=lock_version), actor)
 
 
+async def member_choice(session: AsyncSession, project: Project, user_id: int) -> dict[str, object] | None:
+    """Somebody chosen for the chat, to show the choice again; None unless they are among the project's people."""
+    user = await session.get(User, user_id)
+    if user is None:
+        return None
+    found = await _projects.search_assignable_users(session, project, user.login, offset=0, limit=50, people_only=True)
+    if user.id not in {one.id for one in found}:
+        return None
+    return {"id": user.id, "name": user.display_name or user.login, "note": ""}
+
+
 async def member_choices(
     session: AsyncSession, project: Project, chat: conversations.Conversation, q: str, offset: int, limit: int
 ) -> list[User]:

@@ -18,7 +18,7 @@
     </div>
     <footer class="sp-import-footer"><button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-connect">{% trans %}Close{% endtrans %}</button></footer>
     {% else %}
-    <form method="post" action="{{ list_url }}connect/" hx-post="{{ list_url }}connect/" hx-target="#sp-connect-result" hx-swap="innerHTML"
+    <form method="post" action="{{ list_url | prefixed }}connect/" hx-post="{{ list_url | prefixed }}connect/" hx-target="#sp-connect-result" hx-swap="innerHTML"
           data-sp-connect-form data-testid="connect-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="sp-import-body">
@@ -30,11 +30,12 @@
           <label class="sp-meeting-choice"><input type="radio" name="access" value="project" data-testid="connect-access-project">
             <span>{% trans %}Everyone in the project{% endtrans %}<span class="form-hint">{% trans %}All who may see the project's chats{% endtrans %}</span></span></label>
         </fieldset>
-        {{ choice_field("client_id", "sp-connect-client", list_url ~ "clients/", "sp-connect-client-pick", none, {
+        {{ choice_field("client_id", "sp-connect-client", (list_url | prefixed) ~ "clients/", "sp-connect-client-pick", none, {
              "label": _("Client (optional)"), "list": _("Clients"), "placeholder": _("Search clients"),
              "chosen": _("Client:"), "cleared": _("Client cleared"), "clear": _("Clear the client")
            }, "connect-client") }}
       </div>
+      <p class="form-error sp-select-error" role="alert" data-sp-chat-failed data-message="{{ _('That did not work. Reload the page and try again.') }}" hidden></p>
       <footer class="sp-import-footer">
         <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-connect">{% trans %}Cancel{% endtrans %}</button>
         <button type="submit" class="sp-btn sp-btn-primary" data-testid="connect-submit">{% trans %}Get a code{% endtrans %}</button>

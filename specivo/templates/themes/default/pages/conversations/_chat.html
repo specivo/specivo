@@ -12,6 +12,9 @@
        "marked": _("Marked as a request."),
        "issueCreated": _("Issue %(ref)s created."),
        "redacted": _("Text hidden."),
+       "replyTo": _("In reply to %(name)s"),
+       "olderLoaded": _("Older messages loaded."),
+       "newerLoaded": _("Newer messages loaded."),
        "deleted": _("Message deleted."),
        "needTarget": _("Enter an issue key such as ACME-12, or a page as wiki:ACME/page-name."),
        "needText": _("This field is required."),
@@ -21,7 +24,7 @@
        "loadFailed": _("The messages could not be loaded. Try again.")
      } | tojson }}'>
 
-  <form method="get" action="{{ chat_url | prefixed }}" class="sp-form-row sp-transcript-search" role="search" data-testid="chat-search">
+  <form method="get" action="{{ chat_url | prefixed }}" class="sp-form-row sp-transcript-search" role="search" aria-label="{{ _('This chat') }}" data-testid="chat-search">
     {% if ask.thread %}<input type="hidden" name="thread" value="{{ ask.thread }}">{% endif %}
     <div class="sp-form-field sp-transcript-search-field">
       <label class="filter-label" for="sp-chat-search">{% if ask.thread %}{% trans %}Search this thread{% endtrans %}{% else %}{% trans %}Search this chat{% endtrans %}{% endif %}</label>
@@ -37,16 +40,17 @@
     {% if quote_copies and (quote_copies.issues or quote_copies.hidden_count) %}{{ copies_note(quote_copies) }}{% endif %}
   </div>
 
+  {% if rows %}<a class="sp-chat-skip" href="#sp-chat-after">{% trans %}Skip the messages{% endtrans %}</a>{% endif %}
   <h2 class="{% if whole %}sp-visually-hidden{% else %}sp-meeting-panel-title{% endif %}" id="sp-chat-heading">
     {%- if ask.q %}{% trans q=ask.q %}Messages with "%(q)s"{% endtrans %}{% elif ask.thread %}{% trans %}Thread{% endtrans %}{% else %}{% trans %}Messages{% endtrans %}{% endif -%}
   </h2>
   {% if rows %}
-  {% set from_start = older_query == "" and newer_query %}
-  <div class="sp-chat-scroll {{ 'sp-chat-scroll-start' if from_start else '' }}" id="sp-chat-scroll" role="region" aria-labelledby="sp-chat-heading" tabindex="0" data-testid="chat-scroll">
-    <ol class="sp-transcript-list sp-chat-list" data-sp-chat-list data-testid="chat-messages">
+  <div class="sp-chat-scroll {{ 'sp-chat-scroll-start' if from_start else '' }}" id="sp-chat-scroll" role="region" aria-label="{{ _('Messages of the chat') }}" tabindex="0" data-testid="chat-scroll">
+    <ol class="sp-transcript-list sp-chat-list" role="list" data-sp-chat-list data-testid="chat-messages">
       {% include "pages/conversations/_messages.html" %}
     </ol>
   </div>
+  <span id="sp-chat-after" tabindex="-1"></span>
   {% elif ask.q %}
   <p class="sp-meeting-none" data-testid="chat-no-match">{% trans %}No message has these words.{% endtrans %}</p>
   {% elif ask.thread %}

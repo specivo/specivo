@@ -41,7 +41,7 @@ from specivo.services import chat_pages, chat_quote_copies, client_access
 from specivo.services.conversation_lookup import find_chat, find_project
 from specivo.services.conversation_urls import chat_url, list_url
 from specivo.services.meeting_history import history_rows
-from specivo.services.permission_service import Permission
+from specivo.services.permission_service import Permission, check_permission
 from specivo.web.conversation_context import MessagesAsk, OpenChat
 from specivo.web.conversation_form import (
     SettingsForm,
@@ -56,6 +56,7 @@ from specivo.web.conversation_view import source_label
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.meeting_form import posted_id
 from specivo.web.pagination import LIST_PAGING, Paging
+from specivo.web.project_navigation import load_navigation_for_answer
 
 if TYPE_CHECKING:
     from specivo.conversations.schemas.conversation import ConversationOut
@@ -132,6 +133,7 @@ async def conversation_list(
         "pages/conversations/list.html",
         {
             **nav(user, project),
+            "list_url": list_url(project.key),
             "rows": rows,
             "total": total,
             "paging": paging,
@@ -225,6 +227,8 @@ async def _show(
     status_code: int = 200,
 ) -> Response:
     """The page with *tab* open; *more* is what the tab shows."""
+    if page.request.method == "POST":
+        await load_navigation_for_answer(page.request, page.db, page.user, page.project)
     context = {**await page.base_context(), **await page.facts(), **(more or {})}
     if tab == "settings":
         context |= await _settings(page, context["out"], form, preview)
@@ -299,8 +303,10 @@ async def _expires(page: OpenChat, form: SettingsForm, days: int | None) -> Any:
     """What a new number of days would delete, while the person has not confirmed it; None: nothing to ask."""
     current = page.chat.conversation_retention_days
     shorter = days is not None and (current is None or days < current)
-    if not shorter or form.confirmed_days == str(days):
+    if not shorter or posted_id(form.confirmed_days) == days:
         return None
+    if not await check_permission(page.user, page.project.id, Permission.DELETE_CONVERSATIONS, page.db, page.request):
+        return None  # the save refuses it
     preview = await conversations.retention.preview_days(page.db, page.chat, days)
     return preview if preview.messages else None
 
@@ -360,5 +366,8 @@ async def change_members(
 
     errors, status = await _save(page, write)
     if errors:
-        return await _show(page, "members", errors=errors, status_code=status)
+        chosen = await chat_pages.member_choice(db, page.project, user_id) if op == "add" else None
+        return await _show(
+            page, "members", {"member_choice": chosen, "member_role": role}, errors=errors, status_code=status
+        )
     return await _done(page, "members", {"add": "member_added", "remove": "member_removed"}.get(op, "member_changed"))

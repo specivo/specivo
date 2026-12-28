@@ -95,6 +95,20 @@ def test_read_and_scroll_to_older_messages(admin_page: Page, chat: ChatBot, key:
     tracker.assert_no_errors()
 
 
+def test_older_messages_by_keyboard_go_on_beside_the_link(admin_page: Page, chat: ChatBot, key: str) -> None:
+    page = ChatPage(admin_page)
+    page.open(key)
+    link = admin_page.get_by_test_id("messages-older")
+    link.focus()
+    admin_page.wait_for_timeout(400)
+    expect(page.messages).to_have_count(50)
+    expect(link).to_be_focused()
+    admin_page.keyboard.press("Enter")
+    expect(page.messages).to_have_count(100)
+    expect(page.message(81)).to_be_focused()
+    expect(admin_page.get_by_test_id("chat-message-status")).to_have_text("Older messages loaded.")
+
+
 def test_older_messages_without_javascript(browser, e2e_server: str, _admin_auth, chat: ChatBot, key: str) -> None:
     context = browser.new_context(
         base_url=e2e_server, java_script_enabled=False, viewport={"width": 1280, "height": 800}
@@ -167,9 +181,11 @@ def test_saying_who_somebody_is_renames_the_turns(admin_page: Page, chat: ChatBo
 def test_no_page_is_wider_than_the_screen(responsive_page: Page, viewport_size: dict, chat: ChatBot, key: str) -> None:
     tracker = ConsoleErrorTracker().attach(responsive_page)
     page = ChatPage(responsive_page)
-    ChatList(responsive_page).open(key)
-    for tab in ("", "?tab=people", "?tab=members", "?tab=history", "?tab=settings", "?q=Update", "?at=129"):
-        if tab is not None:
+    chats = ChatList(responsive_page)
+    for tab in (None, "", "?tab=people", "?tab=members", "?tab=history", "?tab=settings", "?q=Update", "?at=129"):
+        if tab is None:
+            chats.open(key)
+        else:
             page.open(key, query=tab)
         wide = responsive_page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         assert wide <= 0, (tab, viewport_size, wide)

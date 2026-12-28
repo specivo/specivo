@@ -73,34 +73,53 @@ function nameDaysOnce() {
     });
 }
 
+/** The message nearest to the link *more*: where the reader goes on after the link gave way to its messages. */
+function messageBeside(more, direction) {
+    let item = more;
+    do {
+        item = direction === 'older' ? item.nextElementSibling : item.previousElementSibling;
+    } while (item && !item.matches(MESSAGE));
+    return item;
+}
+
 function initWindows() {
     let anchor = null;
     let focusOn = null;
+    let direction = null;
+    let pressed = false;
+    // Moving the focus to the link scrolls it into view: that alone loads nothing, a press does.
+    state.list.addEventListener('htmx:beforeRequest', (event) => {
+        const more = event.target.closest('[data-sp-chat-more]');
+        if (!more) return;
+        const cause = event.detail.requestConfig && event.detail.requestConfig.triggeringEvent;
+        pressed = Boolean(cause && cause.type === 'click');
+        if (!pressed && more.contains(document.activeElement)) event.preventDefault();
+    });
     state.list.addEventListener('htmx:beforeSwap', (event) => {
         const more = event.target.closest('[data-sp-chat-more]');
         const xhr = event.detail.xhr;
         if (!more) return;
         // Signed out, or gone: the page of the link says so, not a fragment inside the list.
-        if (xhr.status >= 400 || !xhr.responseText.includes('data-message=')) {
+        if (xhr.status >= 400 || !/data-message=|data-sp-chat-end/.test(xhr.responseText)) {
             event.detail.shouldSwap = false;
             say(t('loadFailed'), true);
             return;
         }
         anchor = anchorInView();
-        const older = more.getAttribute('data-sp-chat-more') === 'older';
-        focusOn = more.contains(document.activeElement) ? (older ? more.nextElementSibling : more.previousElementSibling) : null;
+        direction = more.getAttribute('data-sp-chat-more');
+        focusOn = more.contains(document.activeElement) ? messageBeside(more, direction) : null;
     });
     state.list.addEventListener('htmx:afterSwap', () => {
+        if (!direction) return; // told once for every element that came in
         nameDaysOnce();
         if (anchor && anchor.item.isConnected) {
             state.scroll.scrollTop += anchor.item.getBoundingClientRect().top - anchor.top;
         }
-        if (focusOn) {
-            const target = focusOn.matches(MESSAGE) ? focusOn : state.list.querySelector(MESSAGE);
-            if (target) target.focus({ preventScroll: true });
-        }
+        if (focusOn) focusOn.focus({ preventScroll: true });
+        if (pressed) say(t(direction === 'older' ? 'olderLoaded' : 'newerLoaded'));
         anchor = null;
         focusOn = null;
+        direction = null;
     });
     // A request that never got an answer leaves its link, which works as a page.
     state.list.addEventListener('htmx:sendError', () => say(t('loadFailed'), true));
@@ -222,7 +241,10 @@ async function redraw(number) {
     if (!document.getElementById(`p${number}`)) return;
     let html = '';
     try {
-        const response = await fetch(`${state.box.getAttribute('data-messages')}?numbers=${numbers.join(',')}`, {
+        const asked = new URLSearchParams({ numbers: numbers.join(',') });
+        const shown = new URLSearchParams(window.location.search); // a thread or a search says more of a message
+        ['thread', 'q'].forEach((name) => { if (shown.get(name)) asked.set(name, shown.get(name)); });
+        const response = await fetch(`${state.box.getAttribute('data-messages')}?${asked}`, {
             credentials: 'same-origin', headers: { 'HX-Request': 'true' },
         });
         if (response.ok && !response.redirected) html = await response.text();
@@ -265,13 +287,25 @@ async function showCopies(copies) {
 // Actions and their dialogs
 // ---------------------------------------------------------------------------
 
+/** Add the element *id* to what describes *field*, or take it away. */
+function describe(field, id, add) {
+    const ids = (field.getAttribute('aria-describedby') || '').split(' ').filter((one) => one && one !== id);
+    if (add) ids.push(id);
+    if (ids.length) field.setAttribute('aria-describedby', ids.join(' '));
+    else field.removeAttribute('aria-describedby');
+}
+
 function showError(dialog, message, field = null) {
     const out = dialog.querySelector('[data-sp-chat-error]');
-    dialog.querySelectorAll('[aria-invalid="true"]').forEach((el) => el.removeAttribute('aria-invalid'));
+    dialog.querySelectorAll('[aria-invalid="true"]').forEach((el) => {
+        el.removeAttribute('aria-invalid');
+        describe(el, out.id, false);
+    });
     out.textContent = message || '';
     out.hidden = !message;
     if (!field) return;
     field.setAttribute('aria-invalid', 'true');
+    describe(field, out.id, true);
     field.focus();
 }
 
@@ -439,8 +473,41 @@ function initSpeakers() {
         document.querySelectorAll(`${MESSAGE}[data-speaker-id="${Number(id)}"] [data-sp-speaker-name]`).forEach((el) => {
             el.textContent = name;
         });
+        document.querySelectorAll(`[data-sp-reply-speaker="${Number(id)}"] .sp-chat-reply-who`).forEach((el) => {
+            el.textContent = t('replyTo', { name });
+        });
         const row = document.getElementById(`sp-chat-person-${Number(id)}`);
         if (row) requestAnimationFrame(() => (document.getElementById(row.id) || row).focus({ preventScroll: true }));
+    });
+}
+
+/** The htmx forms (a person, a connect code): what no answer of the server says is said beside the form. */
+function initFailures() {
+    const FORMS = '.sp-chat-person, [data-sp-connect]';
+    const fail = (el) => {
+        const out = el.querySelector('[data-sp-chat-failed]');
+        if (!out) return;
+        out.textContent = out.getAttribute('data-message');
+        out.hidden = false;
+    };
+    const failed = (event) => {
+        const box = event.target.closest(FORMS);
+        // The line that waits for the chat asks again by itself.
+        if (box && !event.target.closest('[data-sp-connect-result]')) fail(box);
+    };
+    document.body.addEventListener('htmx:responseError', failed);
+    document.body.addEventListener('htmx:sendError', failed);
+    document.body.addEventListener('htmx:beforeSwap', (event) => {
+        const box = event.target.closest(FORMS);
+        if (!box || !/<html/i.test(event.detail.xhr.responseText)) return;
+        event.detail.shouldSwap = false; // the sign-in page of a session that ended
+        const result = box.querySelector('[data-sp-connect-result]');
+        if (result) result.dispatchEvent(new CustomEvent('sp:chat-connect-again'));
+        fail(box);
+    });
+    document.body.addEventListener('htmx:afterSwap', (event) => {
+        const row = event.target.closest('.sp-chat-person[aria-describedby]');
+        if (row) row.focus();
     });
 }
 
@@ -478,13 +545,18 @@ function initConnect() {
         again();
         form.querySelector('input[name="access"]:checked').focus();
     });
-    dialog.addEventListener('close', again);
+    result.addEventListener('sp:chat-connect-again', again);
+    dialog.addEventListener('close', () => {
+        again();
+        form.querySelector('[data-sp-chat-failed]').hidden = true;
+    });
 }
 
 export function initConversation() {
     initCodes();
     initConnect();
     initSpeakers();
+    initFailures();
     state.box = document.querySelector('[data-sp-chat]');
     if (!state.box) return;
     try {

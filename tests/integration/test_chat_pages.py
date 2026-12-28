@@ -164,6 +164,10 @@ async def test_older_messages_are_a_plain_link_and_a_fragment(
     assert "<html" not in part and "before=21" in part and "after=70" not in part, "it joins what is there"
     newer = (await view(client, world, "author", "chat/1/messages/?after=20")).text
     assert "after=70" in newer and "before=21" not in newer
+    lost = (await view(client, world, "author", "chat/1/?before=400")).text
+    assert 'data-testid="chat-lost"' in lost and numbers(lost) == numbers(last), "a link to a message that expired"
+    end = (await view(client, world, "author", "chat/1/messages/?before=400")).text
+    assert 'data-testid="messages-gone"' in end and not numbers(end)
     around = numbers((await view(client, world, "author", "chat/1/?at=40")).text)
     assert 40 in around and len(around) <= 51
     assert numbers((await view(client, world, "author", "chat/1/messages/?numbers=3,5")).text) == [3, 5]
@@ -299,7 +303,9 @@ async def test_saying_who_somebody_is_answers_the_row_and_names_them(
     assert 'data-testid="person-error"' in bad.text and "hx-trigger" not in bad.headers
     found = await view(client, world, "author", "chat/1/people/choices/?q=dana")
     assert {"value": "n:dana", "label": "dana", "group": "new"} in found.json()
-    assert CLIENT not in (await view(client, world, "author", "chat/1/")).text.split("data-testid")[0]
+    page = (await view(client, world, "author", "chat/1/")).text
+    assert "In reply to Dana Wong (Harbour Ltd)" in item(page, 3) and f'data-sp-reply-speaker="{dana}"' in item(page, 3)
+    assert CLIENT not in page, "the platform's own id of the person"
 
 
 async def test_members_are_added_changed_and_removed_but_not_the_last_owner(
@@ -338,6 +344,22 @@ async def test_members_are_added_changed_and_removed_but_not_the_last_owner(
         client, world, "author", "chat/1/members/", op="add", user_id=world.user("member").id, lock_version=1
     )
     assert stale.status_code == 409 and 'data-testid="members-error"' in stale.text
+    outsider = world.user("outsider")
+    for chosen, kept in ((world.user("member"), True), (outsider, False)):
+        again = await submit(
+            client,
+            world,
+            "author",
+            "chat/1/members/",
+            op="add",
+            user_id=chosen.id,
+            role="owner",
+            lock_version=1,
+        )
+        [value] = re.findall(r'name="user_id" value="(\d*)" :value', again.text)
+        assert value == (str(chosen.id) if kept else ""), "what was chosen, unless they are not of the project"
+        assert '<option value="owner" selected>' in again.text
+        assert (outsider.display_name or outsider.login) not in again.text
 
 
 @pytest.mark.serial
@@ -363,9 +385,37 @@ async def test_a_shorter_time_is_saved_only_after_saying_what_goes(
     asked = await submit(client, world, "admin", "chat/1/settings/", **fields)
     assert asked.status_code == 200 and 'data-testid="settings-expires"' in asked.text
     assert (await chat_row(db_session, world, 1)).conversation_retention_days is None
-    saved = await submit(client, world, "admin", "chat/1/settings/", **fields, confirmed_days="3")
+    asked = await submit(client, world, "admin", "chat/1/settings/", **{**fields, "days": "03"}, confirmed_days="5")
+    assert 'data-testid="settings-expires"' in asked.text, "confirmed another time"
+    saved = await submit(client, world, "admin", "chat/1/settings/", **{**fields, "days": "03"}, confirmed_days="03")
     assert saved.status_code == 303
     assert (await chat_row(db_session, world, 1)).conversation_retention_days == 3
+
+
+@pytest.mark.serial
+async def test_a_legal_hold_does_not_show_in_the_answer_to_a_shorter_time(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await busy_chat(client, db_session, world)
+    row = await chat_row(db_session, world, 1)
+    row.access = "project"
+    await db_session.commit()
+    answers = {}
+    for held in (False, True):
+        row = await chat_row(db_session, world, 1)
+        row.legal_hold = held
+        await db_session.commit()
+        fields = {"title": row.title, "access": "project", "status": "active", "days": "3"}
+        for who in ("author", "deleter", "admin"):
+            answer = await submit(client, world, who, "chat/1/settings/", **fields, lock_version=row.lock_version)
+            shown = answer.status_code, 'data-testid="settings-expires"' in answer.text
+            answers[held, who] = shown
+            if who != "admin":
+                assert "legal hold" not in answer.text.lower(), (held, who)
+        assert ('data-testid="settings-held"' in answer.text) is held, "administrators are told"
+    for who in ("author", "deleter", "admin"):
+        assert answers[False, who] == answers[True, who], who
+    assert answers[True, "admin"] == (200, True)
 
 
 async def test_settings_show_what_was_wrong(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
@@ -379,9 +429,9 @@ async def test_settings_show_what_was_wrong(client: AsyncClient, db_session: Asy
         client, world, "author", "chat/1/settings/", **{**fields, "title": "New", "days": ""}, lock_version=99
     )
     assert stale.status_code == 409 and 'data-testid="settings-error-form"' in stale.text
-    assert "chat-tab-settings" not in (await view(client, world, "author", "chat/1/?tab=people")).text.replace(
-        'data-testid="chat-tab-settings"', ""
-    )
+    huge = await submit(client, world, "author", "chat/1/settings/", **{**fields, "days": "9" * 5000}, lock_version=1)
+    assert huge.status_code == 422 and 'data-testid="settings-error-days"' in huge.text
+    assert 'data-testid="sidebar-project-conversations"' in huge.text, "the answer is a whole page"
 
 
 async def test_a_legal_hold_is_for_who_manages_the_project(

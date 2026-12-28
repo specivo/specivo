@@ -701,6 +701,8 @@ async def _passages(session: AsyncSession, refs: list[ItemRef], items: dict[Item
         if (item.home, number) in times:
             current = ItemRef(item.ref.type, item.ref.project_key, item.ref.key, ref.anchor)
             url = f"{item.url}#p{number}" if item.url is not None else None
+            if ref.type == CONVERSATION:
+                url = chat_url(str(item.ref.project_key), int(item.ref.key), number)
             out[ref] = _Found(current, url, times[(item.home, number)], item.id, item.home)
     return out
 

@@ -72,6 +72,8 @@ class OpenChat:
         return {
             **nav(self.user, self.project),
             "chat_url": self.place.path,
+            "message_url": self.place.message_url,
+            "thread_url": self.place.thread_url,
             "chat_number": self.chat.number,
             "rights": await self.rights(),
             "hue": speaker_hue,
@@ -85,7 +87,8 @@ class OpenChat:
         return {
             "rows": rows,
             "ask": here,
-            "lost": ask.at if not found.window.found else None,
+            "lost": (ask.at or ask.before or ask.after) if not found.window.found else None,
+            "from_start": found.window.found and (ask.after is not None or not found.window.has_older),
             "older_query": here.query(before=rows[0].message.number) if rows and found.window.has_older else "",
             "newer_query": here.query(after=rows[-1].message.number) if rows and found.window.has_newer else "",
         }

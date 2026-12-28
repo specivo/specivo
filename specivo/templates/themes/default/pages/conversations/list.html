@@ -7,8 +7,6 @@
 
 {% block title %}{% trans %}Chats{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
-{% set list_url = base ~ "/projects/" ~ project.key ~ "/conversations/" %}
-
 {% macro connect_button() %}
 <button type="button" class="sp-btn sp-btn-primary" data-open-modal="sp-connect" data-testid="chat-connect">{% trans %}Connect a chat{% endtrans %}</button>
 {% endmacro %}
@@ -39,7 +37,7 @@
   {% else %}<p>{% trans %}You see here the chats you may open. People who manage the project's chats connect new ones and add members.{% endtrans %}</p>{% endif %}
 </div>
 {% else %}
-<form method="get" action="{{ list_url }}" class="sp-form-row sp-meeting-filters sp-chat-list-filters" data-testid="chat-filters">
+<form method="get" action="{{ list_url | prefixed }}" class="sp-form-row sp-meeting-filters sp-chat-list-filters" data-testid="chat-filters">
   <div class="sp-form-field">
     <label class="filter-label" for="sp-chat-q">{% trans %}Title{% endtrans %}</label>
     <input type="search" id="sp-chat-q" name="q" class="filter-input" maxlength="200" value="{{ filters.q or '' }}">
@@ -54,10 +52,10 @@
   </div>
   <div class="sp-form-field">
     <label class="filter-label" for="sp-chat-client">{% trans %}Client{% endtrans %}</label>
-    {{ filter_combobox("client", _("Client"), _("Any client"), list_url ~ "clients/", "choice", chip=client_chip, input_id="sp-chat-client") }}
+    {{ filter_combobox("client", _("Client"), _("Any client"), (list_url | prefixed) ~ "clients/", "choice", chip=client_chip, input_id="sp-chat-client") }}
   </div>
   <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button>
-  {% if filtered %}<a class="sp-meeting-clear" href="{{ list_url }}">{% trans %}Clear filters{% endtrans %}</a>{% endif %}
+  {% if filtered %}<a class="sp-meeting-clear" href="{{ list_url | prefixed }}">{% trans %}Clear filters{% endtrans %}</a>{% endif %}
 </form>
 
 {% if rows %}
@@ -66,7 +64,7 @@
   {% set chat = row.chat %}
   <li class="sp-chat-row" data-testid="chat-row" data-number="{{ chat.number }}">
     <div class="sp-meeting-row-main">
-      <a class="sp-meeting-row-title" href="{{ list_url }}chat/{{ chat.number }}/">{{ chat.title or _("Chat %(number)s") % {"number": chat.number} }}</a>
+      <a class="sp-meeting-row-title" href="{{ list_url | prefixed }}chat/{{ chat.number }}/">{{ chat.title or _("Chat %(number)s") % {"number": chat.number} }}</a>
       <div class="sp-meeting-row-meta">
         {% if chat.client %}<span class="sp-meeting-location" data-testid="chat-row-client">{{ chat.client.name }}</span>{% endif %}
         <span class="sp-meeting-location">{% if row.source %}{{ source_label(row.source.kind) }}{% else %}{% trans %}Kept by hand{% endtrans %}{% endif %}</span>
@@ -84,7 +82,7 @@
 {% elif not paging.past_end(total) %}
 <p class="sp-meeting-none" data-testid="chats-none">{% trans %}No chats match these filters.{% endtrans %}</p>
 {% endif %}
-{{ pagination(total, paging, "/projects/" ~ project.key ~ "/conversations/", query=filter_query) }}
+{{ pagination(total, paging, list_url, query=filter_query) }}
 {% endif %}
 
 {% if rights.manage %}{% include "pages/conversations/_connect.html" %}{% endif %}

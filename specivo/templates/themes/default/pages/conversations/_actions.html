@@ -94,8 +94,8 @@
       </fieldset>
       <div class="form-group">
         <label class="form-label" for="sp-chat-redact-text">{% trans %}Text of the message{% endtrans %}</label>
-        <textarea id="sp-chat-redact-text" name="text" class="form-input" rows="5" readonly data-testid="redact-text"></textarea>
-        <p class="form-hint" role="status" data-sp-chat-picked data-label="{{ _('Selected: %(words)s') }}">{% trans %}Select words with the mouse, or with Shift and the arrow keys.{% endtrans %}</p>
+        <textarea id="sp-chat-redact-text" name="text" class="form-input" rows="5" readonly aria-describedby="sp-chat-redact-hint" data-testid="redact-text"></textarea>
+        <p class="form-hint" id="sp-chat-redact-hint" data-sp-chat-picked data-label="{{ _('Selected: %(words)s') }}">{% trans %}Select words with the mouse, by a long press, or with Shift and the arrow keys.{% endtrans %}</p>
       </div>
     </div>
     {{ dialog_foot("sp-chat-redact", _("Hide text"), "danger") }}

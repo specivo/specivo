@@ -79,7 +79,7 @@ def settings_update(form: SettingsForm, chat: ConversationOut) -> tuple[Conversa
     if form.client_id != before.client_id:
         values["client_id"] = posted_id(form.client_id)
     if form.days != before.days:
-        values["conversation_retention_days"] = int(form.days) if form.days.isdecimal() else (form.days or None)
+        values["conversation_retention_days"] = form.days or None
     try:
         return ConversationUpdate(**values), {}
     except pydantic.ValidationError as exc:

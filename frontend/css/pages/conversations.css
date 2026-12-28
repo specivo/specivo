@@ -74,7 +74,6 @@ a.sp-chat-mark { text-decoration: underline; }
 .sp-chat-lead { max-width: 70ch; margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); line-height: 1.6; color: var(--sp-text-secondary); }
 .sp-chat-people { list-style: none; margin: 0 0 var(--sp-space-md); padding: 0; border-top: 1px solid var(--sp-border); }
 .sp-chat-person {
-  --sp-speaker: var(--sp-border-strong);
   padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border); border-left: 4px solid var(--sp-speaker);
 }
 .sp-chat-person.sp-speaker-row-unmapped { background: var(--sp-warning-subtle); }
@@ -111,7 +110,7 @@ a.sp-chat-mark { text-decoration: underline; }
 .sp-chat-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm); margin: var(--sp-space-sm) 0; }
 .sp-chat-code-text {
   min-width: 0; padding: var(--sp-space-sm) var(--sp-space-md); border: 1px solid var(--sp-border-strong); border-radius: var(--sp-border-radius);
-  background: var(--sp-bg-page); font-family: var(--sp-font-mono, monospace); font-size: var(--sp-font-size-md); overflow-wrap: anywhere; user-select: all;
+  background: var(--sp-bg-page); font-family: var(--sp-font-mono, monospace); font-size: var(--sp-font-size-md); color: var(--sp-text-primary); overflow-wrap: anywhere; user-select: all;
 }
 .sp-chat-waiting { margin: var(--sp-space-md) 0 0; font-weight: 600; }
 
@@ -131,8 +130,22 @@ a.sp-chat-mark { text-decoration: underline; }
 }
 
 .sp-chat-list-filters .filter-input { width: 16rem; max-width: 100%; }
-@media (max-width: 600px) {
+.sp-chat-list-filters .sp-meeting-clear, .sp-chat .sp-transcript-clear { align-self: flex-end; padding-bottom: var(--sp-space-sm); }
+@media (max-width: 640px) { /* the search stays on one line, unlike other stacked rows */
   .sp-chat-list-filters .filter-input { width: 100%; }
-  .sp-chat .sp-transcript-search { flex-flow: row wrap; align-items: flex-end; }
+  .sp-chat-list-filters .sp-meeting-clear, .sp-chat .sp-transcript-clear { align-self: flex-start; }
+  .sp-chat .sp-transcript-search { flex-flow: row wrap; }
+  .sp-chat .sp-transcript-search .sp-btn { align-self: flex-end; }
   .sp-chat .sp-transcript-search-field { flex: 1 1 10rem; }
+}
+
+/* Shown while it has the focus: past the messages to the facts and people. */
+.sp-chat-skip { position: absolute; left: -9999px; }
+.sp-chat-skip:focus { position: static; display: inline-block; margin-bottom: var(--sp-space-sm); }
+@media (pointer: coarse) {
+  .sp-chat .sp-passage-menu { gap: var(--sp-space-sm); }
+  .sp-chat .sp-passage-menu .sp-btn, .sp-chat-message .sp-passage-menu-toggle { min-width: 2.75rem; min-height: 2.75rem; }
+}
+@media (max-height: 500px) { /* zoomed far in, or a phone on its side: the page scrolls on past the messages */
+  .sp-chat-scroll { max-height: 80dvh; overscroll-behavior: auto; }
 }

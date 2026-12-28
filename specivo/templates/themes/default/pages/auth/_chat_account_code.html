@@ -1,5 +1,5 @@
 {# The one-time code that links a chat account (`link_code`), shown once. #}
-{% set command = "/link " ~ link_code.code %}
+{% set command %}/link {{ link_code.code }}{% endset %}
 <div data-testid="chat-account-code">
   <p>{% trans %}Send this to the bot from your chat account, in a private message:{% endtrans %}</p>
   <div class="sp-chat-code">

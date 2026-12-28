@@ -219,8 +219,6 @@ async def read_window(session: AsyncSession, conversation: Conversation, reader:
     pivot = ask.before or ask.after or ask.around
     start = await _place_of(session, conversation, pivot) if pivot is not None else None
     if start is None:
-        if ask.before or ask.after:
-            return MessageWindow([], found=False)
         rows, more = await _beside(session, conversation, ask, None, older=True)
         return await _window(session, conversation, reader, rows, has_older=more, found=pivot is None)
     if ask.before:
