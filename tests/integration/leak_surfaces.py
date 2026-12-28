@@ -115,6 +115,14 @@ SURFACES: tuple[Surface, ...] = (
         missing=True,
         soft_readers=("participant",),
     ),
+    Surface(
+        "meetings.legal_hold",
+        "api",
+        MN + "/legal-hold/",
+        shows=("lit:legal_hold",),
+        missing=True,
+        soft_readers=("participant", "agent_T", "autonomous"),
+    ),
     Surface("meetings.speech", "api", MN + "/speech/", shows=("lit:availability",)),
     Surface("meetings.media.stream", "api", M + "/{mn}/media/stream/", binary=True, missing=True),
     Surface("meetings.media.download", "api", M + "/{mn}/media/download/", binary=True, missing=True),
@@ -502,6 +510,7 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/conversation-sources/{}/chats/{}/cursor/"): SOURCE_REASON,
     ("GET", "/api/v1/projects/{project_key}/links/rebuild/status/"): "the same counts as links.stats, which is swept",
     ("GET", "/api/v1/admin/links/rebuild/status/"): "administrators only",
+    ("GET", "/api/v1/admin/conversations/retention/"): "administrators only; settings and counts, no titles or text",
     ("GET", "/api/v1/admin/meeting-media/reprobe/"): "administrators only; an instance-wide count, no meeting data",
     (
         "GET",

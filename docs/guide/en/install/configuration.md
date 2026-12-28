@@ -1790,12 +1790,17 @@ hold is on:
 - the chat or the meeting cannot be deleted, a transcript cannot be replaced, and nobody can delete a
   chat message here (409);
 - a message deleted in the chat app is only hidden, also when the source is set to `purge`:
-  administrators can still read it. Edits keep the old text in the history.
+  administrators can still read it. Edits keep the old text in the history;
+- the recording of a meeting stays, whatever its [own retention](#meeting-recordings) says, and nobody
+  can delete or replace it (409). You can still add a recording to a meeting that has none; one that
+  turns out to be unreadable is then kept too, and can only be downloaded;
+- the whole project cannot be deleted. The answer (409) names the conversations on hold in
+  `details.held` (the first 20) and counts them in `details.total`. A hold is cleared through its chat
+  or meeting, so if the project's module for them is off, turn it on first.
 
-A hold does not stop an administrator from deleting the whole project or purging hidden text, it does
-not stop edits of a transcript (the history keeps the old text), and it does not keep the recording of
-a meeting, which has its [own retention](#meeting-recordings). Other conversations of the same
-month expire as usual. After you clear the hold, the next run deletes what is past its time.
+A hold does not stop an administrator from purging hidden text, and it does not stop edits of a
+transcript. Other conversations of the same month expire as usual. After you clear the hold, the next
+runs delete the text and the recordings that are past their time.
 
 ### See what the next run deletes
 

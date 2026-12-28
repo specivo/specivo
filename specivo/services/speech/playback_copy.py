@@ -16,7 +16,8 @@ with the recording). The copy then goes through the upload's checks: its probe
 (ffprobe, in the media worker) is queued, so a copy that cannot be played is
 handled as an upload is and the original comes back. With
 ``speech.playback_copy`` = ``replace_original`` the original is deleted only
-once the copy probed fine (:func:`drop_replaced_original`, from the probe).
+once the copy probed fine (:func:`drop_replaced_original`, from the probe);
+while the meeting is under a legal hold it stays, then and afterwards.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from specivo.conversations import api as conversations
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
@@ -156,5 +158,7 @@ async def drop_replaced_original(session: AsyncSession, meeting: Meeting) -> boo
         .limit(1)
     )
     if job is None or (job.options or {}).get("playback_copy") != REPLACE_ORIGINAL:
+        return False
+    if await conversations.retention.held_among(session, [meeting.conversation_id]):
         return False
     return await remove_kept_original(session, meeting, None)

@@ -308,7 +308,8 @@ From here you typically branch out to:
 ## Deleting a project
 
 Instance administrators can permanently delete a project through
-`DELETE /api/v1/projects/<key>/`. Move or delete its subprojects first.
+`DELETE /api/v1/projects/<key>/`. Move or delete its subprojects first,
+and clear every [legal hold](../install/configuration.md#legal-hold) on its chats and meetings.
 The project disappears from its pages, lists and search when the request
 succeeds. The worker removes its data in batches and releases the key when
 the purge finishes. In **Admin → Projects**, **Projects being deleted**

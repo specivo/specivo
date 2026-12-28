@@ -507,6 +507,24 @@ WRITES: tuple[WriteCase, ...] = (
         note="nothing is verified yet: succeeds without a change",
     ),
     WriteCase("speaker.map", "PATCH", "/api/v1/projects/{}/meetings/{}/speakers/{}/", _speaker_request),
+    WriteCase(
+        "legal_hold.set",
+        "PUT",
+        "/api/v1/projects/{}/meetings/{}/legal-hold/",
+        _req("PUT", lambda cw: f"{_base(cw)}/legal-hold/"),
+        ok=(403,),
+        writes=False,
+        note="needs manage_project, which the agents do not have",
+    ),
+    WriteCase(
+        "legal_hold.clear",
+        "DELETE",
+        "/api/v1/projects/{}/meetings/{}/legal-hold/",
+        _req("DELETE", lambda cw: f"{_base(cw)}/legal-hold/"),
+        ok=(403,),
+        writes=False,
+        note="needs manage_project, which the agents do not have",
+    ),
     WriteCase("media.upload", "POST", "/api/v1/projects/{}/meetings/{}/media/", _media_upload),
     WriteCase(
         "media.delete", "DELETE", "/api/v1/projects/{}/meetings/{}/media/", _media_delete, depends=("media.upload",)
@@ -698,7 +716,8 @@ MISSING = 999_999
 #: meeting goes last.
 _ORDER = (
     "meeting.update", "meeting.participants", "meeting.link.create", "meeting.link.delete", "transcript.import",
-    "passage.edit", "speaker.map", "verify.set", "verify.clear", "media.upload", "media.delete",
+    "passage.edit", "speaker.map", "verify.set", "verify.clear", "legal_hold.set",
+    "legal_hold.clear", "media.upload", "media.delete",
     "speech.transcribe", "speech.convert", "speech.import",
     "finding.dismiss", "action_item.create", "action_item.update", "action_item.issue", "action_item.delete",
     "proposal.create", "proposal.accept", "proposal.reject", "decision.from_meeting",
@@ -709,12 +728,16 @@ _ORDER = (
 )  # fmt: skip
 WRITES = tuple(sorted(WRITES, key=lambda case: _ORDER.index(case.id)))
 
+HOLD_REASON = "a chat, not a meeting: who may set or clear a hold is in test_conversation_retention_api.py"
+
 #: Write routes of the area that are not meeting writes, or have no agent path, with the reason.
 EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
     ("PATCH", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
     ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
     ("PUT", "/api/v1/projects/{}/conversations/chat/{}/members/"): CHAT_REASON,
+    ("PUT", "/api/v1/projects/{}/conversations/chat/{}/legal-hold/"): HOLD_REASON,
+    ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/legal-hold/"): HOLD_REASON,
     ("POST", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/redact/"): CHAT_REASON,
     ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/"): CHAT_REASON,
     ("PATCH", "/api/v1/projects/{}/conversations/chat/{}/people/{}/"): PEOPLE_REASON,

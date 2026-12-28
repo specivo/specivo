@@ -86,6 +86,7 @@ async def request_purge(session: AsyncSession, project: Project, actor: User, re
     if await session.scalar(select(exists().where(Project.parent_id == locked.id))):
         raise ConflictError(f"Project '{locked.key}' has subprojects; delete or move them before deleting it")
     await _refuse_cross_project_roots(session, locked.id)
+    await conversations.retention.refuse_held_project(session, locked.id)
     locked.deleting_at = utcnow()
     await _disable_deliveries(session, locked.id)
     modules = await session.execute(delete(EnabledModule).where(EnabledModule.project_id == locked.id))

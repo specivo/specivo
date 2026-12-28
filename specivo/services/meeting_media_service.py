@@ -40,6 +40,11 @@ person) may not open is 404, as everywhere in the module
   started) longer ago than that, sets ``media_deleted_at`` with no user and
   writes ``meeting_media_expired``. A meeting with only a ``media_url`` has
   nothing to delete. Running it again finds nothing more.
+- **Legal hold** (``conversations.set_legal_hold``): the recording of a held
+  meeting stays. Deleting or replacing it is 409 ``conversation_on_hold``,
+  before the body of an upload is received too; a first recording may be
+  added. The retention passes the meeting by until the hold is cleared.
+  Setting a hold waits for the meeting's row lock, which every path here takes.
 
 Audit rows (``meeting_media_uploaded``, ``meeting_media_deleted``,
 ``meeting_media_download_only_inherited``) name the
@@ -64,6 +69,7 @@ from fastapi import Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.core.constants import MEETING_MEDIA_RETENTION_SETTING
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
@@ -110,6 +116,14 @@ async def _auto_transcribe(session: AsyncSession, meeting: Meeting, actor: User,
         await meeting_jobs.auto_transcribe(session, project, meeting, actor, request)
 
 
+async def refuse_replacing_held(session: AsyncSession, meeting: Meeting) -> None:
+    """409 when the meeting has a recording that a legal hold keeps."""
+    if meeting.media_attachment_id is None and meeting.media_original_attachment_id is None:
+        return
+    if await conversations.retention.held_among(session, [meeting.conversation_id]):
+        raise conversations.retention.on_hold()
+
+
 class MeetingMediaService:
     """See the module docstring."""
 
@@ -129,6 +143,7 @@ class MeetingMediaService:
         """
         await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
         meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor, request)
+        await refuse_replacing_held(session, meeting)
         await meeting_media_limits.check_stored(session, meeting, received.filesize, AttachmentService.upload_dir())
         # Before the previous file goes: the same bytes uploaded again to this meeting count too.
         crashed = await meeting_media_probe.crashed_copy(session, received.sha256)
@@ -192,6 +207,7 @@ class MeetingMediaService:
         await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
         if meeting.media_attachment_id is None and meeting.media_original_attachment_id is None:
             raise NotFoundError(_("This meeting has no recording"))
+        await refuse_replacing_held(session, meeting)
         await remove_media_file(session, meeting, actor)
         mark_deleted(meeting, actor)
         await session.flush()
@@ -214,18 +230,22 @@ class MeetingMediaService:
             days = retention_days(settings)
             if days == 0:
                 continue
-            held = func.coalesce(Meeting.ends_at, Meeting.starts_at)
+            took_place = func.coalesce(Meeting.ends_at, Meeting.starts_at)
             due = await session.execute(
                 select(Meeting)
                 .where(
                     Meeting.project_id == project_id,
                     or_(Meeting.media_attachment_id.is_not(None), Meeting.media_original_attachment_id.is_not(None)),
-                    held < now - timedelta(days=days),
+                    took_place < now - timedelta(days=days),
                 )
                 .order_by(Meeting.id)
                 .with_for_update(skip_locked=True)
             )
-            for meeting in due.scalars().all():
+            meetings = due.scalars().all()
+            kept = await conversations.retention.held_among(session, [m.conversation_id for m in meetings])
+            for meeting in meetings:
+                if meeting.conversation_id in kept:
+                    continue
                 await remove_media_file(session, meeting, None)
                 mark_deleted(meeting, None)
                 await session.flush()

@@ -321,7 +321,8 @@ uploaded and never transcribes it on its own. An upload that turns out not to be
 unreadable file, or a video without audio) is deleted at once, and the meeting says the recording was
 deleted. A project setting can delete recordings a set number of days after the meeting
 (`meeting_media_retention_days` in the project REST API; 0, the default, keeps them); the transcript
-always stays.
+always stays. While a meeting is on [legal hold](../install/configuration.md#legal-hold), its recording
+cannot be deleted or replaced.
 
 ![The Recording section of a meeting](../../assets/img/meeting-recording.webp)
 
@@ -375,7 +376,8 @@ opted in, people who manage meetings can send a meeting's recording to the servi
   new passages after it. A waiting transcript is dropped after seven days.
 - **convert** makes a playback copy (WAV) that every browser plays. The copy becomes the meeting's
   recording and the original is kept; with the project's setting `replace_original` the original is
-  deleted once the copy has been checked. Deleting the recording deletes both. A recording that
+  deleted once the copy has been checked, unless the meeting is on legal hold then. Deleting the
+  recording deletes both. A recording that
   already is a copy is not converted again (`already_converted`).
 
 On the meeting page the details panel has a **Speech service** part. Everyone who may open the
