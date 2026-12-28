@@ -550,6 +550,11 @@ A request refused because the caller may not open the meeting, or the meeting ha
 writes neither event. An agent refused only because the person it works for may not open the
 meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
 
+A meeting write refused only because the person an agent works for cannot view the meeting
+also records a throttled `on_behalf_of_refused` event. This covers the case where the person
+lacks `view_meetings` in the project. The row carries the project, the requested permission,
+and the actor, API key and person IDs. The meeting and its contents stay private.
+
 While the cache server (Valkey) is unreachable, Specivo cannot tell repeated requests apart across
 its workers. Each worker then keeps the hour of `meeting_media_played` itself: at most one row per
 worker, account, API key, recording, address and hour, and never none. Download rows follow the
@@ -581,6 +586,10 @@ The rows name the client by its id only, never by name, and never hold its notes
 | `conversation_deleted` | whoever deleted the chat | `kind`, `number`, `access`, `status` |
 | `conversation_passage_redacted` | the person who hid a message or a part of one, or the service account whose chat deleted a message that is hidden here | `number`, `passage_number`, `redaction_id`, `revision_id`, `whole`, `history_only`, `hidden_revisions` (a count), and `reason` (`source_deleted`) when the chat deleted it |
 | `conversation_passage_deleted` | the person or agent who deleted a message, or the service account whose chat deleted some | `number`, `numbers` (the messages), `mode` (`purge`: the text is gone; `hide`: administrators can still read it), `origin` (`person` or `source`); for a source also `source_id` |
+| `conversation_request_dismissed` | the person or agent who said that a [client's request](../integrations/client-requests.md) needs nothing | `kind`, `number`, `request_id` |
+| `conversation_request_reopened` | the person or agent who opened it again | the same |
+| `conversation_request_reminded` | nobody: a scheduled task told people that requests wait too long | `autonomous`, `requests` (the new level of each request, 1 or 2, by its id), `notified` (how many people were told) |
+| `conversation_request_issue_created` | the person or agent who created an issue from it | the same, and `issue_id` |
 | `conversation_source_created` | the administrator who added a [chat source](../integrations/chat-sources.md) | `kind`, `status`, `service_account_id`, `settings` |
 | `conversation_source_updated` | the administrator who changed one | the same, and `changed` (the names of the fields) |
 | `conversation_source_paused` | the administrator who paused one | the same as an update |

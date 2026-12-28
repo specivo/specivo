@@ -36,7 +36,6 @@ from specivo.conversations.schemas.conversation import (
     ConversationUpdate,
     MembersReplace,
     MessageOut,
-    MessageRedactOut,
 )
 from specivo.conversations.schemas.source import ConnectCodeCreate, ConnectCodeOut
 from specivo.conversations.schemas.transcript_review import PassageRedactIn, PassageRedactionOut, PassageRevisionOut
@@ -44,7 +43,10 @@ from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.security import get_current_user
 from specivo.models.user import User
+from specivo.schemas.chat_request import ChatMessageDeleteOut, ChatMessageRedactOut
 from specivo.schemas.common import PaginatedResponse
+from specivo.schemas.passage_link import QuoteCopiesOut
+from specivo.services import chat_quote_copies
 from specivo.services.conversation_lookup import find_chat, find_project
 from specivo.services.meeting_service import date_bounds, parse_when
 from specivo.services.permission_service import Permission
@@ -304,7 +306,7 @@ async def list_revisions(
     return PaginatedResponse[PassageRevisionOut](total_count=total, offset=offset, limit=limit, items=items)
 
 
-@router.post(f"{_CHAT}/passages/{{passage_number}}/redact/", response_model=MessageRedactOut)
+@router.post(f"{_CHAT}/passages/{{passage_number}}/redact/", response_model=ChatMessageRedactOut)
 async def redact_message(
     project_key: str,
     number: int,
@@ -314,17 +316,21 @@ async def redact_message(
     data: PassageRedactIn | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> MessageRedactOut:
-    """Hide a span of a message (``start``, ``end``), or all of it, and its history from all but administrators."""
+) -> ChatMessageRedactOut:
+    """Hide a span of a message (``start``, ``end``), or all of it, and its history from all but administrators.
+
+    ``quote_copies``: the issues that still hold a copy of the message, those the caller may see by name,
+    the others as a count.
+    """
     response.headers["Cache-Control"] = _NO_STORE
     # The service refuses any API key after this check, so a probe of a hidden chat is audited.
     _project, chat = await find_chat(
         db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
     )
-    return await conversations.redact_message(db, chat, passage_number, data or PassageRedactIn(), current_user)
+    return await chat_quote_copies.redact(db, chat, passage_number, data or PassageRedactIn(), current_user)
 
 
-@router.delete(f"{_CHAT}/passages/{{passage_number}}/", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(f"{_CHAT}/passages/{{passage_number}}/", response_model=ChatMessageDeleteOut)
 async def delete_message(
     project_key: str,
     number: int,
@@ -332,17 +338,35 @@ async def delete_message(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> Response:
+) -> ChatMessageDeleteOut:
     """Delete a message for good, with its history and attachments, also from administrators.
 
     A message with hidden text only by an administrator signed in in a browser, as for purging a redaction.
     Its number stays and reads ``[deleted]``; the source cannot bring it back. Deleting it again changes nothing.
+    ``quote_copies``: the issues that still hold a copy of it, as for a redaction.
     """
     _project, chat = await find_chat(
         db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
     )
-    await conversations.delete_message(db, chat, passage_number, current_user)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return await chat_quote_copies.delete(db, chat, passage_number, current_user)
+
+
+@router.get(f"{_CHAT}/quote-copies/", response_model=QuoteCopiesOut)
+async def list_quote_copies(
+    project_key: str,
+    number: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> QuoteCopiesOut:
+    """The issues that still hold a copy of messages hidden or deleted in the chat, also at its source.
+
+    For those who manage the chat (403); issues the caller may not see are only counted.
+    """
+    _project, chat = await find_chat(
+        db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
+    )
+    return await chat_quote_copies.copies_of_hidden(db, chat, current_user)
 
 
 @router.get(f"{_CHAT}/redactions/", response_model=PaginatedResponse[PassageRedactionOut])

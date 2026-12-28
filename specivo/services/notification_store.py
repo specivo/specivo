@@ -68,7 +68,7 @@ from specivo.core.sql_ids import id_in, id_not_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
-from specivo.models.notification import KINDS, MAX_ACTORS, MAX_EVENTS, Notification, merge_data
+from specivo.models.notification import KINDS, MAX_ACTORS, MAX_EVENTS, REQUEST_KEYS, Notification, merge_data
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
@@ -119,7 +119,7 @@ def inbox_clause(user_id: int) -> ColumnElement[bool]:
 
 
 async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
-    """:func:`inbox_clause`, narrowed to the rows about meetings the reader may open now.
+    """:func:`inbox_clause`, narrowed to the rows about meetings and chats the reader may open now.
 
     A row about a meeting is written for its readers, but a reader may lose
     the meeting later: taken out of it, out of the project, or a role taken
@@ -135,7 +135,9 @@ async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElem
 
     The narrowing is built once per session and principal (kept in
     ``session.info``), so a list with its counts, or a change with the new
-    unread count, pays for the meetings rule once.
+    unread count, pays for the meetings rule once. The chats are in another
+    schema, which no join reaches: their ids are read first, each time
+    (:func:`_visible_chat_rows`).
     """
     clause = inbox_clause(user_id)
     principal = acting_principal.principal_for(user_id)
@@ -145,7 +147,29 @@ async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElem
     if narrowed is None:
         narrowed = await _reader_rows(session, user_id, principal)
         cache[(user_id, principal)] = narrowed
-    return and_(clause, narrowed)
+    return and_(clause, narrowed, await _visible_chat_rows(session, user_id))
+
+
+async def _visible_chat_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
+    """Rows about no chat, or about one the reader may open by the conversations read rule (rule 5 included)."""
+    named = await session.scalars(
+        select(Notification.conversation_id)
+        .where(Notification.user_id == user_id, Notification.conversation_id.is_not(None))
+        .distinct()
+    )
+    about_none = Notification.conversation_id.is_(None)
+    opened = await _openable_chats(session, user_id, {i for i in named if i is not None})
+    return or_(about_none, id_in(Notification.conversation_id, opened)) if opened else about_none
+
+
+async def _openable_chats(session: AsyncSession, user_id: int, conversation_ids: set[int]) -> set[int]:
+    """The chats among *conversation_ids* the reader may open now (no query when there are none)."""
+    if not conversation_ids:
+        return set()
+    from specivo.conversations import api as conversations
+
+    reader = await session.get(User, user_id)
+    return set() if reader is None else await conversations.visible_conversation_ids(session, reader, conversation_ids)
 
 
 async def _reader_rows(
@@ -245,7 +269,8 @@ async def _visible_issue_rows(session: AsyncSession, reader: User) -> ColumnElem
 
 #: ``ON CONFLICT DO UPDATE`` value of ``data`` when an event merges into the unread row of its group:
 #: the incoming ``events`` appended (oldest first, the newest :data:`MAX_EVENTS` kept) and the
-#: incoming ``actor_ids`` put first (distinct, :data:`MAX_ACTORS` kept), as ``merge_data`` does.
+#: incoming ``actor_ids`` put first (distinct, :data:`MAX_ACTORS` kept), and the ids both rows have
+#: under :data:`REQUEST_KEYS`, as ``merge_data`` does.
 UPSERT_MERGED_DATA = text(
     "notifications.data || jsonb_build_object("
     "'events', (SELECT coalesce(jsonb_agg(e ORDER BY ord), '[]'::jsonb) FROM ("
@@ -257,7 +282,13 @@ UPSERT_MERGED_DATA = text(
     "coalesce(excluded.data->'actor_ids', '[]'::jsonb) || coalesce(notifications.data->'actor_ids', '[]'::jsonb)"
     ") WITH ORDINALITY AS t(a, ord) WHERE a <> 'null'::jsonb GROUP BY a ORDER BY first_seen LIMIT :max_actors"
     ") AS distinct_actors))"
-).bindparams(max_events=MAX_EVENTS, max_actors=MAX_ACTORS)
+    " || (SELECT coalesce(jsonb_object_agg(key, ids), '{}'::jsonb) FROM unnest(:request_keys) AS k(key), LATERAL ("
+    "SELECT jsonb_agg(DISTINCT r ORDER BY r) AS ids FROM jsonb_array_elements("
+    "coalesce(notifications.data->key, '[]'::jsonb) || (excluded.data->key)) AS t(r)"
+    ") AS both_rows WHERE jsonb_exists(excluded.data, key))"
+).bindparams(
+    bindparam("request_keys", list(REQUEST_KEYS), type_=ARRAY(Text)), max_events=MAX_EVENTS, max_actors=MAX_ACTORS
+)
 
 
 def _group_lock_name(user_id: int, key: str) -> str:
@@ -461,22 +492,26 @@ class NotificationStore:
     async def counts(self, session: AsyncSession, user_id: int, project_ids: tuple[int, ...] | None = None) -> Counts:
         """Unread rows in total and per kind; only of *project_ids* when given.
 
-        One query, grouped by kind and meeting, for a reader acting for themselves: the meetings rule
-        (:func:`reader_inbox_clause`) is then applied to the meetings found, so a reader with no unread row
-        about a meeting (the usual case, on every page's bell) pays nothing for it. An agent acting for a
+        One query, grouped by kind and subject, for a reader acting for themselves: the rules of meetings and
+        chats (:func:`reader_inbox_clause`) are then applied to those found, so a reader with no unread row
+        about one (the usual case, on every page's bell) pays nothing for them. An agent acting for a
         person counts with its narrowed clause.
         """
-        stmt = select(Notification.kind, Notification.meeting_id, func.count()).where(_UNREAD)
+        about = (Notification.kind, Notification.meeting_id, Notification.conversation_id)
+        stmt = select(*about, func.count()).where(_UNREAD)
         if project_ids is not None:
             stmt = stmt.where(Notification.project_id.in_(project_ids))
         by_agent = _by_agent(user_id)
         inbox = await reader_inbox_clause(session, user_id) if by_agent else inbox_clause(user_id)
-        rows = (await session.execute(stmt.where(inbox).group_by(Notification.kind, Notification.meeting_id))).all()
-        meetings = {meeting_id for _kind, meeting_id, _count in rows if meeting_id is not None}
-        opened = meetings if by_agent else await _openable(session, user_id, meetings)
+        rows = (await session.execute(stmt.where(inbox).group_by(*about))).all()
+        meetings = {meeting_id for _kind, meeting_id, _chat, _count in rows if meeting_id is not None}
+        chats = {chat_id for _kind, _meeting, chat_id, _count in rows if chat_id is not None}
+        if not by_agent:
+            meetings = await _openable(session, user_id, meetings)
+            chats = await _openable_chats(session, user_id, chats)
         by_kind = dict.fromkeys(KINDS, 0)
-        for kind, meeting_id, count in rows:
-            if meeting_id is None or meeting_id in opened:
+        for kind, meeting_id, chat_id, count in rows:
+            if (meeting_id is None or meeting_id in meetings) and (chat_id is None or chat_id in chats):
                 by_kind[kind] = by_kind.get(kind, 0) + int(count)
         return Counts(sum(by_kind.values()), by_kind)
 
@@ -553,7 +588,7 @@ class NotificationStore:
             "read",
             [Notification.issue_id == issue_id, _UNREAD],
             {"read_at": utcnow()},
-            about_meetings=False,
+            about_an_issue=True,
         )
 
     # ------------------------------------------------------------------
@@ -568,15 +603,14 @@ class NotificationStore:
         where: Sequence[ColumnElement[bool]],
         values: dict[str, Any],
         *,
-        about_meetings: bool = True,
+        about_an_issue: bool = False,
     ) -> int:
         """Apply *values* to the reader's rows matching *where*; the changed rows' count.
 
-        ``about_meetings=False`` when *where* can match no row about a meeting (an issue's rows: a row has one
-        subject, ``ck_notifications_one_subject``), so a reader acting for themselves skips the meetings rule.
+        ``about_an_issue`` when *where* matches only an issue's rows, never one about a meeting or a chat (a
+        row has one subject, ``ck_notifications_one_subject``): a reader acting for themselves skips their rules.
         """
-        by_agent = _by_agent(user_id)
-        narrowed = about_meetings or by_agent
+        narrowed = not about_an_issue or _by_agent(user_id)
         inbox = await reader_inbox_clause(session, user_id) if narrowed else inbox_clause(user_id)
         stmt = (
             update(Notification)

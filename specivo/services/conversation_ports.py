@@ -1,6 +1,6 @@
 """Core's side of the conversations boundary: the ports, implemented and registered, and the hooks core fills in.
 
-:mod:`specivo.conversations` asks core everything through six ports
+:mod:`specivo.conversations` asks core everything through seven ports
 (:mod:`specivo.conversations.ports`); this module answers them from core's
 services and models and registers them with :func:`install`, which runs on
 import. The web app imports it at start-up; any other entry point (a worker,
@@ -20,11 +20,12 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
 - :class:`CorePeople`: display names as a reader may list them (who did
   something in a project only to readers inside it), the
   candidates of speaker matching, and the external participant directory.
-- :class:`CoreTargets`: issue and wiki page visibility and edit rights.
-- :class:`CoreProjectFacts`: key and search language of projects (no per-project
-  time zone or working hours exist yet: ``None``, the instance default), and
-  who the recording notice names.
+- :class:`CoreTargets`: issue and wiki page visibility, edit rights and display.
+- :class:`CoreProjectFacts`: key, search language and state of projects, their
+  rules for requests with their working hours, and who the recording notice names.
 - :class:`CoreClients`: the clients of a project (``specivo.services.client_access``).
+- :class:`~specivo.services.conversation_embeddings.CoreEmbeddingModels`: the
+  queue of search chunks to embed.
 - :class:`~specivo.services.conversation_journal.CoreJournal`: audit rows and
   live events of chats.
 """
@@ -32,20 +33,21 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import replace
 from typing import Any
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import NotFoundError
+from specivo.core.sql_ids import id_in
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
+from specivo.models.issue import Issue
 from specivo.models.meeting import MODULE_MEETINGS, ExternalParticipant
 from specivo.models.member import Member
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.schemas.meeting import ClientRefOut, ExternalParticipantOut, ParticipantUserOut
@@ -58,7 +60,9 @@ from specivo.services import (
 )
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope, is_global_admin
+from specivo.services.conversation_embeddings import CoreEmbeddingModels
 from specivo.services.conversation_journal import CoreJournal
+from specivo.services.conversation_request_settings import instance_timezone, request_rules
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
     ExternalParticipantService,
@@ -66,7 +70,7 @@ from specivo.services.external_participant_service import (
     lock_guest_changes,
     visible_clause,
 )
-from specivo.services.meeting_link_service import target_project, visible_items
+from specivo.services.meeting_link_service import describe_items, target_project, visible_items
 from specivo.services.permission_service import (
     Permission,
     check_module_permission,
@@ -91,6 +95,7 @@ _REFERENCED: dict[str, Any] = {
     conversations.REF_API_KEY: ApiKey.id,
     conversations.REF_AGENT_SESSION: AgentSession.id,
     conversations.REF_EXTERNAL_PARTICIPANT: ExternalParticipant.id,
+    conversations.REF_ISSUE: Issue.id,
 }
 
 
@@ -138,10 +143,7 @@ class CoreProjectAccess:
         return grants
 
     async def own_grant(self, session: AsyncSession, actor: User, kind: str) -> conversations.Grant:
-        principal = acting_principal.principal_for(actor.id)
-        if principal is not None and principal.acts_for_someone_else:
-            principal = replace(principal, on_behalf_of_id=None, autonomous=True)
-        with acting_principal.bound(principal):
+        with acting_principal.for_refusal_audit(actor):
             return await self._grant(session, actor, *_view_of(kind))
 
     async def _grant(
@@ -158,8 +160,11 @@ class CoreProjectAccess:
             granted &= set(scope.project_ids)
         return conversations.Grant(user.id, frozenset(granted), admin)
 
-    async def audience(self, session: AsyncSession, project_id: int, kind: str) -> conversations.Audience:
-        admins, holders = await audience(session, project_id, *_view_of(kind))
+    async def audience(
+        self, session: AsyncSession, project_id: int, kind: str, permission: str | None = None
+    ) -> conversations.Audience:
+        module, view = _view_of(kind)
+        admins, holders = await audience(session, project_id, module, Permission(permission) if permission else view)
         return conversations.Audience(frozenset(admins), frozenset(holders))
 
     async def require_write(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
@@ -251,6 +256,14 @@ class CorePeople:
             .with_for_update(read=True, key_share=True, skip_locked=not wait)
         )
         return set(rows)
+
+    async def persons_of(self, session: AsyncSession, user_ids: Iterable[int]) -> dict[int, int]:
+        rows = await session.execute(
+            select(User.id, User.works_for_id).where(
+                id_in(User.id, set(user_ids)), User.is_service_account, User.works_for_id.is_not(None)
+            )
+        )
+        return {agent: person for agent, person in rows.tuples() if person is not None}
 
     async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
         found = await session.scalar(
@@ -358,6 +371,19 @@ class CorePeople:
     ) -> int:
         return (await _externals.find_or_create(session, project_id, name, actor, viewers)).id
 
+    async def users_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
+        wanted = " ".join(name.split()).lower()
+        named = or_(_collapsed(User.display_name) == wanted, func.lower(User.login) == wanted)
+        clauses = [await visible_users_clause(session, viewer) for viewer in viewers]
+        stmt = select(User.id).where(named, real_users_clause(), *(c for c in clauses if c is not None))
+        return set(await session.scalars(stmt))
+
+    async def externals_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
+        stmt = select(ExternalParticipant.id).where(func.lower(ExternalParticipant.name) == name.strip().lower())
+        for viewer in viewers:
+            stmt = stmt.where(await visible_clause(session, viewer))
+        return set(await session.scalars(stmt))
+
     async def externals_out(self, session: AsyncSession, ids: Iterable[int]) -> dict[int, ExternalParticipantOut]:
         # One query even for no ids, so a list's query count does not depend on what its rows name.
         wanted = sorted(set(ids))
@@ -397,6 +423,14 @@ class CoreTargets:
                 editable.add((kind, target_id))
         return editable
 
+    async def described(
+        self, session: AsyncSession, actor: User, items: Sequence[conversations.TargetItem]
+    ) -> dict[conversations.TargetItem, conversations.TargetRef]:
+        if not items:
+            return {}
+        nodes = await describe_items(session, await self.visible(session, actor, items))
+        return {item: conversations.TargetRef(node.ref, node.title, node.url or "") for item, node in nodes.items()}
+
 
 class CoreProjectFacts:
     """See the module docstring."""
@@ -405,13 +439,27 @@ class CoreProjectFacts:
         ids = sorted(set(project_ids))
         if not ids:
             return {}
-        rows = await session.execute(select(Project.id, Project.key, Project.fts_language).where(Project.id.in_(ids)))
+        rows = await session.execute(
+            select(Project.id, Project.key, Project.fts_language, Project.status).where(Project.id.in_(ids))
+        )
         return {
             pid: conversations.ProjectFact(
-                id=pid, key=key, time_zone=None, search_language=language, working_hours=None
+                id=pid, key=key, search_language=language, active=status == PROJECT_STATUS_ACTIVE
             )
-            for pid, key, language in rows.all()
+            for pid, key, language, status in rows.all()
         }
+
+    async def search_config(self, session: AsyncSession, project_id: int) -> str:
+        return str(await session.scalar(select(cast(func.specivo_fts_config(project_id), String))))
+
+    async def request_rules(
+        self, session: AsyncSession, project_ids: Iterable[int]
+    ) -> dict[int, conversations.RequestRules]:
+        ids = sorted(set(project_ids))
+        rows = await session.execute(select(Project.id, Project.settings).where(Project.id.in_(ids)))
+        stored: dict[int, dict[str, Any] | None] = dict(rows.tuples().all())
+        timezone = await instance_timezone(session)
+        return {project_id: request_rules(stored.get(project_id), timezone) for project_id in ids}
 
     async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:
         return await conversation_notice.read_details(session)
@@ -428,6 +476,9 @@ class CoreClients:
     ) -> bool:
         return await client_access.may_choose(session, actor, project_id, client_id, current)
 
+    async def find(self, session: AsyncSession, actor: User, key: str) -> tuple[int, set[int]] | None:
+        return await client_access.find_for_viewers(session, await nameable_users.viewers(session, actor), key)
+
 
 def install() -> None:
     """Register core's ports, the meeting policy, link and outcome hooks, series memory, speech jobs (idempotent)."""
@@ -438,9 +489,12 @@ def install() -> None:
         facts=CoreProjectFacts(),
         journal=CoreJournal(),
         clients=CoreClients(),
+        embedding_models=CoreEmbeddingModels(),
     )
     # Each registers itself on import.
     from specivo.services import (  # noqa: F401
+        chat_links,
+        chat_request_notifications,
         meeting_conversation,
         meeting_outcome_hooks,
         meeting_series_memory,

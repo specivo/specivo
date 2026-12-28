@@ -1631,11 +1631,14 @@ class IssueService:
                 % {"key": issue.display_key, "count": subtasks}
             )
 
+        from specivo.services import chat_links
+
         parent_id = issue.parent_id
         display_key = issue.display_key
         issue_id = issue.id
 
         await domain_events.issue_deleted(session, issue, actor)
+        await chat_links.forget_issue(session, issue.id, actor)
 
         await session.delete(issue)
         await session.flush()

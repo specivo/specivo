@@ -40,13 +40,28 @@ here (:func:`register_ports`).
   (:mod:`~specivo.conversations.services.chat_people`), staff, client or bot
   (:func:`speaker_roles`), whose the accounts of a source are
   (:mod:`~specivo.conversations.services.chat_accounts`).
-- **Policies** of the kinds register here.
+- **Requests** of clients in chats: what people do with them
+  (:mod:`~specivo.conversations.services.requests`), the lists
+  (:mod:`~specivo.conversations.services.request_list`), who is told that
+  one waits too long
+  (:mod:`~specivo.conversations.services.request_reminders`), and the excerpts of
+  whole messages that link them to issues
+  (:mod:`~specivo.conversations.services.chat_excerpts`).
+- **Policies** of the kinds register here; core hears of a chat that is
+  deleted by itself (:func:`register_deleted`).
 - **Soft references**: what a core delete of a user, an API key, an agent
-  session or an external participant does in ``conv``
+  session, an external participant or an issue does in ``conv``
   (:func:`forget_statements`, run by core's delete listeners).
 - **Reschedules**: :func:`shift_passage_times` keeps the passages' times on
   the owner's new start.
 - **The orphan sweep** (:func:`sweep_orphans`).
+- **Search** (:mod:`~specivo.conversations.search`): ranked lists of what was
+  said, by words and by meaning, and the rows of a page of hits. Its index
+  (:mod:`~specivo.conversations.services.index`) follows every change by
+  itself; :func:`remove_from_search` takes messages, a person's words or a
+  month out of it, :func:`rebuild_search_index` cuts a conversation again.
+- **Embeddings** of its chunks (:mod:`~specivo.conversations.services.vector_store`):
+  what lacks a vector, storing them, the index of a model, forgetting one.
 - **Partitions** of the passage tables per kind
   (:mod:`~specivo.conversations.services.partitions`): the sibling groups
   for the registry, create ahead, drop a past month, the health check's
@@ -71,6 +86,7 @@ from specivo.conversations.access import (
 from specivo.conversations.access import find as find_for_reader
 from specivo.conversations.access import is_visible as is_conversation_visible
 from specivo.conversations.access import reader_ids as conversation_reader_ids
+from specivo.conversations.access import visible_by_ids as visible_conversations
 from specivo.conversations.access import visible_ids as visible_conversation_ids
 from specivo.conversations.models.conversation import (
     ACCESS_MEMBERS,
@@ -113,15 +129,41 @@ from specivo.conversations.ports import (
     ProjectAccess,
     ProjectFact,
     ProjectFacts,
+    RequestRules,
     RosterClause,
     TargetItem,
+    TargetRef,
     Targets,
     mark_core_loaded,
 )
 from specivo.conversations.ports import register as register_ports
-from specivo.conversations.services import chat_accounts, chat_people, notice_texts
+from specivo.conversations.search import DEFAULT_WINDOW as SEARCH_DEFAULT_WINDOW
+from specivo.conversations.search import Filters as SearchFilters
+from specivo.conversations.search import Hit as SearchHit
+from specivo.conversations.search import HitDetails as SearchHitDetails
+from specivo.conversations.search import Language as SearchLanguage
+from specivo.conversations.search import Limits as SearchLimits
+from specivo.conversations.search import Meaning as SearchMeaning
+from specivo.conversations.search import Ranked as SearchRanked
+from specivo.conversations.search import Scope as SearchScope
+from specivo.conversations.search import Words as SearchWords
+from specivo.conversations.search import by_meaning as search_by_meaning
+from specivo.conversations.search import by_words as search_by_words
+from specivo.conversations.search import details as search_hit_details
+from specivo.conversations.search import resolve as resolve_search
+from specivo.conversations.services import (
+    chat_accounts,
+    chat_excerpts,
+    chat_people,
+    index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
+    notice_texts,
+)
+from specivo.conversations.services import request_list as chat_request_list
+from specivo.conversations.services import request_reminders as chat_reminders
+from specivo.conversations.services import requests as chat_requests
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
 from specivo.conversations.services.connect_codes import create as create_connect_code
+from specivo.conversations.services.conversation_service import by_ids as conversations_by_ids
 from specivo.conversations.services.conversation_service import (
     create,
     delete_conversation,
@@ -134,6 +176,7 @@ from specivo.conversations.services.conversation_service import (
     project_has_purge_data,
     project_purge_batches,
     purge_project,
+    register_deleted,
     replace_members,
     shift_passage_times,
 )
@@ -158,6 +201,13 @@ from specivo.conversations.services.excerpts import create_whole_passages as cre
 from specivo.conversations.services.excerpts import delete_excerpts
 from specivo.conversations.services.excerpts import move_to_passage as move_excerpt_to_passage
 from specivo.conversations.services.excerpts import update as update_excerpt
+from specivo.conversations.services.index import Messages as IndexedMessages
+from specivo.conversations.services.index import Month as IndexedMonth
+from specivo.conversations.services.index import SpokenBy as IndexedSpeakers
+from specivo.conversations.services.index import rebuild as rebuild_search_index
+from specivo.conversations.services.index import reindex_language as reindex_search_language
+from specivo.conversations.services.index import remove as remove_from_search
+from specivo.conversations.services.index import unindexed as unindexed_conversations
 from specivo.conversations.services.ingest import ingest as ingest_events
 from specivo.conversations.services.ingest import open_for_events as open_chat_for_events
 from specivo.conversations.services.ingest_access import open_source as open_source_for_sender
@@ -171,7 +221,7 @@ from specivo.conversations.services.ingest_hooks import (
     register_retention_floor,
 )
 from specivo.conversations.services.link_codes import create as create_link_code
-from specivo.conversations.services.message_deletion import delete_message
+from specivo.conversations.services.message_deletion import delete_message, hidden_numbers
 from specivo.conversations.services.message_list import MessageFilters, list_messages
 from specivo.conversations.services.message_list import redact as redact_message
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
@@ -218,6 +268,7 @@ from specivo.conversations.services.redaction_undo import can_undo as can_undo_r
 from specivo.conversations.services.soft_references import AGENT_SESSION as REF_AGENT_SESSION
 from specivo.conversations.services.soft_references import API_KEY as REF_API_KEY
 from specivo.conversations.services.soft_references import EXTERNAL_PARTICIPANT as REF_EXTERNAL_PARTICIPANT
+from specivo.conversations.services.soft_references import ISSUE as REF_ISSUE
 from specivo.conversations.services.soft_references import USER as REF_USER
 from specivo.conversations.services.soft_references import forget_statements
 from specivo.conversations.services.source_chats import list_chats as list_source_chats
@@ -264,10 +315,52 @@ from specivo.conversations.services.transcript_text import (
     remap_spans,
     safe_split_point,
 )
+from specivo.conversations.services.vector_store import TABLE as EMBEDDINGS_TABLE
+from specivo.conversations.services.vector_store import ChunkKey
+from specivo.conversations.services.vector_store import analyze as analyze_search_tables
+from specivo.conversations.services.vector_store import count_lacking as count_chunks_to_embed
+from specivo.conversations.services.vector_store import ensure_index as ensure_vector_index
+from specivo.conversations.services.vector_store import forget_model as forget_embedding_model
+from specivo.conversations.services.vector_store import lacking as chunks_to_embed
+from specivo.conversations.services.vector_store import lacking_after as next_chunks_to_embed
+from specivo.conversations.services.vector_store import store as store_embeddings
 from specivo.conversations.transcripts import parse_speech_transcript
 from specivo.conversations.transcripts.text import normalize as clean_name
 
 __all__ = [
+    "EMBEDDINGS_TABLE",
+    "SEARCH_DEFAULT_WINDOW",
+    "ChunkKey",
+    "IndexedMessages",
+    "IndexedMonth",
+    "IndexedSpeakers",
+    "SearchFilters",
+    "SearchHit",
+    "SearchHitDetails",
+    "SearchLanguage",
+    "SearchLimits",
+    "SearchMeaning",
+    "SearchRanked",
+    "SearchScope",
+    "SearchWords",
+    "chunks_to_embed",
+    "count_chunks_to_embed",
+    "ensure_vector_index",
+    "analyze_search_tables",
+    "forget_embedding_model",
+    "next_chunks_to_embed",
+    "rebuild_search_index",
+    "reindex_search_language",
+    "remove_from_search",
+    "resolve_search",
+    "search_by_meaning",
+    "search_by_words",
+    "search_hit_details",
+    "store_embeddings",
+    "unindexed_conversations",
+    "chat_reminders",
+    "conversations_by_ids",
+    "visible_conversations",
     "ACCESS_MEMBERS",
     "ACCESS_PROJECT",
     "EVENT_SPEAKER_MAPPED",
@@ -321,6 +414,7 @@ __all__ = [
     "format_ref",
     "is_conversation_visible",
     "delete_message",
+    "hidden_numbers",
     "list_messages",
     "parse_ref",
     "redact_message",
@@ -373,6 +467,7 @@ __all__ = [
     "REF_AGENT_SESSION",
     "REF_API_KEY",
     "REF_EXTERNAL_PARTICIPANT",
+    "REF_ISSUE",
     "REF_USER",
     "get",
     "has_purged_redactions",
@@ -421,7 +516,13 @@ __all__ = [
     "clean_name",
     "notice_for_source",
     "notice_texts",
+    "chat_excerpts",
     "chat_people",
+    "chat_request_list",
+    "chat_requests",
+    "RequestRules",
+    "TargetRef",
+    "register_deleted",
     "chat_speakers_naming",
     "create_link_code",
     "remap_spans",

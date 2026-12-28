@@ -486,6 +486,14 @@ def bound(principal: ActingPrincipal | None) -> Iterator[ActingPrincipal | None]
         _current.reset(token)
 
 
+def for_refusal_audit(actor: User) -> AbstractContextManager[ActingPrincipal | None]:
+    """Evaluate the actor's own rights for a refusal audit, retaining the API key's scope."""
+    principal = principal_for(actor.id)
+    if principal is not None and principal.acts_for_someone_else:
+        principal = replace(principal, on_behalf_of_id=None, autonomous=True)
+    return bound(principal)
+
+
 def for_user(user_id: int) -> AbstractContextManager[ActingPrincipal | None]:
     """A task started by *user_id*: model and rule runs act on that person's behalf."""
     return bound(ActingPrincipal(actor_id=None, on_behalf_of_id=user_id))

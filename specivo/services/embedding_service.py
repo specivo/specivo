@@ -580,13 +580,14 @@ class EmbeddingService:
             while await self._backfill_batch(session, model, run, batch_size):
                 if progress is not None:
                     await progress(run)
+            in_conversations = await self._backfill_conversations(session, model, run, progress)
         except jobs.STOPPED as exc:
             await jobs.record_failure(session, run, exc)
             raise
         await jobs.finish(session, run)
         await session.commit()
 
-        count = int(run.stats.get("embedded", 0))
+        count = int(run.stats.get("embedded", 0)) + in_conversations
         logger.info(
             "Backfilled %d embeddings for model %s (id=%d)",
             count,
@@ -594,6 +595,18 @@ class EmbeddingService:
             model.id,
         )
         return count
+
+    async def _backfill_conversations(
+        self, session: AsyncSession, model: EmbeddingModel, run: jobs.JobRun, progress: BackfillProgress | None
+    ) -> int:
+        """The chunks of meetings and chats after those of core content; they need no cursor (what has no vector)."""
+        from specivo.services import conversation_embeddings
+
+        async def after_batch() -> None:
+            if progress is not None:
+                await progress(run)
+
+        return await conversation_embeddings.backfill(session, model, after_batch=after_batch)
 
     async def _usable_model(self, session: AsyncSession, model_id: int) -> EmbeddingModel | None:
         """The model to backfill, or None (logged) when it is missing or cannot run here."""

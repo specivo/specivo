@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
+from specivo.core.email_address import readable_email
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
@@ -164,6 +165,7 @@ async def admin_users(
             "id": u.id,
             "login": u.login,
             "email": u.email,
+            "readable_email": readable_email(u.email),
             "display_name": u.display_name,
             "is_admin": u.is_admin,
             "is_service_account": u.is_service_account,

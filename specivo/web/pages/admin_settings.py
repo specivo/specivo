@@ -158,6 +158,7 @@ async def admin_settings_defaults(
     from specivo.core.config import _ALLOWED_FTS_LANGUAGES
     from specivo.core.locales import get_available_locales
     from specivo.core.runtime_settings import set_default_language_override
+    from specivo.services.chat_request_reminders import after_timezone_change
     from specivo.tasks.search import reindex_needed_key
 
     to_set: dict[str, str | None] = {}
@@ -183,7 +184,10 @@ async def admin_settings_defaults(
         to_set[SIMILAR_ISSUES_SETTING_KEY] = similar_issues_enabled
 
     if to_set:
+        old_timezone = await _settings_svc.get(db, "default_timezone")
         await _settings_svc.set_many(db, to_set)
+        if to_set.get("default_timezone", old_timezone) != old_timezone:
+            await after_timezone_change(db)
         await db.commit()
         if "default_language" in to_set:
             set_default_language_override(to_set["default_language"])

@@ -170,7 +170,8 @@ async def own_rights_clause(session: AsyncSession, user: User, shape: ReadShape)
     Not a read check: only for telling, after a 404, whether an agent was
     stopped by the person it acts for.
     """
-    return await _reader_clause(session, user, shape)
+    with acting_principal.for_refusal_audit(user):
+        return await _reader_clause(session, user, shape)
 
 
 async def opens_alone(session: AsyncSession, user: User, project_id: int, number: int) -> bool:
@@ -179,7 +180,7 @@ async def opens_alone(session: AsyncSession, user: User, project_id: int, number
     Not a read check: only for telling, after a 404, whether an agent was
     stopped by the person it acts for (``meeting_access.audit_hidden_write``).
     """
-    clause = await _reader_clause(session, user)
+    clause = await own_rights_clause(session, user, MEETINGS)
     found = await session.scalar(
         select(Meeting.id).where(Meeting.project_id == project_id, Meeting.number == number, clause)
     )

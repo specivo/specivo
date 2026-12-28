@@ -41,6 +41,7 @@ from specivo.conversations.services import (
     passage_hooks,
     passage_revisions,
     redaction_rights,
+    request_tracking,
     transcript_redaction,
 )
 from specivo.conversations.services.ingest_hooks import IngestedMessage
@@ -109,6 +110,18 @@ async def hide(
         await passage_hooks.on_redact(session, passage.id, 0, redaction.end or 0, len(REDACTED_PLACEHOLDER))
 
 
+async def hidden_numbers(session: AsyncSession, conversation: Conversation) -> set[int]:
+    """The messages deleted, here or at the source, and those with hidden text."""
+    deleted = await session.scalars(
+        select(Passage.number).where(
+            Passage.kind == conversation.kind,
+            Passage.conversation_id == conversation.id,
+            Passage.state == STATE_DELETED,
+        )
+    )
+    return set(deleted) | await transcript_redaction.redacted_numbers(session, conversation)
+
+
 async def delete_message(session: AsyncSession, conversation: Conversation, number: int, actor: User) -> None:
     """A person, or an agent, deletes message *number* here; 404 for an unknown one, nothing for a deleted one.
 
@@ -132,4 +145,5 @@ async def delete_message(session: AsyncSession, conversation: Conversation, numb
     await purge(session, conversation, passage, actor, BY_PERSON)
     await audit(session, conversation, actor, [number], mode=PURGE, origin=BY_PERSON)
     await ingest_hooks.after_change(session, conversation, removed=[IngestedMessage.of(passage)])
-    await policy.announce(session, owner, actor, ["transcript"])
+    requests = ["requests"] if await request_tracking.follow_deleted(session, conversation, [number]) else []
+    await policy.announce(session, owner, actor, ["transcript", *requests])

@@ -33,6 +33,7 @@ from specivo.core.exceptions import AppError
 from specivo.services import acting_principal, request_credentials
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.conversation_ports import CorePeople
+from specivo.services.conversation_request_settings import request_rules
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.ingest_world import CHAT_ID, message
 from tests.integration.test_conversation_partition_attach import _ensure_chat, drop_chat_partitions
@@ -71,10 +72,16 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
         lock_users=AsyncMock(side_effect=lambda _s, ids, **_k: set(ids)),
         find_user=AsyncMock(return_value=_USER),
         display_name=AsyncMock(return_value="Dana Wong"),
+        project_members=AsyncMock(return_value=set()),
         listable_user_ids=AsyncMock(side_effect=lambda _s, _viewers, ids: set(ids)),
     )
     journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), audit_source=AsyncMock(), changed=AsyncMock())
-    facts = MagicMock(facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}))
+    journal.requests_over = AsyncMock()
+    facts = MagicMock(
+        facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}),
+        search_config=AsyncMock(return_value="english"),
+        request_rules=AsyncMock(return_value={_PROJECT: request_rules({})}),
+    )
     try:
         with ports.override(access=access, journal=journal, facts=facts, people=people):
             yield source.id
@@ -122,6 +129,46 @@ async def test_two_calls_with_one_new_message_store_it_once(db_engine: AsyncEngi
         assert await asyncio.wait_for(second, timeout=30) == ["duplicate"]
     assert [r.result for r in out.results] == ["stored"]
     assert await _counts(db_engine) == (1, 1, 1, 1)
+
+
+async def test_two_client_messages_at_once_are_one_request(db_engine: AsyncEngine, source_id: int) -> None:
+    async with AsyncSession(db_engine, expire_on_commit=False) as first:
+        await conversations.ingest_events(first, source_id, CHAT_ID, [message("1", minute=1)], "live", _BOT)  # type: ignore[arg-type]
+        second = asyncio.create_task(_send(db_engine, source_id, [message("2", minute=2)]))
+        await asyncio.sleep(0.5)
+        assert not second.done()
+        await first.commit()
+        assert await asyncio.wait_for(second, timeout=30) == ["stored"]
+    async with db_engine.connect() as conn:
+        rows = await conn.execute(
+            text("SELECT first_number, last_number, status FROM conv.requests WHERE project_id = :p"), {"p": _PROJECT}
+        )
+        assert [tuple(row) for row in rows] == [(1, 2, "open")]
+
+
+async def test_two_sweeps_at_once_remind_once(db_engine: AsyncEngine, source_id: int) -> None:
+    """The second finds the chat taken, and later the level raised: nobody is told twice."""
+    await _send(db_engine, source_id, [message("1", minute=1)])
+    ports.access().audience = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(admins=set(), holders={_USER})
+    )
+    ports.facts().facts = AsyncMock(  # type: ignore[method-assign]
+        return_value={_PROJECT: SimpleNamespace(key="RACE", active=True)}
+    )
+    ports.people().persons_of = AsyncMock(return_value={})  # type: ignore[method-assign]
+    late = datetime(2027, 1, 1, tzinfo=UTC)
+    async with (
+        AsyncSession(db_engine, expire_on_commit=False) as first,
+        AsyncSession(db_engine, expire_on_commit=False) as second,
+    ):
+        [chat_id] = await conversations.chat_reminders.chats_due(first, late)
+        assert await conversations.chat_reminders.chats_due(second, late) == [chat_id]
+        taken = await conversations.chat_reminders.take(first, chat_id, late)
+        assert taken is not None and list(taken.levels.values()) == [1]
+        assert await asyncio.wait_for(conversations.chat_reminders.take(second, chat_id, late), timeout=10) is None
+        await first.commit()
+        await second.rollback()
+        assert await conversations.chat_reminders.take(second, chat_id, late) is None
 
 
 async def test_the_gate_sees_a_notice_another_call_has_just_stored(db_engine: AsyncEngine, source_id: int) -> None:

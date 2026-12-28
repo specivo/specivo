@@ -123,13 +123,15 @@ async def _update(batch: Batch, out: EventOut, event: MessageEvent, key: Key) ->
     passage.truncated = text_cut or file_cut
     passage.text_origin, passage.source_version = event.text_origin, event.version
     old_speaker_id, passage.speaker_id = passage.speaker_id, await _speaker(batch, event, passage)
-    passage.thread_id = await thread_of(batch, event.thread)
+    old_thread_id, passage.thread_id = passage.thread_id, await thread_of(batch, event.thread)
     if passage.reply_to_external_id != event.reply_to_external_id:
         passage.reply_to_external_id, passage.reply_to_number = event.reply_to_external_id, None
     await session.flush()
     await set_key(batch, event.external_id, version=event.version)
-    if passage.text != old_text or files_changed:
+    reworded = passage.text != old_text or files_changed
+    if reworded:
         await _record_edit(batch, passage, old_text, files_changed=files_changed)
+    if reworded or (passage.speaker_id, passage.thread_id) != (old_speaker_id, old_thread_id):
         batch.changed.append(IngestedMessage.of(passage))
     if passage.speaker_id != old_speaker_id:
         await _record_sender(batch, passage, old_speaker_id)

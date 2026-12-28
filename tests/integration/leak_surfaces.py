@@ -350,7 +350,9 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         "/api/v1/search/",
         params={"q": "CANARY", "mode": "keyword", "project_key": "{key}"},
-        absent_for_all=True,
+        shows=("title",),
+        count="total_count",
+        hidden_count=0,
     ),
     Surface(
         "search.semantic",
@@ -365,7 +367,9 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         "/api/v1/search/",
         params={"q": "CANARY", "mode": "hybrid", "project_key": "{key}"},
-        absent_for_all=True,
+        shows=("title",),
+        count="total_count",
+        hidden_count=0,
         lenient=True,
     ),
     Surface(
@@ -382,7 +386,7 @@ SURFACES: tuple[Surface, ...] = (
         params={"q": "OPENMARK-91c2", "mode": "keyword", "project_key": "{key}", "expand": "1"},
         shows=("open", "title"),
     ),
-    Surface("web.search", "web", "/search/", params={"q": "CANARY"}, absent_for_all=True),
+    Surface("web.search", "web", "/search/", params={"q": "CANARY"}, shows=("title",)),
     # --- calendar and time ---
     Surface(
         "agenda",
@@ -469,6 +473,7 @@ SURFACE_IDS = frozenset(s.id for s in SURFACES)
 #: Chats hold no meeting content; their own privacy tests read and write every route as each reader.
 PEOPLE_REASON = "the people of chats and their accounts: test_chat_people.py, test_chat_accounts.py"
 CHAT_REASON = "a chat, not a meeting: every route is swept in test_conversation_privacy.py"
+REQUEST_REASON = "requests and links of chats, not of meetings: every route is swept in test_chat_request_privacy.py"
 SOURCE_REASON = (
     "a bot service's own calls about chats, which return no message: test_chat_sources.py, test_chat_ingest.py"
 )
@@ -479,6 +484,10 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/revisions/"): CHAT_REASON,
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/redactions/"): CHAT_REASON,
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/people/"): PEOPLE_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/links/"): REQUEST_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/quote-copies/"): REQUEST_REASON,
+    ("GET", "/api/v1/projects/{}/conversation-requests/"): REQUEST_REASON,
+    ("GET", "/api/v1/users/me/conversation-requests/"): REQUEST_REASON,
     ("GET", "/api/v1/users/me/chat-accounts/"): PEOPLE_REASON,
     ("GET", "/api/v1/conversation-sources/{}/links/"): PEOPLE_REASON,
     ("GET", "/api/v1/conversation-sources/"): SOURCE_REASON,

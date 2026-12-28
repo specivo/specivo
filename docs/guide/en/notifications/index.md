@@ -62,6 +62,7 @@ the left edge.
 | **Comments** | Comment | A new comment on an issue you follow, or a reply to one of your comments |
 | **Status** | Status change | The status of an issue you follow changed. The old and new status are shown. |
 | **Changes** | Issue change | Another field of an issue you follow changed. Each change is shown as old → new. |
+| (no chip) | Conversation | [Client requests](../integrations/client-requests.md#reminders) of a chat were assigned to you, or are overdue and you are responsible for them or manage the project's conversations |
 
 A comment shows the first two lines of its text. Under each notification a line says why you got it:
 **You were mentioned**, **You are the assignee**, **Reply to your comment**, **You created it** or

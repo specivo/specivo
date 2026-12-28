@@ -18,7 +18,7 @@ writes as audit events:
   ``People`` port). Removed and reported, for every kind, before anything
   reads the members for access.
 - ``reference_gone``: another soft reference to a core row that no longer
-  exists (a user, an API key, an agent session, an external participant;
+  exists (a user, an API key, an agent session, an external participant, an issue;
   :mod:`~specivo.conversations.services.soft_references`), left by a raw SQL
   delete or a race the delete path could not see. Cleared (set to NULL, as
   the delete path does) in the conversations it was found in, and reported

@@ -6,7 +6,7 @@ month partitions of all of them are a sibling group
 (:class:`~specivo.core.partitioning.SiblingGroup`): created together,
 split out of the kind's default partition together, dropped together.
 :data:`SIBLINGS` lists them, referenced tables first; a table added later
-that holds text of a passage (search chunks, vectors) joins the list with its range column, and :data:`REFERENCES` gets
+that holds text of a passage joins the list with its range column, and :data:`REFERENCES` gets
 its foreign keys inside the group.
 
 - :func:`kinds_in_use`: the kinds that have a conversation, and ``chat`` as
@@ -14,8 +14,9 @@ its foreign keys inside the group.
   in use.
 - :func:`ensure`: for every kind, its list partitions and their defaults
   where missing; for each kind in use, the current UTC month and
-  :data:`MONTHS_AHEAD` more, and every month that has rows waiting in the
-  kind's default partition (a message from years ago).
+  :data:`MONTHS_AHEAD` more, every month that only some of the siblings have
+  (a table that joined the group later), and every month that has rows
+  waiting in the kind's default partition (a message from years ago).
 - :func:`drop_month`: one month of one kind, every sibling together;
   refused for a month that is not wholly in the past. Retention uses it.
 - :func:`missing_next_month`: the next month's partitions a kind in use
@@ -67,6 +68,8 @@ SIBLINGS: tuple[tuple[str, str], ...] = (
     ("passage_revision_originals", "revision_id"),
     ("passage_attachments", "passage_id"),
     ("passage_reactions", "passage_id"),
+    ("passage_chunks", "id"),
+    ("passage_embeddings", "chunk_id"),
 )
 #: The foreign keys between siblings (indexes into :data:`SIBLINGS`).
 REFERENCES: tuple[Reference, ...] = (
@@ -75,6 +78,7 @@ REFERENCES: tuple[Reference, ...] = (
     Reference(child=3, child_columns=("kind", "redaction_id"), parent=2, parent_columns=("kind", "id")),
     Reference(child=4, child_columns=("kind", "passage_id"), parent=0, parent_columns=("kind", "id")),
     Reference(child=5, child_columns=("kind", "passage_id"), parent=0, parent_columns=("kind", "id")),
+    Reference(child=7, child_columns=("kind", "chunk_id"), parent=6, parent_columns=("kind", "id")),
 )
 #: Partitioned tables with a fixed set of partitions (hash), which nothing creates or drops.
 FIXED_PARTITIONED_TABLES: tuple[str, ...] = (f"{SCHEMA}.message_keys",)
@@ -201,7 +205,8 @@ async def ensure(
     used = await kinds_in_use(session)
     created: dict[str, list[str]] = {}
     for kind in KINDS:
-        names = await partitioning.ensure(session, group(kind), ahead if kind in used else [], commit=commit)
+        months = sorted({*ahead, *await _incomplete_months(session, kind)}) if kind in used else []
+        names = await partitioning.ensure(session, group(kind), months, commit=commit)
         if names:
             created[kind] = names
     if await _has_source(session):
@@ -209,6 +214,13 @@ async def ensure(
         if names:
             created[BATCHES] = names
     return created
+
+
+async def _incomplete_months(session: AsyncSession, kind: str) -> list[date]:
+    """The months of *kind* that some siblings have a partition for and others lack."""
+    tables = group(kind).tables
+    children = await _children(session, [table.parent for table in tables])
+    return [usage.month for usage in _usage(kind, True, children).months if usage.month and usage.tables < len(tables)]
 
 
 async def drop_month(session: AsyncSession, kind: str, month: date, *, today: date | None = None) -> list[str]:

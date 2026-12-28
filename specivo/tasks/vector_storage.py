@@ -103,10 +103,12 @@ def analyze_vector_tables() -> None:
 
 
 async def _analyze_async() -> None:
+    from specivo.conversations import api as conversations
     from specivo.search import vectors
 
     async with task_session() as session:
         analyzed = await vectors.analyze(session)
+        analyzed += await conversations.analyze_search_tables(session)
         await session.commit()
     logger.info("Analyzed %s", ", ".join(analyzed))
 

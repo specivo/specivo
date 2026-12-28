@@ -81,6 +81,7 @@ _T = "specivo.tasks."
 TASK_FAMILIES: dict[str, TaskFamily] = {
     # Indexing: a few sources, or one project.
     f"{_T}embeddings.embed_search_sources": TaskFamily.INDEXING,
+    f"{_T}embeddings.embed_conversation_chunks": TaskFamily.INDEXING,
     f"{_T}entity_links.rebuild_entity_links": TaskFamily.INDEXING,
     f"{_T}glossary.rematch_glossary": TaskFamily.INDEXING,
     f"{_T}link_suggestions.compute_similar_links": TaskFamily.INDEXING,
@@ -89,6 +90,8 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}project_purge.purge_project": TaskFamily.MAINTENANCE,
     f"{_T}project_purge.dispatch_project_purges": TaskFamily.CLEANUP,
     f"{_T}embeddings.backfill_model_embeddings": TaskFamily.MAINTENANCE,
+    f"{_T}embeddings.embed_missing_conversation_chunks": TaskFamily.MAINTENANCE,
+    f"{_T}conversations.index_conversations": TaskFamily.MAINTENANCE,
     f"{_T}search.reindex_fts_task": TaskFamily.MAINTENANCE,
     f"{_T}audit_issue_ids.backfill_audit_issue_ids": TaskFamily.MAINTENANCE,
     f"{_T}entity_links.rebuild_link_graph_task": TaskFamily.MAINTENANCE,
@@ -110,6 +113,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}notifications.send_notification_email": TaskFamily.EMAIL,
     f"{_T}notifications.deliver_notification_emails": TaskFamily.EMAIL,
     f"{_T}notifications.sweep_notification_emails": TaskFamily.EMAIL,
+    f"{_T}conversations.sweep_request_gaps": TaskFamily.EMAIL,
     f"{_T}webhooks.deliver_webhook": TaskFamily.EMAIL,
     f"{_T}webhooks.sweep_webhook_deliveries": TaskFamily.EMAIL,
     f"{_T}repositories.process_repository_delivery": TaskFamily.EMAIL,

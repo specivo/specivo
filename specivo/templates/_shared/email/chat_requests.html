@@ -1,0 +1,5 @@
+{% extends "email/base_email.html" %}
+{% block content %}
+<p><strong>{{ lead }}</strong></p>
+<p>{{ chat_title }}<br><span style="color: #666; font-size: 13px;">{{ project_name }} · {{ chat_ref }}</span></p>
+{% endblock %}

@@ -85,6 +85,8 @@ celery_app.config_from_object(
         "task_routes": {
             "specivo.tasks.embeddings.embed_search_sources": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.embeddings.backfill_model_embeddings": {"queue": EMBEDDING_QUEUE},
+            "specivo.tasks.embeddings.embed_conversation_chunks": {"queue": EMBEDDING_QUEUE},
+            "specivo.tasks.embeddings.embed_missing_conversation_chunks": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.media.probe_media_file": {"queue": MEDIA_QUEUE},
             "specivo.tasks.media.refresh_media_tools_report": {"queue": MEDIA_QUEUE},
         },
@@ -115,6 +117,12 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.project_purge.dispatch_project_purges",
                 "schedule": 60,
                 "options": {"expires": 55},
+            },
+            # The search index of meetings and chats, then the embeddings a lost task left out
+            # (also queued at worker start).
+            "index-conversations": {
+                "task": "specivo.tasks.conversations.index_conversations",
+                "schedule": crontab(minute=50, hour=2),
             },
             "purge-wiki-trash": {
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",
@@ -172,6 +180,11 @@ celery_app.config_from_object(
             "sweep-conversation-orphans": {
                 "task": "specivo.tasks.conversations.sweep_conversation_orphans",
                 "schedule": crontab(minute=50, hour=2),
+            },
+            # Client requests of chats that wait too long: who is responsible is told, then the managers.
+            "sweep-request-gaps": {
+                "task": "specivo.tasks.conversations.sweep_request_gaps",
+                "schedule": 300.0,
             },
             # The media worker says again what it found (the report expires without it), so the
             # admin dashboard and the probe sweep know a media worker is there.

@@ -19,7 +19,7 @@ already decided that, in the same transaction.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import timedelta
 from typing import cast
 
@@ -39,6 +39,7 @@ from specivo.conversations.models.conversation import (
 from specivo.conversations.models.identity import IdentityMemory
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.models.source import ConnectCode
+from specivo.conversations.services import index
 from specivo.core.delete_batches import Batch, Cascade
 from specivo.core.exceptions import NotFoundError
 
@@ -83,6 +84,16 @@ async def get(session: AsyncSession, conversation_id: int) -> Conversation:
     if conversation is None:
         raise NotFoundError("Conversation not found")
     return conversation
+
+
+async def by_ids(session: AsyncSession, ids: Collection[int]) -> dict[int, Conversation]:
+    """The conversations among *ids* that exist, read afresh, by id; no right to read them is checked."""
+    if not ids:
+        return {}
+    rows = await session.scalars(
+        select(Conversation).where(Conversation.id.in_(sorted(ids))).execution_options(populate_existing=True)
+    )
+    return {row.id: row for row in rows}
 
 
 async def lock(session: AsyncSession, conversation: Conversation) -> Conversation:
@@ -140,6 +151,23 @@ async def take_numbers(session: AsyncSession, conversation: Conversation, count:
     )
     set_committed_value(conversation, "passage_sequence", last)
     return last - count + 1
+
+
+#: Core deletes what it keeps about a conversation that is about to go: ``(session, conversation id)``.
+ConversationDeleted = Callable[[AsyncSession, int], Awaitable[None]]
+_deleted_hooks: list[ConversationDeleted] = []
+
+
+def register_deleted(hook: ConversationDeleted) -> None:
+    """Call *hook* before a chat is deleted by itself; who deletes a meeting or a project sees to it there."""
+    if hook not in _deleted_hooks:
+        _deleted_hooks.append(hook)
+
+
+async def tell_deleted(session: AsyncSession, conversation_id: int) -> None:
+    ports.ensure_core()
+    for hook in tuple(_deleted_hooks):
+        await hook(session, conversation_id)
 
 
 async def delete_conversation(session: AsyncSession, conversation_id: int) -> None:
@@ -284,6 +312,7 @@ async def shift_passage_times(session: AsyncSession, conversation_id: int, delta
         .values(occurred_at=Passage.occurred_at + delta)
         .execution_options(synchronize_session="fetch")
     )
+    await index.shift_times(session, kind, conversation_id, delta)
     return int(cast("CursorResult[object]", result).rowcount or 0)
 
 

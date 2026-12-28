@@ -2,11 +2,10 @@
 
 - **After new messages** (:data:`AfterIngest`): called once per batch that
   stored messages, in its transaction and under the conversation's row lock.
-  For the rule that finds requests and for the search index. ``mode`` is
-  ``backfill`` for old history, which opens no requests.
+  For the search index. ``mode`` is ``backfill`` for old history.
 - **After a change** (:data:`AfterChange`): the same, once per batch or per
   change by a person, with the messages whose words changed (an edit, also of
-  an attachment's text; a redaction) and those deleted. A deleted message
+  an attachment's text; a redaction), or whose sender or thread did, and those deleted. A deleted message
   keeps its passage, whose text reads ``[deleted]``; what was derived from it
   has to go in the same transaction. A message can be new and changed in one
   batch: the new ones are announced first.
@@ -14,7 +13,9 @@
   conversation keeps nothing; an older message is ``dropped``. The latest
   floor of those registered counts; none registered: everything is kept.
 
-Until a feature registers, nothing happens.
+Until a feature registers, nothing happens. The requests of a chat follow its
+messages without a hook (``request_tracking``): they need the reactions and
+who sent the batch too.
 """
 
 from __future__ import annotations

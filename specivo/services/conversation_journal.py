@@ -135,6 +135,25 @@ class CoreJournal:
             **about,
         )
 
+    async def requests_over(
+        self, session: AsyncSession, conversation_id: int, reminders: Sequence[int], assignments: Sequence[int]
+    ) -> None:
+        from specivo.services.chat_request_notifications import settle
+
+        await settle(session, conversation_id, reminders, assignments)
+
+    async def request_assigned(
+        self,
+        session: AsyncSession,
+        conversation: conversations.ConversationRef,
+        request_id: int,
+        assignee_id: int,
+        actor_id: int,
+    ) -> None:
+        from specivo.services.chat_request_notifications import write_assigned
+
+        await write_assigned(session, conversation, request_id, assignee_id, actor_id)
+
     async def changed(
         self,
         session: AsyncSession,

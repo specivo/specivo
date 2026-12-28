@@ -34,6 +34,8 @@ class SearchTrace:
     model_fingerprint: str | None = None
     min_similarity: float | None = None
     failed: bool = False
+    #: The query a model was asked to embed, that model and what it answered (None: it could not).
+    embedded: tuple[str, EmbeddingModel, str | None] | None = None
 
 
 _trace: ContextVar[SearchTrace | None] = ContextVar("search_trace", default=None)
@@ -58,6 +60,21 @@ def note_model(model: EmbeddingModel, min_similarity: float | None) -> None:
         trace.model_id = model.id
         trace.model_fingerprint = model.fingerprint
         trace.min_similarity = min_similarity
+
+
+def note_query_vector(query: str, model: EmbeddingModel, vector: str | None) -> None:
+    """Record what *model* made of *query*, so another part of the same search does not ask again."""
+    trace = _trace.get()
+    if trace is not None:
+        trace.embedded = (query, model, vector)
+
+
+def query_vector(query: str) -> tuple[EmbeddingModel, str | None] | None:
+    """What :func:`note_query_vector` recorded for *query* in the running search; None when nothing did."""
+    trace = _trace.get()
+    if trace is None or trace.embedded is None or trace.embedded[0] != query:
+        return None
+    return trace.embedded[1:]
 
 
 def note_failure() -> None:

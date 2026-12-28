@@ -50,6 +50,8 @@ TABLES = (
     "passage_revision_originals",
     "passage_attachments",
     "passage_reactions",
+    "passage_chunks",
+    "passage_embeddings",
 )
 
 
@@ -239,6 +241,14 @@ async def test_a_second_run_changes_nothing(session: AsyncSession) -> None:
 
     assert await conversations.ensure_partitions(session, today=TODAY) == {}
     assert await _children(session, "chat") == before
+
+
+async def test_a_table_that_joined_the_group_later_gets_the_months_the_others_have(session: AsyncSession) -> None:
+    await _conversation(session)
+    await conversations.ensure_partitions(session, months_ahead=0, today=OLD.date())
+    await session.execute(text("DROP TABLE conv.passage_embeddings_chat_2026_05"))
+    created = await ensure_conversation_partitions(session, months_ahead=0, today=TODAY)
+    assert [name for name in created["chat"] if "2026_05" in name] == ["conv.passage_embeddings_chat_2026_05"]
 
 
 async def test_the_month_boundary_in_december_rolls_into_january(session: AsyncSession) -> None:

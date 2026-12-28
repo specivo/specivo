@@ -341,6 +341,7 @@ class ConversationService:
         guests = await identity_memory.named_in(session, chat.id)
         if guests:
             await ports.people().lock_external_changes(session, chat.project_id)
+        await conversation_service.tell_deleted(session, chat.id)
         await conversation_service.delete_conversation(session, chat.id)
         await identity_memory.let_go(session, chat, guests)
 

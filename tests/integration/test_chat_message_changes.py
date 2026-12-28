@@ -231,6 +231,7 @@ async def test_a_purge_leaves_no_copy_of_the_words_in_any_table(
     await _busy_message(client, world, source)
     assert await _tables_holding(db_session, SECRET) == {
         "conv.passages",
+        "conv.passage_chunks",
         "conv.passage_revisions",
         "conv.passage_attachments",
     }
@@ -401,8 +402,8 @@ async def test_a_member_with_the_permission_deletes_a_message_for_good(
     assert (await stored(db_session, hiding))[0].text == f"Then {SECRET}"
     assert (await call(client, world, "author", "DELETE", chat(world, row.number, "passages/99/"))).status_code == 404
 
-    assert (await call(client, world, "author", "DELETE", url)).status_code == 204
-    assert (await call(client, world, "author", "DELETE", url)).status_code == 204
+    assert (await call(client, world, "author", "DELETE", url)).status_code == 200
+    assert (await call(client, world, "author", "DELETE", url)).status_code == 200
     assert await _tables_holding(db_session, SECRET) == set()
     (late,) = await sent(client, world, hiding, message("1", f"Back {SECRET}", version=9))
     assert (late["result"], late["reason"]) == ("dropped", "deleted")

@@ -50,4 +50,4 @@ class EmailChannel:
         paragraphs.append(payload.entity_url)
         body_plain = payload.body_text or "\n\n".join(p for p in paragraphs if p) + "\n"
         send_notification_email.delay(to_email, subject, body_html, body_plain, headers)
-        logger.debug("Queued email to %s: %s", to_email, subject)
+        logger.debug("Queued email to %s about %s %s", to_email, payload.entity_type, payload.entity_id)

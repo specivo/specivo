@@ -615,6 +615,10 @@ class Settings(BaseSettings):
     # meanwhile (specivo.services.embedding_model_lifecycle). 0 never drops one
     # on its own; an administrator drops it.
     embedding_retired_drop_after_days: int = Field(default=7, ge=0)
+    # Which text of meetings and chats is embedded for semantic search:
+    # "recent" (said in the last 12 months, what a search covers unless it
+    # names dates), "all", or "off". Full-text search covers all of it always.
+    conversation_embeddings: Literal["recent", "all", "off"] = "recent"
     # AI usage charts and spend reports per minute one user may load (the My
     # AI usage page, the report pages, the report API and CSV, the MCP report
     # tool; specivo.core.ai_report_limits). Each one groups and converts a

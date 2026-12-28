@@ -124,6 +124,7 @@ from specivo.conversations.schemas.transcript_review import (
     TranscriptVerificationOut,
 )
 from specivo.conversations.services import (
+    index,
     passage_hooks,
     passage_revisions,
     redaction_rights,
@@ -556,6 +557,7 @@ class TranscriptReviewService:
         await session.delete(passage)
         await self._flush(session)
         await self._shift_positions(session, conversation, position, -1)
+        await index.close_gap(session, conversation, position)
         await self._finish(session, write, actor, "delete", [], [passage_id])
 
     # ------------------------------------------------------------------

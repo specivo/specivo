@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from specivo.core.config import get_settings
+from specivo.core.constants import SEARCH_CHUNK_MAX_CHARS
 
 # Fenced code block: ``` or ~~~ (with optional language tag)
 _FENCE_RE = re.compile(
@@ -23,7 +24,7 @@ _HEADING_RE = re.compile(r"(?=^#{1,3}\s)", re.MULTILINE)
 
 # Chunk size limits (characters; ~4 chars ≈ 1 token for e5-small 512-token max)
 MIN_CHUNK_CHARS = 100
-MAX_CHUNK_CHARS = 1500
+MAX_CHUNK_CHARS = SEARCH_CHUNK_MAX_CHARS
 
 
 class ChunkingService:

@@ -1,4 +1,4 @@
-"""What conversations need from core, as six ports: the only way this package asks core anything.
+"""What conversations need from core, as seven ports: the only way this package asks core anything.
 
 The package never imports a core model (other than the shared base) or a
 core service; it asks through these protocols, which core implements in
@@ -23,10 +23,11 @@ become remote; nothing else crosses.
     the candidates speaker matching may name, and the external participant
     directory (find, create, names).
 :class:`Targets`
-    Whether an issue or a wiki page is visible to, and editable by, an actor.
+    Whether an issue or a wiki page is visible to, and editable by, an actor, and how it is shown.
 :class:`ProjectFacts`
-    Key, time zone, search language and working hours of projects; a project
-    missing from the answer is gone. Also who the instance says records its chats.
+    Key, search language and state of projects; a project missing from the
+    answer is gone. Also a project's rules for requests, with its working
+    hours, and who the instance says records its chats.
 :class:`Clients`
     The clients of a project: what a chat shows of its client, and whether an
     actor may give a chat one.
@@ -35,6 +36,10 @@ become remote; nothing else crosses.
     owns itself (a chat), and to the sources that feed them, in ids and
     codes, never text.
 
+:class:`EmbeddingModels`
+    Embedding: told which new chunks of the search index want a vector. Core
+    runs the models and stores what they make through this package's facade.
+
 The actor type is core's ``User``, imported for type checking only: an actor
 is an object handed in by the caller, never loaded or queried here.
 """
@@ -42,9 +47,11 @@ is an object handed in by the caller, never loaded or queried here.
 from __future__ import annotations
 
 import importlib
+import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,13 +94,49 @@ class Candidate:
 
 @dataclass(frozen=True, slots=True)
 class ProjectFact:
-    """What conversations read of a project; ``None`` where the project sets nothing (the instance default)."""
+    """What conversations read of a project; no *search_language*: the instance's. *active*: not closed or archived."""
 
     id: int
     key: str
-    time_zone: str | None
     search_language: str | None
-    working_hours: dict[str, Any] | None
+    active: bool = True
+
+
+class Calendar(Protocol):
+    """Counts the hours somebody works (core's ``working_hours.WorkCalendar``)."""
+
+    def add(self, start: datetime, amount: timedelta) -> datetime:
+        """When *amount* of working time has passed after *start*."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class RequestRules:
+    """How a project turns client messages of its chats into requests (``services/request_bursts.py``)."""
+
+    #: Whether every client message opens or extends one; else only a person or an agent marks them.
+    every_client_message: bool = True
+    #: Whether an answered request still needs an issue.
+    requires_issue: bool = False
+    #: Whether a staff reaction to a message counts as an answer.
+    reaction_answers: bool = False
+    #: How long a request may wait for an answer, and, with ``requires_issue``, for an issue.
+    gap: timedelta = timedelta(hours=4)
+    issue_gap: timedelta = timedelta(hours=24)
+    #: What the gaps are counted in; None: plain hours.
+    calendar: Calendar | None = None
+
+    def after(self, start: datetime, gap: timedelta) -> datetime:
+        return start + gap if self.calendar is None else self.calendar.add(start, gap)
+
+
+@dataclass(frozen=True, slots=True)
+class TargetRef:
+    """An issue or a wiki page as a reader who may see it is shown it."""
+
+    ref: str
+    title: str
+    url: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,8 +193,12 @@ class ProjectAccess(Protocol):
         """*actor*'s grant by its own roles alone, as if it acted for nobody. For audit; never a read check."""
         ...
 
-    async def audience(self, session: AsyncSession, project_id: int, kind: str) -> Audience:
+    async def audience(
+        self, session: AsyncSession, project_id: int, kind: str, permission: str | None = None
+    ) -> Audience:
         """The active accounts that may open conversations of *kind* in the project; empty with the module off.
+
+        With *permission*, the holders are those of that one instead.
 
         Regardless of any API key limit or acting principal: recipients of live events, never a read check.
         """
@@ -233,6 +280,10 @@ class People(Protocol):
         delete of the user then waits for the writer, and its own clean-up
         sees the row the writer stored (or the writer sees the user gone).
         """
+        ...
+
+    async def persons_of(self, session: AsyncSession, user_ids: Iterable[int]) -> dict[int, int]:
+        """The person each service account among *user_ids* works for; one that works for nobody is left out."""
         ...
 
     async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
@@ -332,6 +383,17 @@ class People(Protocol):
         """The id of the project's external participant of that name the viewers see, created when there is none."""
         ...
 
+    async def users_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
+        """The users of that login or display name (any case), active or not, every one of *viewers* may list.
+
+        One statement whether there is none or none may be named.
+        """
+        ...
+
+    async def externals_named(self, session: AsyncSession, viewers: Sequence[User], name: str) -> set[int]:
+        """The external participants of that name (any case), of any project, every one of *viewers* sees."""
+        ...
+
     async def externals_out(self, session: AsyncSession, ids: Iterable[int]) -> dict[int, ExternalParticipantOut]:
         """The external participants of *ids* (the caller checked the reader may open what names them)."""
         ...
@@ -346,6 +408,12 @@ class Targets(Protocol):
 
     async def editable(self, session: AsyncSession, actor: User, items: Sequence[TargetItem]) -> set[TargetItem]:
         """Of *items*, those *actor* may see and change (``edit_issues``, ``manage_wiki``), and its person too."""
+        ...
+
+    async def described(
+        self, session: AsyncSession, actor: User, items: Sequence[TargetItem]
+    ) -> dict[TargetItem, TargetRef]:
+        """How those of *items* that *actor* may see are shown; the others are left out."""
         ...
 
 
@@ -365,6 +433,14 @@ class ProjectFacts(Protocol):
         """The facts of the projects of *project_ids* that exist."""
         ...
 
+    async def search_config(self, session: AsyncSession, project_id: int) -> str:
+        """The full-text configuration the project's text is indexed with (its search language, or the instance's)."""
+        ...
+
+    async def request_rules(self, session: AsyncSession, project_ids: Iterable[int]) -> dict[int, RequestRules]:
+        """The rules for requests of each of *project_ids*; the defaults for one that sets nothing."""
+        ...
+
     async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:
         """What fills the placeholders of the recording notice (``notice_texts.PLACEHOLDERS``); None: not set."""
         ...
@@ -381,6 +457,19 @@ class Clients(Protocol):
         self, session: AsyncSession, actor: User, project_id: int, client_id: int, current: int | None = None
     ) -> bool:
         """Whether *actor* (and an agent's person) sees it as a client of the project, not archived or *current*."""
+        ...
+
+    async def find(self, session: AsyncSession, actor: User, key: str) -> tuple[int, set[int]] | None:
+        """The client *key* names and the projects it is linked to now in which *actor*, and an agent's person,
+        may see its clients; None when there is no such client for them."""
+        ...
+
+
+class EmbeddingModels(Protocol):
+    """See the module docstring."""
+
+    def queue(self, session: AsyncSession, kind: str, chunk_ids: Sequence[uuid.UUID]) -> None:
+        """Embed the chunks once *session* commits, with every model being written; no model is no error."""
         ...
 
 
@@ -428,6 +517,19 @@ class Journal(Protocol):
         """
         ...
 
+    async def requests_over(
+        self, session: AsyncSession, conversation_id: int, reminders: Sequence[int], assignments: Sequence[int]
+    ) -> None:
+        """What people were told about requests of a chat is done: that *reminders* wait too long, and that
+        *assignments* are theirs."""
+        ...
+
+    async def request_assigned(
+        self, session: AsyncSession, conversation: ConversationRef, request_id: int, assignee_id: int, actor_id: int
+    ) -> None:
+        """Tell *assignee_id*, who may open the chat and whose account is locked, that a request is theirs now."""
+        ...
+
     async def changed(
         self,
         session: AsyncSession,
@@ -448,6 +550,7 @@ class _Registry:
     facts: ProjectFacts | None = None
     journal: Journal | None = None
     clients: Clients | None = None
+    embedding_models: EmbeddingModels | None = None
 
 
 _registry = _Registry()
@@ -469,6 +572,7 @@ def register(
     facts: ProjectFacts | None = None,
     journal: Journal | None = None,
     clients: Clients | None = None,
+    embedding_models: EmbeddingModels | None = None,
 ) -> None:
     """Install the implementations given (the others stay)."""
     if access is not None:
@@ -483,6 +587,8 @@ def register(
         _registry.journal = journal
     if clients is not None:
         _registry.clients = clients
+    if embedding_models is not None:
+        _registry.embedding_models = embedding_models
 
 
 @contextmanager
@@ -494,17 +600,20 @@ def override(
     facts: ProjectFacts | None = None,
     journal: Journal | None = None,
     clients: Clients | None = None,
+    embedding_models: EmbeddingModels | None = None,
 ) -> Iterator[None]:
     """Use the given implementations inside the block (tests), then restore the previous ones."""
     ensure_core()
     saved = replace(_registry)
     register(access=access, people=people, targets=targets, facts=facts, journal=journal, clients=clients)
+    register(embedding_models=embedding_models)
     try:
         yield
     finally:
         _registry.access, _registry.people = saved.access, saved.people
         _registry.targets, _registry.facts = saved.targets, saved.facts
         _registry.journal, _registry.clients = saved.journal, saved.clients
+        _registry.embedding_models = saved.embedding_models
 
 
 def ensure_core() -> None:
@@ -552,3 +661,8 @@ def journal() -> Journal:
 def clients() -> Clients:
     ensure_core()
     return _required(_registry.clients, "clients")
+
+
+def embedding_models() -> EmbeddingModels:
+    ensure_core()
+    return _required(_registry.embedding_models, "embedding_models")

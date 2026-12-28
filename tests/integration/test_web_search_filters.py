@@ -16,7 +16,7 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
 from specivo.models.role import Role
 from specivo.models.user import User
-from specivo.web.pages import search as search_page
+from specivo.services import search_unified
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, UserFactory
@@ -142,7 +142,7 @@ async def test_a_failing_search_shows_no_results(
     async def broken(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("search backend down")
 
-    monkeypatch.setattr(search_page._search_svc, "search", broken)
+    monkeypatch.setattr(search_unified._core, "search", broken)
     page = await _page(client, q=WORD)
     assert world["keys"]["first"] not in page
     assert world["keys"]["second"] not in page
