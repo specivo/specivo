@@ -8,7 +8,7 @@ from specivo.tasks._async import raise_named, run_async, task_engine
 def purge_project(project_id: int) -> None:
     try:
         run_async(_purge(project_id))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - raised again without the values of the failed statement
         raise_named(exc)
 
 
