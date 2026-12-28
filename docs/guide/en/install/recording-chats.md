@@ -51,7 +51,7 @@ of Specivo:
 | Command | What the bot has to do |
 |---|---|
 | `/forget`, as a reply to a message | Send a [`delete` event](../integrations/chat-sources.md#other-events) for that message. It should do so only for the message's own author, or for somebody you trust with it. With `on_source_delete` set to `hide`, administrators can still read the message, so do not promise that it is removed |
-| `/norecord`, in a private chat with the bot | Stop sending that person's messages to Specivo |
+| `/norecord`, in a private chat with the bot | Tell Specivo with the [preferences call](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded). It then stores nothing new from that person. What is stored already stays; to remove it too, use an [erasure request](configuration.md#erasure-requests) |
 
 If your bot does not have these commands, or does not turn voice messages into text, publish a text of
 your own that leaves them out.
@@ -137,4 +137,5 @@ then recorded at once, with whatever the bot sends, also what was written earlie
 
 - [Chat sources](../integrations/chat-sources.md): set up a bot service, and
   [how it reports the notice](../integrations/chat-sources.md#the-recording-notice)
+- [Erasure requests](configuration.md#erasure-requests): remove what one person wrote and said
 - [Security audit log](audit-log.md#conversations): who changed a text and when each chat was told

@@ -148,6 +148,7 @@ async def test_delete_removes_everything_of_the_chat(
     assert (await create_chat(client, world))["number"] == 2  # a number is never used again
 
 
+@pytest.mark.serial
 async def test_a_projects_delete_takes_its_chats(
     client: AsyncClient,
     db_session: AsyncSession,

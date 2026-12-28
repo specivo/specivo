@@ -62,8 +62,11 @@ get the issues, not just text matches.
 | `metadata:ACME/<key>/<value>` | the value of another metadata key your project lists (see below) |
 | `user:<login>` | a person and the issues assigned to them (and what they authored, commented on, edited or logged time on, when the project shows [people in the graph](../projects/index.md#people-in-the-link-graph) and `types` names those kinds) |
 | `concept:ACME/<name>` | a concept extracted by the project's AI provider, and what mentions it (see below) |
+| `meeting:ACME/<number>` | a meeting, with the issues and pages it discussed |
+| `chat:ACME/<number>` | a chat, with the issues and pages its messages are linked to (see [Conversations and clients](#conversations-and-clients)) |
+| `client:<key>` | a client, with its chats you may open and its issues you may see |
 
-From a tag, version, sprint, component, metadata value or person, the result lists the members,
+From a tag, version, sprint, component, metadata value, person or client, the result lists the members,
 newest first, up to `limit`. Anywhere else these nodes are leaves with a `degree`, the number of
 items you may see that point at them. Hand-entered commit SHAs in an issue's `commits` metadata
 become commit nodes too.
@@ -73,8 +76,8 @@ The options:
 | Option | What it does |
 |---|---|
 | `direction` | `in` (what points here, or a node's members), `out` or `both` (default). |
-| `depth` | `1` (default) or `2`, which expands the linked issues and pages once more. From a tag, version, sprint, component, metadata value or person, `3` is allowed, for example a version, its issues, their tags and the pages with those tags. |
-| `types` | Edge kinds to keep. Text links: `wiki_link`, `mention`, `attachment_link`. Typed links (accepted suggestions): `typed_link`. Structured: `relation`, `parent`, `child`, `attachment`, `commit`, `pull_request`. Nodes: `tagged`, `in_component`, `in_metadata`, `targets_version`, `in_sprint`, `assigned_to`, `mentions` (concepts; `concept` works too). People, where the project shows them: `authored`, `commented`, `edited` (wiki pages), `logged_time`. Suggested links: `similar` (never returned unless named). Naming a node kind also expands those nodes at depth 2. |
+| `depth` | `1` (default) or `2`, which expands the linked issues and pages once more. From a tag, version, sprint, component, metadata value, person or client, `3` is allowed, for example a version, its issues, their tags and the pages with those tags. |
+| `types` | Edge kinds to keep. Text links: `wiki_link`, `mention`, `attachment_link`. Typed links (accepted suggestions): `typed_link`. Structured: `relation`, `parent`, `child`, `attachment`, `commit`, `pull_request`. Nodes: `tagged`, `in_component`, `in_metadata`, `targets_version`, `in_sprint`, `assigned_to`, `mentions` (concepts; `concept` works too). People, where the project shows them: `authored`, `commented`, `edited` (wiki pages), `logged_time`, `spoke_in` (meetings), `wrote_in` (chats). Meetings and chats: `discussed_in`, `requested_in`, `held_for`. Clients: `with_client`, `client_of`. Suggested links: `similar` (never returned unless named). Naming a node kind also expands those nodes at depth 2. |
 | `include_suggestions` | `true` adds suggested links (kind `similar`) to the kinds read, and the concept mentions below the project's confidence threshold. Off by default. |
 | `limit` | Neighbours at most, 1 to 200 (default 50). `truncated` says when more were left out. |
 | `to` | Another ref. Returns the shortest path between the two instead of the neighbours (see below). |
@@ -87,8 +90,8 @@ Attachments are not listed as nodes by default. Each issue and page node has an 
 instead, and `types=["attachment"]` lists them.
 
 **How are two things connected?** `specivo_get_links("ACME-12", to="wiki:ACME/runbook")` returns the
-shortest path, at most 4 hops, over links the key may see. It steps through issues and wiki pages
-over text links, relations and parent/child links, and never through an item the key cannot see.
+shortest path, at most 4 hops, over links the key may see. It steps through issues, wiki pages,
+decisions, meetings and chats, and never through an item the key cannot see.
 Tags, versions and other nodes are passed through only when `types` names their kind, but either end
 of the path may be one. The answer is a `path` with `hops`, ordered `nodes` and `edges`, or
 `path: null` with a `reason`: `no_path_within_4_hops`, or `budget_exhausted` when the search stopped
@@ -239,10 +242,40 @@ by then.
 Private notes count only for readers who may see them, time entries only with permission to view
 them, and signed-out readers get no people.
 
+### Conversations and clients
+
+An issue or page points at the meetings and chats that are about it:
+
+- `discussed_in`: a passage of a meeting, or messages of a chat, are linked to the item;
+- `requested_in`: the issue was made from messages of a chat, or a client's request there is linked to it.
+  The `label` is the state of the request.
+
+An edge from a stored link carries `anchor` (`chat:ACME/7#p34`), `excerpt` (`p34, p36`) and `quote`, cut to
+300 characters. Where a message was hidden or deleted, the quote shows the placeholder. A chat has no page
+yet, so its node has no `url`. A chat covers many topics, so at depth 2 it is not expanded unless `types`
+names one of its kinds. Over REST, `expand_chats=false` keeps it that way even then.
+
+A **client** is a node too. `specivo_get_links("client:acme-retail")` lists the chats held with it
+(`with_client`) and its issues (`client_of`): all issues of a project dedicated to the client, and
+elsewhere the issues its chats are linked to. Paths pass through a client only when `types` names its kind.
+
+Where the project adds `conversation_speaker` to its
+[people in the graph](../projects/index.md#people-in-the-link-graph), a chat also points at the users who
+wrote in it (`wrote_in`, with the number of messages).
+
+`specivo_show_issue` and `specivo_read_wiki` print a **Conversations** line with up to five quotes, newest
+first. Over REST, `GET /api/v1/issues/ACME-12/conversation-quotes/` and
+`GET /api/v1/projects/ACME/wiki/<slug>/conversation-quotes/` return the quotes of meetings and chats, cut
+to 600 characters; `.../meeting-quotes/` returns those of meetings only.
+
+All of it is only for readers who may open the meeting or chat. For anyone else, and for an agent whose
+person may not open it, there is no node, edge, quote or count. A client's `degree` counts only what you may
+see.
+
 ### Context pack
 
 `specivo_context_pack(ref="ACME-12")` lists what to read before working on an issue, a wiki page
-or a decision: specs, decisions, related issues, meeting passages, glossary concepts and people,
+or a decision: specs, decisions, related issues, quotes from meetings and chats, glossary concepts and people,
 best first, each with an excerpt, cut to `budget_tokens` (characters / 4). `omitted` counts per
 section the items the budget left out. Over REST: `GET /api/v1/context-pack/?ref=ACME-12`.
 
@@ -290,6 +323,8 @@ Every item an agent can cite has a **ref**, the same text the tools print:
 | `wiki:ACME/release-process` | a wiki page (`#2` after it: its comment 2) |
 | `meeting:ACME/12` | a meeting |
 | `meeting:ACME/12#p41` | passage 41 of that meeting's transcript |
+| `chat:ACME/7` | a chat |
+| `chat:ACME/7#p34` | message 34 of that chat |
 | `decision:ACME/12` | a decision of the decision log |
 | `attachment:7` | a file on an issue, a comment or a wiki page |
 | `commit:3f9a2c41b7e0` | a commit, by its SHA or the first 4 or more characters of it |
@@ -314,17 +349,19 @@ Before an agent answers with citations, `specivo_resolve_refs(refs, since)` chec
 once. For each one it answers:
 
 - `visible`: whether you may still open it, by the same rules as everywhere else: the project's
-  modules and your roles, private issues and notes, and for a meeting whether you are let in (an
-  agent that works for a person sees only the meetings that person may open). A file, commit or pull
+  modules and your roles, private issues and notes, and for a meeting or chat whether you are let in (an
+  agent that works for a person sees only the ones that person may open). A file, commit or pull
   request is visible through what it belongs to: a file through its issue, comment or wiki page (a
   meeting recording never), a commit or pull request through an issue it is linked to, and a commit
   SHA also through an issue whose `commits` field holds it. A version, sprint or pattern is visible
   when you may view the issues of its project (with issue tracking turned on), and a private pattern
   only when you would see its private issues. An abbreviated SHA in that field
   and a visible full SHA it matches count as one commit. Use a longer prefix or the full SHA
-  when several visible commits share a prefix. A check for that shared prefix returns `visible: false`;
+  when several visible commits share a prefix. A check for that shared prefix returns `visible: false`.
+  The anchor of a deleted chat message is not visible either, although a quote still shows its placeholder;
 - `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after
-  that time. A meeting also counts as changed when its transcript was edited. A commit never changes:
+  that time. A meeting also counts as changed when its transcript was edited, and a chat
+  when a message arrived or was edited. A commit never changes:
   a SHA known only from an issue's `commits` field has no `updated_at`, and `changed` is false. The
   `url` of a file is its download; of a commit or pull request, its page on the forge, or the
   issue's page when there is none;

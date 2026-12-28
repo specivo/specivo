@@ -59,7 +59,7 @@ from specivo.conversations import ports
 from specivo.conversations.ids import add_months, month_bounds, month_lower_bound, month_of, timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import KIND_MEETING, SEARCH_INDEX_VERSION, Conversation
 from specivo.conversations.models.message import PassageAttachment
-from specivo.conversations.models.passage import STATE_LIVE, Passage, Speaker
+from specivo.conversations.models.passage import ERASED_PLACEHOLDER, STATE_LIVE, Passage, Speaker
 from specivo.conversations.models.search import PassageChunk
 from specivo.conversations.services import chunking, vector_store
 from specivo.conversations.services.chunking import Chunk, Piece
@@ -132,8 +132,8 @@ async def _covering(session: AsyncSession, conversation: Conversation, ids: Coll
 
 
 def _has_words(passage: Any, kind: str) -> ColumnElement[bool]:
-    """Whether the passage says anything the index reads: one that does not (a photo) separates no turn."""
-    words: ColumnElement[bool] = passage.text != ""
+    """Whether the passage says anything the index reads: a photo or an erased message separates no turn."""
+    words: ColumnElement[bool] = passage.text.not_in(("", ERASED_PLACEHOLDER))
     if kind == KIND_MEETING:
         return words
     file = aliased(PassageAttachment)
@@ -220,6 +220,7 @@ async def _pieces(session: AsyncSession, conversation: Conversation, *conditions
                 Passage.kind == conversation.kind,
                 Passage.conversation_id == conversation.id,
                 Passage.state == STATE_LIVE,
+                Passage.text != ERASED_PLACEHOLDER,
                 *conditions,
             )
             .order_by(*_reading_order(conversation.kind))

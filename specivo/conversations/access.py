@@ -299,26 +299,41 @@ async def guard(
         await _require_opens(session, actor, permission, conversation)
 
 
+async def lock_project_for_chat_write(session: AsyncSession, actor: User, project_id: int) -> User:
+    """Lock a project before creating a chat or connect code and recheck the caller's access."""
+    core = ports.access()
+    if not await core.lock_project(session, project_id):
+        raise conversation_not_found()
+    actor = await core.refresh_write_actor(session, actor)
+    if not await core.module_enabled(session, project_id, KIND_CHAT):
+        raise conversation_not_found()
+    await _require_write_permission(session, actor, MANAGE, project_id)
+    return actor
+
+
+async def _require_write_permission(session: AsyncSession, actor: User, permission: str, project_id: int) -> None:
+    core = ports.access()
+    if not await core.has_permission(session, actor, project_id, permission):
+        raise PermissionDeniedError(_("You no longer have permission to change this conversation"))
+    await core.require_write(session, actor, project_id, permission)
+
+
 async def recheck_under_lock(
     session: AsyncSession, actor: User, permission: str, conversation: Conversation
 ) -> Conversation:
     """Lock the conversation and check again, from fresh rows, that *actor* and an agent's person may write to it.
 
-    Every write calls this before it reads or changes anything: a member
-    removed, an access change or a delete that committed since the route
-    found the conversation refuses the write with the route's 404. The
-    account is checked again for the authentication channel. Losing only
-    the write permission returns 403. A write
-    that stores user ids locks the users first (``People.lock_users``): a
-    user's delete takes its row, then its rows here.
+    Chat edits that use viewer access call this before changing a conversation:
+    removal, an access change or a delete since the route found it returns 404.
+    The account is checked again for its authentication channel and loss of the
+    write permission returns 403. Writes that name users lock them first
+    (``People.lock_users``): a user's delete takes its row before the chat's row.
     """
     locked = await lock(session, conversation)
     core = ports.access()
     actor = await core.refresh_write_actor(session, actor)
     await _require_opens(session, actor, permission, locked)
-    if not await core.has_permission(session, actor, locked.project_id, permission):
-        raise PermissionDeniedError(_("You no longer have permission to change this conversation"))
-    await core.require_write(session, actor, locked.project_id, permission)
+    await _require_write_permission(session, actor, permission, locked.project_id)
     return locked
 
 

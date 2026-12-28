@@ -62,6 +62,8 @@ from specivo.models.journal import Journal
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage, WikiRedirect
 from specivo.services import entity_link_digest as link_digest
+from specivo.services.entity_link_clients import KIND_WITH_CLIENT, frontier_client_edges
+from specivo.services.entity_link_conversations import CONVERSATION_ITEM_KINDS
 from specivo.services.entity_link_decisions import DECISION_KINDS
 from specivo.services.entity_link_frontier import frontier_edges
 from specivo.services.entity_link_hub_roots import is_hub_ref, resolve_hub_root
@@ -92,6 +94,7 @@ from specivo.services.entity_link_source import TextLinkSource, load_source
 from specivo.services.entity_link_store import TextLinkRow as _Row
 from specivo.services.entity_link_store import delete_text_links, link_rows, resolve_issue_keys, store_text_links
 from specivo.services.entity_link_types import (
+    CONVERSATION,
     ISSUE,
     WIKI_PAGE,
     resolve_item_ref,
@@ -113,12 +116,13 @@ _LOCK_NAMESPACE = int(LockNamespace.LINK_TARGET_PROJECT)
 # Values per ``IN (...)`` when resolving targets.
 _RESOLVE_BATCH = 100
 
-# What the REST API and the web pages read when no kinds are given: links between items (decisions
-# and meetings included, ``entity_link_decisions``, ``entity_link_meetings``), no hubs.
-ITEM_KINDS = STORED_LINK_KINDS | STRUCTURED_KINDS | DECISION_KINDS | MEETING_ITEM_KINDS
+# What the REST API and the web pages read when no kinds are given: links between items (decisions,
+# meetings and chats included: ``entity_link_decisions``, ``_meetings``, ``_conversations``), no hubs.
+ITEM_KINDS = STORED_LINK_KINDS | STRUCTURED_KINDS | DECISION_KINDS | MEETING_ITEM_KINDS | CONVERSATION_ITEM_KINDS
 # Every kind a read may name: items, the edges from an issue or page to a tag, metadata value,
 # version, sprint, assignee or (opt-in per project) another person who worked on it
-# (``entity_link_nodes``, ``entity_link_people``), a meeting's version or sprint, and suggested links.
+# (``entity_link_nodes``, ``entity_link_people``), to its client
+# (``entity_link_clients``), a meeting's version or sprint, and suggested links.
 ALL_KINDS = ITEM_KINDS | HUB_KINDS | MEETING_HUB_KINDS | {KIND_SIMILAR}
 # What a read without kinds may return at most: suggestions only ever come when asked for.
 DEFAULT_KINDS = ALL_KINDS - {KIND_SIMILAR}
@@ -530,11 +534,12 @@ class EntityLinkService:
         reader: GraphReader | None = None,
         suggestions: bool = False,
         window: TimeWindow | None = None,
+        expand_chats: bool = True,
     ) -> LinkGraph:
         """Return the neighbours of *root* that *user* may see.
 
-        *root* is an issue, a wiki page, a decision or a hub (``entity_link_nodes``: a tag,
-        metadata value, version, sprint or user). The caller has already
+        *root* is an issue, a wiki page, a decision, a chat or a hub (``entity_link_nodes``: a tag,
+        metadata value, version, sprint, user or client). The caller has already
         checked that *user* may see it.
 
         - ``direction``: ``out`` (what *root* links to, plus all its relations,
@@ -567,6 +572,9 @@ class EntityLinkService:
         - ``window``: give every edge its time (``at``) and keep, at every
           hop, only the edges inside the window (``entity_link_time``); with
           ``as_of``, issue nodes report their status then. None: no times.
+        - ``expand_chats``: false keeps a chat met on the way a leaf even when
+          *kinds* names one of its kinds, but for its client; a chat as *root*
+          always lists its own.
         """
         wanted, explicit = _check_read(direction, depth, kinds, default_kinds, hub_root=root[0] in HUB_TYPES)
         if root[0] in HUB_TYPES:
@@ -578,12 +586,16 @@ class EntityLinkService:
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
         model_id = await _similar_model(session, wanted)
-        walk = Walk(root, limit)
+        walk = Walk(root, limit, frozenset() if expand_chats else frozenset({CONVERSATION}))
         cap = NeighbourCap(limit + 1, reader.decisions)
         frontier: list[NodeKey] = [root]
         for hop in range(depth):
             raw = await frontier_edges(session, frontier, direction, wanted, cap, model_id)
             raw.extend(await reader.batched_edges(frontier, direction, wanted, limit + 1))
+            # A chat kept as a leaf still shows its client: one edge, no other topics.
+            raw.extend(
+                await frontier_client_edges(reader.hubs, walk.kept, direction, wanted & {KIND_WITH_CLIENT}, limit)
+            )
             if not suggestions:
                 raw = [e for e in raw if not e.suggested or e.kind == KIND_SIMILAR]
             next_frontier = walk.take(await _in_window(clock, await reader.filter(raw)), hop, explicit)
@@ -780,14 +792,15 @@ def _check_read(
 ) -> tuple[frozenset[str], frozenset[str]]:
     """Validate a read; return the kinds to read and those asked for explicitly (which expand hubs).
 
-    A hub root (tag, component, metadata, version, sprint, user) may read
+    A hub root (tag, component, metadata, version, sprint, user, client) may read
     three hops deep; an issue or wiki page at most two.
     """
     if direction not in DIRECTIONS:
         raise ValueError(f"direction must be one of {', '.join(DIRECTIONS)}")
     if depth == ENTITY_LINKS_HUB_MAX_DEPTH and not hub_root:
         raise ValueError(
-            f"depth={ENTITY_LINKS_HUB_MAX_DEPTH} is only for a tag, component, metadata, version, sprint or user root"
+            f"depth={ENTITY_LINKS_HUB_MAX_DEPTH} is only for a tag, component, metadata, version, sprint, user "
+            "or client root"
         )
     if depth not in range(1, ENTITY_LINKS_HUB_MAX_DEPTH + 1):
         raise ValueError(f"depth must be 1 or 2 (up to {ENTITY_LINKS_HUB_MAX_DEPTH} from a hub root)")
@@ -838,7 +851,7 @@ async def resolve_root(session: AsyncSession, user: User, ref: str, *, hubs: boo
 
     Hub refs (``tag:ACME/<name>``, ``component:ACME/<value>``,
     ``metadata:ACME/<key>/<value>``, ``version:ACME/<name>``,
-    ``sprint:ACME/<name>``, ``user:<login>``) are resolved by
+    ``sprint:ACME/<name>``, ``user:<login>``, ``client:<key>``) are resolved by
     ``entity_link_hub_roots.resolve_hub_root`` when *hubs* is true; otherwise
     they are not found, so an issue or page route never serves a hub.
     Item refs go to their type's handler (``entity_link_types``); a ref of a

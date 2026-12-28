@@ -169,13 +169,14 @@ Meetings are part of the project's [link graph](../wiki/history-linking.md#seein
 
 - A meeting is drawn as a rounded square in its own colour, named **Meeting** in the legend.
 - The issues and pages it is attached to, and those its passages are linked to, connect to it
-  ("discussed in"), and so do its version and sprint ("meeting for"). **Meetings**, under **Show
-  links**, shows or hides these lines.
+  ("discussed in"), and so do its version and sprint ("meeting for"). **Meetings and chats**, under
+  **Show links**, shows or hides these lines.
 
 For AI agents, `specivo_get_links` takes a meeting (`meeting:ACME/12`) and returns the passage, the
 excerpt and the quote of each link. The **context pack** of an issue or a page
 (`specivo_context_pack`) lists the passages linked to it, verified transcripts and recent meetings
-first. `specivo_show_issue` and `specivo_read_wiki` add a **Meetings** line with up to five quotes.
+first. `specivo_show_issue` and `specivo_read_wiki` add a **Conversations** line with up to five
+quotes, from meetings and chats together.
 
 The people who spoke in a meeting can count in **who knows about it** (`specivo_who_knows`) when the
 project adds `meeting_speaker` to its people in the link graph. It is off by default; there is no box

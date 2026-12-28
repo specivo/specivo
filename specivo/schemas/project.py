@@ -277,9 +277,9 @@ class ProjectUpdate(BaseModel):
         description=(
             "People edges the link graph shows, from issues and wiki pages to the people who worked on them: "
             "author (authored), commenter (commented), wiki_editor (edited), time_logger (logged_time); "
-            "meeting_speaker is accepted and has no edge yet. Replaces the stored list; an empty list turns them "
-            "off, the default. Only a person signed in may add a value: through an API key it is 403 "
-            "api_key_not_allowed."
+            "meeting_speaker (spoke_in, from a meeting) and conversation_speaker (wrote_in, from a chat) likewise. "
+            "Replaces the stored list; an empty list turns them off, the default. Only a person signed in may add "
+            "a value: through an API key it is 403 api_key_not_allowed."
         ),
     )
     meeting_media_retention_days: int | None = Field(

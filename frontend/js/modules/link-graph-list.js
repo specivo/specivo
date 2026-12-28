@@ -7,7 +7,7 @@
    Everything is built as DOM nodes with textContent: titles, refs and
    provenance names are stored text and never reach the page as HTML. */
 
-import { edgeKindText, fill, isHub, nodeCategory, provenanceLines, safeHref } from './link-graph-data';
+import { edgeKindText, fill, isHub, nodeCategory, provenanceLines, quotesText, safeHref } from './link-graph-data';
 
 function typeOrder(node, rootRef) {
     if (node.ref === rootRef) return 0;
@@ -74,7 +74,7 @@ function linkRow(state, edge) {
     shown.setAttribute('aria-hidden', 'true');
     ends.append(shown, span('sp-visually-hidden', fill(msg('link-ends'), { source, target })));
     li.append(ends);
-    const details = [edge.label, edge.via, edge.suggested ? msg('suggested') : ''].filter(Boolean);
+    const details = [edge.label, edge.via, quotesText(msg, edge), edge.suggested ? msg('suggested') : ''].filter(Boolean);
     details.concat(provenanceLines(state.text, edge.provenance)).forEach((line) => {
         li.append(span('sp-graph-link-meta', line));
     });

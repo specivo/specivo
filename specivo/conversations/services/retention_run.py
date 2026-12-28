@@ -17,7 +17,8 @@ steps behind and the next one goes on from there:
    the lock.
 4. **What is left of them**: the keys of external message ids, requests that
    ended before the floor (with what people were told about them) and the
-   batches that brought them.
+   batches that brought them. Last, the accounts of deleted chats that no other
+   chat names (``erasure.forget_unseen_accounts``).
 
 In the transaction that deletes passages, the excerpts of them go or shrink
 (which tells core, so its links go too), and core clears what it keeps of a
@@ -35,7 +36,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import batched
 from typing import Any, cast
 
@@ -48,7 +49,7 @@ from specivo.conversations.models.conversation import Conversation, MessageKey
 from specivo.conversations.models.passage import Passage, PassageRedaction, PassageRevision, PassageRevisionOriginal
 from specivo.conversations.models.request import Request
 from specivo.conversations.models.source import IngestBatch
-from specivo.conversations.services import excerpt_hooks, index, partitions, retention
+from specivo.conversations.services import erasure, excerpt_hooks, index, partitions, retention
 from specivo.conversations.services.conversation_service import announce_write
 from specivo.conversations.services.retention import ConversationPlan, IdRange, MonthPlan, Plan
 from specivo.core.sql_ids import id_in
@@ -61,6 +62,8 @@ BATCH = 5000
 CONVERSATIONS = 200
 #: The error noted for a conversation somebody else was writing to.
 BUSY = "busy"
+#: An account no chat names any more is kept this long: a batch may be bringing its first message.
+UNSEEN_FOR = timedelta(days=1)
 #: Seconds before a month that failed is tried again: a backup, say, holds every table for as long as it reads.
 RETRY_AFTER = (60, 300, 900, 1800)
 
@@ -348,6 +351,9 @@ class _Run:
             self.result.requests += requests
             self.result.message_keys += keys
             self.result.ingest_batches += batches
+        unseen_since = self.plan.at - UNSEEN_FOR
+        for source_id in await self._step("sources", erasure.sources, self.session) or ():
+            await self._step("accounts", erasure.forget_unseen_accounts, self.session, unseen_since, source_id)
 
     async def _tidy(self, ids: Sequence[int]) -> tuple[int, int, int]:
         session = self.session

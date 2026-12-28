@@ -71,6 +71,8 @@ class WebhookDelivery(Base, TimestampMixin):
             "created_at",
             postgresql_where=text("status IN ('succeeded', 'failed')"),
         ),
+        # Erasing a person takes their words out of the stored bodies too (erased_copies).
+        Index("ix_webhook_deliveries_issue_id", text("(((payload -> 'data') -> 'issue') ->> 'id')")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

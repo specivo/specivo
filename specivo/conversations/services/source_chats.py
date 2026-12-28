@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import (
+    FACT_TITLE_ERASED,
     KIND_CHAT,
     ORIGIN_PERSON,
     ROLE_OWNER,
@@ -155,7 +156,7 @@ async def _connect(
     code = await connect_codes.find_usable(session, sent_code, locked=True)
     if code is None or not project or author_id not in alive:
         raise await _code_invalid(session, source, actor)
-    await ingest_access.require_ingest(session, source, actor, project_id)
+    await ingest_access.require_ingest(session, source, actor, project_id, locked=True)
     if not await ports.access().account_holds(session, author_id, project_id, access.MANAGE):
         raise await _code_invalid(session, source, actor)
     chat = await _create(session, source, external_chat_id, code, _facts(data))
@@ -241,6 +242,8 @@ async def _update_facts(
     source = await ingest_access.open_source(session, source.id, actor, lock_for="send")
     chat = await ingest_access.open_chat(session, source, external_chat_id, actor, locked=True)
     known = chat.source_facts
+    if known.get(FACT_TITLE_ERASED):
+        sent = {name: value for name, value in sent.items() if name != "title"}
     facts = {**known, **sent}
     if facts == known:
         return chat

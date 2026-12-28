@@ -47,6 +47,8 @@ here (:func:`register_ports`).
   (:mod:`~specivo.conversations.services.request_reminders`), and the excerpts of
   whole messages that link them to issues
   (:mod:`~specivo.conversations.services.chat_excerpts`).
+- **Chats for the link graph**: the ones a reader may open, their quotes and
+  who wrote in them (:mod:`~specivo.conversations.services.graph_reads`).
 - **What was said** in the chats of clients, in numbers
   (:mod:`~specivo.conversations.services.activity`).
 - **Policies** of the kinds register here; core hears of a chat that is
@@ -68,6 +70,9 @@ here (:func:`register_ports`).
   conversations are kept, what the next run deletes, the run itself
   (:func:`apply_retention`), what core clears with a transcript
   (:func:`register_expired`), and legal holds (:func:`set_legal_hold`).
+- **Erasure** of a person (:mod:`~specivo.conversations.services.erasure`,
+  :mod:`~specivo.conversations.services.erasure_subject`): the request, the
+  steps of its job, and who is not recorded again.
 - **Partitions** of the passage tables per kind
   (:mod:`~specivo.conversations.services.partitions`): the sibling groups
   for the registry, create ahead, drop a past month, the health check's
@@ -106,9 +111,11 @@ from specivo.conversations.models.conversation import (
     ROLE_OWNER,
     Conversation,
 )
+from specivo.conversations.models.erasure import ErasureConversation, ErasureRequest
 from specivo.conversations.models.excerpt import MAX_PARTS as EXCERPT_MAX_PARTS
 from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
-from specivo.conversations.models.passage import REDACTED_PLACEHOLDER
+from specivo.conversations.models.identity import ChatIdentity
+from specivo.conversations.models.passage import ERASED_PERSON, ERASED_PLACEHOLDER, REDACTED_PLACEHOLDER
 from specivo.conversations.models.request import ANSWERED as REQUEST_ANSWERED
 from specivo.conversations.models.request import OPEN as REQUEST_OPEN
 from specivo.conversations.models.request import Request as ChatRequest
@@ -168,10 +175,13 @@ from specivo.conversations.services import (
     chat_accounts,
     chat_excerpts,
     chat_people,
+    erasure,
+    erasure_subject,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
     notice_texts,
     retention,
 )
+from specivo.conversations.services import graph_reads as chat_graph
 from specivo.conversations.services import request_list as chat_request_list
 from specivo.conversations.services import request_reminders as chat_reminders
 from specivo.conversations.services import request_report as chat_request_report
@@ -307,6 +317,7 @@ from specivo.conversations.services.transcript_redaction import (
     has_purged_redactions,
     has_redactions,
     redacted_numbers,
+    withholds_recording,
 )
 from specivo.conversations.services.transcript_redaction import lineage_of as passage_lineage
 from specivo.conversations.services.transcript_redaction import list_for_reader as redactions_for_reader
@@ -346,6 +357,13 @@ from specivo.conversations.transcripts import parse_speech_transcript
 from specivo.conversations.transcripts.text import normalize as clean_name
 
 __all__ = [
+    "ChatIdentity",
+    "ERASED_PERSON",
+    "ErasureConversation",
+    "ErasureRequest",
+    "ERASED_PLACEHOLDER",
+    "erasure",
+    "erasure_subject",
     "ClientAttendance",
     "EMBEDDINGS_TABLE",
     "SEARCH_DEFAULT_WINDOW",
@@ -501,6 +519,7 @@ __all__ = [
     "get",
     "has_purged_redactions",
     "has_redactions",
+    "withholds_recording",
     "ids_of_project",
     "last_passage_ms",
     "lock",
@@ -547,6 +566,7 @@ __all__ = [
     "notice_for_source",
     "notice_texts",
     "chat_excerpts",
+    "chat_graph",
     "chat_people",
     "chat_request_list",
     "chat_request_report",

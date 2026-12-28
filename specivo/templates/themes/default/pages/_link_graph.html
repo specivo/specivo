@@ -22,7 +22,7 @@
   ("attachment_link", _("Links to files"), true),
   ("typed_link", _("Accepted suggestions"), true),
   ("decision_link,decided_in,supersedes", _("Decisions"), true),
-  ("discussed_in,held_for", _("Meetings"), true),
+  ("discussed_in,held_for,requested_in", _("Meetings and chats"), true),
   ("attachment", _("Attachments"), true),
   ("commit", _("Commits"), true),
   ("pull_request", _("Pull requests"), true),
@@ -31,6 +31,7 @@
   ("targets_version", _("Versions"), false),
   ("in_sprint", _("Sprints"), false),
   ("assigned_to", _("Assignees"), false),
+  ("client_of,with_client", _("Clients"), false),
   ("mentions", _("Concepts (AI)"), false),
 ] %}
 {% set type_labels = {
@@ -48,6 +49,8 @@
   "concept": _("Concept"),
   "decision": _("Decision"),
   "meeting": _("Meeting"),
+  "conversation": _("Chat"),
+  "client": _("Client"),
   "broken": _("Missing target"),
 } %}
 {% set kind_labels = {
@@ -75,6 +78,10 @@
   "discussed_in": _("discussed in"),
   "held_for": _("meeting for"),
   "spoke_in": _("spoke in"),
+  "requested_in": _("requested in"),
+  "with_client": _("chat with client"),
+  "client_of": _("client"),
+  "wrote_in": _("wrote in"),
 } %}
 {% set origin_labels = {
   "person": _("added by a person"),
@@ -119,6 +126,7 @@
      data-msg-cap="{{ _('The graph is full: open an item to explore from there.') }}"
      data-msg-summary="{{ _('%(nodes)s items, %(edges)s links') }}"
      data-msg-degree="{{ _('%(count)s items') }}"
+     data-msg-quotes="{{ _('%(count)s quotes') }}"
      data-msg-expand="{{ _('Show its items') }}"
      data-msg-expanded="{{ _('Items shown') }}"
      data-msg-open="{{ _('Open') }}"
@@ -164,7 +172,7 @@
   </div>
 
   <ul class="sp-graph-legend" aria-label="{{ _('Legend') }}">
-    {% for type, label in [("issue", _("Issue")), ("wiki_page", _("Wiki page")), ("development", _("Commit or pull request")), ("attachment", _("Attachment")), ("decision", _("Decision")), ("meeting", _("Meeting")), ("hub", _("Tag, component, version, sprint or assignee")), ("broken", _("Missing target"))] %}
+    {% for type, label in [("issue", _("Issue")), ("wiki_page", _("Wiki page")), ("development", _("Commit or pull request")), ("attachment", _("Attachment")), ("decision", _("Decision")), ("meeting", _("Meeting")), ("conversation", _("Chat")), ("hub", _("Tag, component, version, sprint, assignee or client")), ("broken", _("Missing target"))] %}
     <li><span class="sp-graph-swatch sp-graph-swatch--{{ type }}" aria-hidden="true"></span>{{ label }}</li>
     {% endfor %}
     <li><span class="sp-graph-swatch sp-graph-swatch--suggested" aria-hidden="true"></span>{% trans %}Suggested link{% endtrans %}</li>

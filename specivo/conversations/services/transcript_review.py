@@ -124,6 +124,7 @@ from specivo.conversations.schemas.transcript_review import (
     TranscriptVerificationOut,
 )
 from specivo.conversations.services import (
+    erasure,
     index,
     passage_hooks,
     passage_revisions,
@@ -219,6 +220,7 @@ class TranscriptReviewService:
         if review and not policy.reviewable:
             raise not_reviewable()
         owner = await policy.begin_write(session, conversation, actor)
+        await erasure.refuse_while_running(session, conversation)
         return _Write(conversation, policy, owner)
 
     def _of(self, conversation: Conversation) -> tuple[Any, Any]:

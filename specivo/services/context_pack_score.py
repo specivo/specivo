@@ -7,8 +7,8 @@
   a typed ``documents`` / ``implements`` link or a decision 1.0, parent and
   child 0.8, a ``blocks`` / ``precedes`` relation 0.8 (either direction),
   ``relates`` 0.6, other relations and typed links 0.5, a text link 0.6, a
-  meeting that discussed the item (and its passages) 0.7, a concept 0.3; the
-  weights are ``CONTEXT_PACK_KIND_WEIGHTS``.
+  meeting or chat that discussed the item (and its passages) 0.7, the chat
+  the item was requested in 0.8, a concept 0.3; the weights are ``CONTEXT_PACK_KIND_WEIGHTS``.
 - ``confidence``: the link's confirmation (:func:`confidence`): explicit or
   confirmed 1.0, agent-confirmed 0.9, unconfirmed 0.8, an unconfirmed LLM
   link its own confidence, rejected 0 (a rejected link is never read, so
@@ -53,6 +53,8 @@ INVERSE_LABELS = {
 }
 #: Edge kinds that are text links, weighted alike.
 TEXT_LINK_KINDS = frozenset({KIND_WIKI_LINK, KIND_MENTION, KIND_ATTACHMENT_LINK})
+#: Edge kinds weighted under another name.
+_WEIGHT_OF_KIND = {"mentions": "concept", "discussed_in": "passage", "requested_in": "request"}
 #: Edge kinds of the decision log: any of them reaching an item weighs as a decision.
 DECISION_EDGE_KINDS = DECISION_KINDS
 #: Days in the recency's year.
@@ -97,11 +99,7 @@ def kind_weight(step: Step, *, to_decision: bool = False) -> float:
         return weights.get(f"relation:{family}", weights["relation"])
     if step.kind in TEXT_LINK_KINDS:
         return weights["text_link"]
-    if step.kind == "mentions":
-        return weights["concept"]
-    if step.kind == "discussed_in":
-        return weights["passage"]
-    return weights.get(step.kind, weights["relation"])
+    return weights.get(_WEIGHT_OF_KIND.get(step.kind, step.kind), weights["relation"])
 
 
 def confidence(step: Step) -> float:

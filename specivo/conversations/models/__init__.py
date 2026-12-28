@@ -7,6 +7,7 @@ from specivo.conversations.models.conversation import (
     ProjectCounter,
     Thread,
 )
+from specivo.conversations.models.erasure import ErasureBlock, ErasureConversation, ErasureRequest
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
 from specivo.conversations.models.message import PassageAttachment, PassageReaction
@@ -27,6 +28,9 @@ __all__ = [
     "ConnectCode",
     "Conversation",
     "ConversationMember",
+    "ErasureBlock",
+    "ErasureConversation",
+    "ErasureRequest",
     "Excerpt",
     "ExcerptPart",
     "IdentityMemory",

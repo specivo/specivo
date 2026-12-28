@@ -7,8 +7,8 @@
     **verified link**: that user proved the account is theirs with a code
     (or an administrator said so). ``verified_at`` stays when the link goes:
     the account was somebody's once. ``period_started_at`` is when the link
-    last changed after the first one. ``do_not_record`` is kept for the rule that
-    will read it. ``id`` names the row in the API.
+    last changed after the first one. ``do_not_record``: what the account sends
+    is not stored (``services.erasure_blocks``). ``id`` names the row in the API.
 ``identity_memory``
     Per project: the external participant an account was mapped to by hand, for
     the next chat of the project it writes in. Never a user: only a verified

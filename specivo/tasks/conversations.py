@@ -24,6 +24,10 @@
   embedding of what has none.
 - sweep_request_gaps: every five minutes, tell people of the client requests
   that wait too long (``specivo.services.chat_request_reminders``).
+- run_conversation_erasures: when an administrator confirms the erasure of a
+  person, and every ten minutes: carry out the confirmed requests
+  (``specivo.services.conversation_erasure``). A run that was stopped is
+  taken up by the next one.
 """
 
 from __future__ import annotations
@@ -191,6 +195,44 @@ async def _sweep_gaps_async() -> int:
     if reminded:
         logger.info("Request reminder sweep: %d requests", reminded)
     return reminded
+
+
+@celery_app.task(max_retries=0)
+def run_conversation_erasures() -> None:
+    """Carry out the confirmed erasures; what fails is noted on the request and tried again by the next run."""
+    try:
+        run_async(_run_erasures_async())
+    except Exception as exc:  # noqa: BLE001 - an error's text can quote what is being erased
+        logger.warning("Conversation erasure stopped: %s", type(exc).__name__)
+
+
+async def _run_erasures_async() -> int:
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from specivo.core.config import get_settings
+    from specivo.core.lock_namespaces import LockNamespace
+    from specivo.core.locks import try_advisory_lock
+    from specivo.core.task_limits import soft_limit_reached
+    from specivo.services import acting_principal
+    from specivo.services.conversation_erasure import run
+    from specivo.tasks._async import task_session
+
+    # A lock of the database: it goes with a killed worker, so the next run takes the erasure up at once.
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
+    try:
+        async with try_advisory_lock(engine, LockNamespace.CONVERSATION_ERASURE, 0) as acquired:
+            if not acquired:
+                logger.debug("Conversation erasure skipped: another worker is at it")
+                return 0
+            with acting_principal.autonomous():
+                async with task_session() as session:
+                    ended = await run(session, soft_limit_reached)
+    finally:
+        await engine.dispose()
+    if ended:
+        logger.info("Conversation erasure: %d requests ended", ended)
+    return ended
 
 
 @worker_ready.connect

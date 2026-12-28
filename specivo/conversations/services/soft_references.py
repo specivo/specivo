@@ -38,6 +38,7 @@ from sqlalchemy import Executable, case, delete, exists, func, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
 from specivo.conversations.models.conversation import Conversation, ConversationMember
+from specivo.conversations.models.erasure import ErasureRequest
 from specivo.conversations.models.excerpt import Excerpt
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
 from specivo.conversations.models.notice import NoticeText
@@ -93,6 +94,8 @@ OUTSIDE: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
         ConnectCode.created_by_id,
         ChatIdentity.user_id,
         NoticeText.created_by_id,
+        ErasureRequest.requested_by_id,
+        ErasureRequest.confirmed_by_id,
     )
 }
 #: Per core row kind: the columns whose rows, of no conversation, are deleted with that row.

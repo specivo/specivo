@@ -84,10 +84,10 @@ async def _redaction_refusal(session: AsyncSession, meeting: Meeting, actor: Use
 
     A purged redaction refuses everyone: nobody may import over it.
     """
-    if not await conversations.has_redactions(session, meeting.conversation_id):
-        return False
     if await conversations.has_purged_redactions(session, meeting.conversation_id):
         return True
+    if not await conversations.has_redactions(session, meeting.conversation_id):
+        return False
     return not await conversations.can_see_redacted(session, actor, meeting.project_id)
 
 

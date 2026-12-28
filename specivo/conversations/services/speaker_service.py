@@ -117,7 +117,7 @@ from specivo.conversations.schemas.speaker import (
     SpeakerOut,
     SpeakerProposalOut,
 )
-from specivo.conversations.services import speaker_memory
+from specivo.conversations.services import erasure, speaker_memory
 from specivo.conversations.services.speaker_names import mapping_author, names_of_keys, people_of, speaker_out
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -457,6 +457,7 @@ class SpeakerService:
         policy = policy_for(conversation.kind)
         on_mapped = await _ask_listeners(session, conversation, actor)
         owner = await policy.begin_write(session, conversation, actor)
+        await erasure.refuse_while_running(session, conversation)
         scope = _Scope(conversation, policy, owner)
         project_id = conversation.project_id
         speaker = await session.scalar(
