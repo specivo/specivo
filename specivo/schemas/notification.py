@@ -34,6 +34,7 @@ Reason = Literal[
     "participant",
     "request_escalated",
     "request_overdue",
+    "request_assigned",
     "administrator",
 ]
 Category = Literal["direct", "comments", "changes", "system"]

@@ -1,33 +1,51 @@
-"""Notifications about client requests that wait too long: one row per person and chat.
+"""Notifications about client requests that wait too long or were assigned: one row per person and chat.
 
 ``conversations.chat_reminders`` decides who is told of which requests, and
 only names people who may open the chat; this module writes it down and
-takes it back. A row holds ids only: the chat, and its requests in
-``data["requests"]``. What it says is put together for each reader
+takes it back. A row holds ids only: the chat, its requests that wait too
+long in ``data["requests"]``, and those assigned to the person in
+``data["assigned"]``. What it says is put together for each reader
 (``notification_render_chats``, ``notification_email_chats``), and a reader
 who may not open the chat any more neither gets nor counts it
 (``notification_store.reader_inbox_clause``).
 
-A request that waits no more leaves the rows; a row without any is done.
+A request that waits no more leaves the rows, as one that is assigned to
+somebody else leaves ``assigned``; a row without any is done.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core.utils import utcnow
-from specivo.models.notification import Notification, NotificationCategory, NotificationKind, NotificationReason
+from specivo.models.notification import (
+    REQUEST_KEYS,
+    Notification,
+    NotificationCategory,
+    NotificationKind,
+    NotificationReason,
+)
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
 from specivo.services.notification_preferences import resolve_channels
-from specivo.services.notification_writer import Candidate, RowSpec, row_for, store
+from specivo.services.notification_writer import REASON_RANK, Candidate, RowSpec, is_automation, row_for, store
+
+
+@dataclass(frozen=True, slots=True)
+class _News:
+    """What one person is told now: ids of requests by ``data`` key, and why."""
+
+    reason: NotificationReason
+    requests: dict[str, list[int]]
 
 
 async def write(session: AsyncSession, reminders: conversations.chat_reminders.Reminders) -> int | None:
@@ -40,35 +58,70 @@ async def write(session: AsyncSession, reminders: conversations.chat_reminders.R
     users = await _lock_people(session, reminders)
     if users is None:
         return None
+    news = {
+        user_id: _News(
+            NotificationReason.REQUEST_ESCALATED if told.escalated else NotificationReason.REQUEST_OVERDUE,
+            {"requests": told.request_ids},
+        )
+        for user_id, told in reminders.told.items()
+    }
+    return await _tell(session, reminders.conversation_id, reminders.project_id, users, news)
+
+
+async def write_assigned(
+    session: AsyncSession, chat: conversations.ConversationRef, request_id: int, assignee_id: int, actor_id: int
+) -> None:
+    """Tell *assignee_id*, whose account the caller has locked, that the request is theirs."""
+    people = {user.id: user for user in await session.scalars(select(User).where(User.id.in_({assignee_id, actor_id})))}
+    news = _News(NotificationReason.REQUEST_ASSIGNED, {"assigned": [request_id]})
+    await _tell(
+        session, chat.id, chat.project_id, [people[assignee_id]], {assignee_id: news}, actor=people.get(actor_id)
+    )
+
+
+async def _tell(
+    session: AsyncSession,
+    conversation_id: int,
+    project_id: int,
+    users: Sequence[User],
+    news: Mapping[int, _News],
+    *,
+    actor: User | None = None,
+) -> int:
+    """Write the row of each of *users*, together with what they were told before; how many get one."""
     direct = NotificationCategory.DIRECT.value
-    channels = await resolve_channels(session, reminders.project_id, {(user.id, direct) for user in users})
+    channels = await resolve_channels(session, project_id, {(user.id, direct) for user in users})
     in_app = [user.id for user in users if channels[(user.id, direct)][0]]
-    seen = await _take_read_rows(session, reminders.conversation_id, in_app)
+    seen = await _take_read_rows(session, conversation_id, in_app)
     rows = []
     for user in users:
-        spec = _spec(user, reminders, seen[user.id])
-        row = row_for(spec, user, Candidate(spec.kind, spec.reason), channels, automation=False)
+        reason, requests = _with_seen(news[user.id], seen[user.id])
+        spec = RowSpec(
+            user_id=user.id,
+            kind=NotificationKind.CONVERSATION,
+            reason=reason,
+            project_id=project_id,
+            issue_id=None,
+            journal_id=None,
+            actor_id=actor.id if actor is not None else None,
+            at=utcnow(),
+            conversation_id=conversation_id,
+            requests=requests,
+        )
+        row = row_for(spec, user, Candidate(spec.kind, spec.reason), channels, automation=is_automation(actor))
         if row is not None:
             rows.append(row)
     await store(session, rows)
     return len(rows)
 
 
-def _spec(user: User, reminders: conversations.chat_reminders.Reminders, seen: Sequence[Notification]) -> RowSpec:
-    told = reminders.told[user.id]
-    escalated = told.escalated or any(row.reason == NotificationReason.REQUEST_ESCALATED for row in seen)
-    return RowSpec(
-        user_id=user.id,
-        kind=NotificationKind.CONVERSATION,
-        reason=NotificationReason.REQUEST_ESCALATED if escalated else NotificationReason.REQUEST_OVERDUE,
-        project_id=reminders.project_id,
-        issue_id=None,
-        journal_id=None,
-        actor_id=None,
-        at=utcnow(),
-        conversation_id=reminders.conversation_id,
-        request_ids=sorted({*told.request_ids, *(i for row in seen for i in row.data["requests"])}),
-    )
+def _with_seen(news: _News, seen: Sequence[Notification]) -> tuple[str, dict[str, list[int]]]:
+    """The reason and the requests of the row that replaces the rows *seen*."""
+    reason = min([news.reason, *(row.reason for row in seen)], key=REASON_RANK.__getitem__)
+    ids = {
+        key: {*news.requests.get(key, ()), *(i for row in seen for i in row.data.get(key, ()))} for key in REQUEST_KEYS
+    }
+    return reason, {key: sorted(found) for key, found in ids.items() if found}
 
 
 async def _lock_people(
@@ -108,27 +161,38 @@ async def _take_read_rows(
     return seen
 
 
-async def settle(session: AsyncSession, conversation_id: int, request_ids: Sequence[int]) -> None:
-    """These requests of the chat wait no more: they leave the rows, and a row without any is done."""
-    gone = set(request_ids)
+async def settle(
+    session: AsyncSession, conversation_id: int, reminders: Collection[int], assignments: Collection[int]
+) -> None:
+    """These reminders and assignments of the chat hold no more: they leave the rows, and a row without any is done."""
+    gone = {"requests": set(reminders), "assigned": set(assignments)}
+    of_chat = Notification.conversation_id == conversation_id
+    # Looked at first without a lock: most changes of a request are about nothing anybody was told.
+    if not any(_names(data, gone) for data in await session.scalars(select(Notification.data).where(of_chat))):
+        return
     # All rows of the chat, not only those that name the requests: somebody may be merging two of them.
     rows = await session.scalars(
         select(Notification)
-        .where(Notification.conversation_id == conversation_id)
+        .where(of_chat)
         .order_by(Notification.id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    changed = [row for row in rows if gone.intersection(row.data["requests"])]
+    changed = [row for row in rows if _names(row.data, gone)]
     now = utcnow()
+    told = []
     for row in changed:
-        left = [i for i in row.data["requests"] if i not in gone]
-        row.data = {**row.data, "requests": left}  # a new dict: the column notices no change inside one
-        if not left:
+        left = {key: [i for i in row.data[key] if i not in ids] for key, ids in gone.items() if key in row.data}
+        row.data = {**row.data, **left}  # a new dict: the column notices no change inside one
+        if not any(left.values()):
             row.done_at, row.read_at = row.done_at or now, row.read_at or now
+        told.append((row.user_id, row.id, "updated" if any(left.values()) else "done"))
     await session.flush()
-    told = [(row.user_id, row.id, "updated" if row.data["requests"] else "done") for row in changed]
     await _announce(session, conversation_id, told)
+
+
+def _names(data: Mapping[str, Any], gone: Mapping[str, set[int]]) -> bool:
+    return any(ids.intersection(data.get(key, ())) for key, ids in gone.items())
 
 
 async def forget_chat(session: AsyncSession, conversation_id: int) -> None:

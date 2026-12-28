@@ -64,6 +64,7 @@ def _english():
         ("status_change", "watching", "changes"),
         ("issue_change", "assigned", "changes"),
         ("conversation", "request_overdue", "direct"),
+        ("conversation", "request_assigned", "direct"),
         ("system", "watching", "system"),
     ],
 )
@@ -92,7 +93,13 @@ def test_group_key_of_a_chat() -> None:
 
 def test_merged_rows_keep_the_requests_of_both() -> None:
     assert merge_data({"requests": [3, 1]}, {"requests": [2, 3]})["requests"] == [1, 2, 3]
-    assert "requests" not in merge_data({}, {})
+    assert merge_data({"assigned": [3]}, {"assigned": [2], "requests": [1]}) | {"events": 0, "actor_ids": 0} == {
+        "assigned": [2, 3],
+        "requests": [1],
+        "events": 0,
+        "actor_ids": 0,
+    }
+    assert not {"requests", "assigned"} & merge_data({}, {}).keys()
 
 
 def test_group_key_refuses_unknown_kinds_and_issueless_non_system_rows() -> None:

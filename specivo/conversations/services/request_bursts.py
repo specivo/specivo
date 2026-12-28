@@ -98,6 +98,11 @@ def waits(request: Request, rules: RequestRules) -> bool:
     return request.status == OPEN or (request.status == ANSWERED and rules.requires_issue)
 
 
+def still_needs(status: str, remind_at: datetime | None, reminder_level: int) -> bool:
+    """:func:`waits` as the row itself says it, but not of one answered so long ago that nobody is reminded."""
+    return status == OPEN or (status == ANSWERED and (remind_at is not None or reminder_level > NOT_REMINDED))
+
+
 def set_due(request: Request, rules: RequestRules) -> None:
     """When *request* is due, and when somebody is told next, given its level."""
     gap = _gap(request, rules)

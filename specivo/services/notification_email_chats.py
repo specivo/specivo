@@ -1,10 +1,10 @@
-"""The mail about client requests that wait too long, for ``conversation`` notification rows.
+"""The mail about client requests that wait too long or were assigned, for ``conversation`` notification rows.
 
 Built when it is sent, like every notification mail
 (:mod:`specivo.services.notification_email`): nobody is mailed who may not
 open the chat by then, has no address, or switched this mail off; nor about
-requests that were answered meanwhile. The mail names the chat and says how
-many requests wait, never what they say or who wrote them.
+requests that were answered, or given to somebody else, meanwhile. The mail
+names the chat and says how many requests there are, never what they say or who wrote them.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from specivo.models.user import User
 from specivo.services.channels.base import NotificationPayload
 from specivo.services.notification_email_payload import render_email
 from specivo.services.notification_preferences import resolve_channels
-from specivo.services.notification_render_chats import CHAT_SUBJECT, requests_of, title_of, visible_chats
+from specivo.services.notification_render_chats import CHAT_SUBJECT, Counts, counts_of, still_held, visible_chats
 from specivo.services.permission_service import clear_role_cache
 
 logger = logging.getLogger(__name__)
@@ -40,11 +40,12 @@ class ChatMail:
     project_name: str
     chat_ref: str
     chat_title: str
-    count: int
+    counts: Counts
 
     def payload(self) -> NotificationPayload:
         """In the active locale (wrap in ``recipient_locale``)."""
-        lead = title_of(self.count)
+        lead = self.counts.title()
+        subject = tpl.REQUESTS_EMAIL_SUBJECT if self.counts.overdue else tpl.REQUESTS_ASSIGNED_EMAIL_SUBJECT
         body = {
             "lead": lead,
             "chat_title": self.chat_title,
@@ -59,7 +60,7 @@ class ChatMail:
             project_key=self.project_key,
             actor_name="",
             actor_id=0,
-            title=tpl.REQUESTS_EMAIL_SUBJECT.format(project=self.project_key, chat=self.chat_title),
+            title=subject.format(project=self.project_key, chat=self.chat_title),
             body_plain=lead,
             body_html=render_email("chat_requests.html", **body),
             body_text=render_email("chat_requests.txt", **body),
@@ -78,13 +79,13 @@ async def build(session: AsyncSession, rows: Sequence[Notification]) -> dict[int
     people = await session.scalars(
         select(User).where(User.id.in_({row.user_id for row in rows})).execution_options(populate_existing=True)
     )
-    waiting = await conversations.chat_reminders.still_told_of(session, {i for row in rows for i in requests_of(row)})
+    held = await still_held(session, rows)
     out: dict[int, tuple[str, str | None, ChatMail]] = {}
     for user in people:
         if can_be_mailed(user):
             theirs = [row for row in rows if row.user_id == user.id]
             try:
-                mails = await _of_user(session, user, theirs, waiting)
+                mails = await _of_user(session, user, theirs, held)
             except SQLAlchemyError:  # the transaction is lost anyway
                 raise
             except Exception:  # one person's mail must not hold back the others'
@@ -95,14 +96,14 @@ async def build(session: AsyncSession, rows: Sequence[Notification]) -> dict[int
 
 
 async def _of_user(
-    session: AsyncSession, user: User, rows: Sequence[Notification], waiting: set[int]
+    session: AsyncSession, user: User, rows: Sequence[Notification], held: conversations.chat_reminders.Held
 ) -> dict[int, ChatMail]:
     chats = await visible_chats(session, user, rows)
     out: dict[int, ChatMail] = {}
     for row in rows:
-        count = len(waiting.intersection(requests_of(row)))
+        counts = counts_of(row, held)
         found = chats.get(row.conversation_id or 0)
-        if not count or found is None:
+        if not counts or found is None:
             continue
         chat, project = found
         channels = await resolve_channels(session, project.id, {(user.id, _DIRECT)})
@@ -116,6 +117,6 @@ async def _of_user(
             project_name=project.name,
             chat_ref=ref,
             chat_title=chat.title or ref,
-            count=count,
+            counts=counts,
         )
     return out

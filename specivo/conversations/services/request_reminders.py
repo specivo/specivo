@@ -1,4 +1,4 @@
-"""Who is told that a request waits too long, and when; core writes the notifications.
+"""Who is told that a request waits too long or is theirs, and when; core writes the notifications.
 
 When a request is due and when the reminders come is
 :mod:`~specivo.conversations.services.request_bursts`. This module runs the
@@ -21,6 +21,9 @@ Nobody is told of a chat, or of a source, that is paused, of an archived
 chat, with the module off, or in a project that is closed or archived:
 answers are not recorded there. Its requests keep their times, and are told
 of when it goes on.
+
+An assignee is told at once (:func:`assigned`), whatever the reminders do.
+That holds while the request is theirs and still needs something.
 """
 
 from __future__ import annotations
@@ -58,6 +61,16 @@ class Told:
 
 
 @dataclass(frozen=True, slots=True)
+class Held:
+    """What people were told of requests that still holds."""
+
+    #: The requests with a reminder.
+    reminded: frozenset[int]
+    #: The assignee of each that still needs something.
+    assignees: dict[int, int]
+
+
+@dataclass(frozen=True, slots=True)
 class Reminders:
     conversation_id: int
     project_id: int
@@ -72,14 +85,35 @@ async def settle(session: AsyncSession, requests: Iterable[Request]) -> None:
 
     Every change of a request ends here, under its chat's row lock.
     """
-    over: dict[int, list[int]] = defaultdict(list)
+    reminders: dict[int, list[int]] = defaultdict(list)
+    assignments: dict[int, list[int]] = defaultdict(list)
     for request in requests:
         if request.reminded_at is not None and request.reminder_level == NOT_REMINDED:
             request.reminded_at = None
-            over[request.conversation_id].append(request.id)
+            reminders[request.conversation_id].append(request.id)
+        if request.assignee_id is not None and not _needs(request):
+            assignments[request.conversation_id].append(request.id)
     await session.flush()
-    for conversation_id, ids in sorted(over.items()):
-        await ports.journal().reminders_over(session, conversation_id, ids)
+    for chat_id in sorted({*reminders, *assignments}):
+        await ports.journal().requests_over(session, chat_id, reminders[chat_id], assignments[chat_id])
+
+
+async def assigned(session: AsyncSession, chat: Conversation, request: Request, actor_id: int) -> None:
+    """*request* has another assignee, or none: whoever had it is told no more that it is theirs, the new one is.
+
+    Not somebody who took it themselves, and not of a request that needs nothing.
+    """
+    await session.flush()
+    await ports.journal().requests_over(session, chat.id, [], [request.id])
+    assignee = request.assignee_id
+    if assignee is None or assignee == actor_id or not _needs(request):
+        return
+    if assignee in await readers(session, chat):
+        await ports.journal().request_assigned(session, chat, request.id, assignee, actor_id)
+
+
+def _needs(request: Request) -> bool:
+    return request_bursts.still_needs(request.status, request.remind_at, request.reminder_level)
 
 
 async def readers(session: AsyncSession, chat: Conversation) -> frozenset[int]:
@@ -92,14 +126,23 @@ def _with_person(accounts: Collection[int], persons: dict[int, int], among: Coll
     return frozenset(user_id for user_id in accounts if persons.get(user_id, user_id) in among)
 
 
-async def still_told_of(session: AsyncSession, request_ids: Collection[int]) -> set[int]:
-    """Those of *request_ids* whose reminder still holds."""
+async def held(session: AsyncSession, request_ids: Collection[int]) -> Held:
+    """What still holds of what people were told about *request_ids*."""
     if not request_ids:
-        return set()
-    rows = await session.scalars(
-        select(Request.id).where(Request.id.in_(sorted(request_ids)), Request.reminder_level > NOT_REMINDED)
+        return Held(frozenset(), {})
+    rows = await session.execute(
+        select(Request.id, Request.assignee_id, Request.status, Request.remind_at, Request.reminder_level).where(
+            Request.id.in_(sorted(request_ids))
+        )
     )
-    return set(rows)
+    reminded: set[int] = set()
+    assignees: dict[int, int] = {}
+    for request_id, assignee_id, status, remind_at, level in rows.tuples():
+        if level > NOT_REMINDED:
+            reminded.add(request_id)
+        if assignee_id is not None and request_bursts.still_needs(status, remind_at, level):
+            assignees[request_id] = assignee_id
+    return Held(frozenset(reminded), assignees)
 
 
 # ---------------------------------------------------------------------------

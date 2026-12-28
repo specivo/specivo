@@ -344,7 +344,8 @@ async def test_the_assignee_is_told_instead_of_the_owner(
     request = await _ask(client, world, source)
     assert (await act(client, world, "author", request, assignee_id=world.user("member").id)).status_code == 200
     await _sweep(db_session, DUE)
-    assert await _rows(db_session, world) == {"member": ("request_overdue", 1, False)}
+    # The row that said it is theirs is about the reminder now.
+    assert await _rows(db_session, world) == {"member": ("request_overdue", 2, False)}
     # One who left the chat is passed over.
     other = await _ask(client, world, source, "m2")
     assert (await act(client, world, "author", other, assignee_id=world.user("member").id)).status_code == 200
@@ -590,6 +591,8 @@ async def test_no_mail_when_it_no_longer_holds(
     await _mail(db_session, world, "member", in_app=False, email=True)
     request = await _ask(client, world, source)
     assert (await act(client, world, "author", request, assignee_id=world.user("member").id)).status_code == 200
+    await db_session.execute(delete(Notification))  # that it is theirs: only the reminder is asked about here
+    await db_session.commit()
     await _sweep(db_session, DUE)
     assert set(await _rows(db_session, world)) == {"member"}
     if why == "left":

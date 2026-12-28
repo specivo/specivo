@@ -11,7 +11,7 @@ on a request somebody changed since it was read is refused (409).
   is in an open request already gives that one; one in a request that is over
   is 409: reopen it.
 - **assign**: somebody who may open the chat (422 for anybody else, whatever
-  the cause).
+  the cause). They are told, unless they did it themselves.
 - **dismiss**: an open or answered one. **reopen**: an answered or dismissed
   one; it waits from now on. One with an issue is neither until the link goes.
 - **Links** (:func:`follow_links`): a link from a message to an issue makes
@@ -123,6 +123,7 @@ async def assign(
     if assignee_id == request.assignee_id:  # only now: a hidden assignee is no different from anybody else
         return request
     request.assignee_id = assignee_id
+    await request_reminders.assigned(session, chat, request, actor.id)
     await _done(session, chat, actor)
     return request
 

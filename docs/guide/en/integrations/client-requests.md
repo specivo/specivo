@@ -93,13 +93,21 @@ Every five minutes Specivo looks for requests that wait too long, and sends a
   It cannot open the chat yet, because chats have no page of their own so far.
 - When somebody answers, links or dismisses a request, it leaves the notification. After the last one
   the notification is **Done**.
-- If you assign a request after its first reminder, the new person is not told again.
 - After a reminder that came late, for example because the server was down, the second one comes a full
   time to answer later.
 - Nobody is told while the chat is paused or archived, its source is paused, or the project is closed or
   archived.
 
-Reminders follow the category **Mentions and assignments** of your
+### Who a request is assigned to
+
+When you assign a request to somebody else, they get a notification at once, also when the first
+reminder has gone out already. You get none when you take a request yourself.
+
+It is the same notification as for the reminders: one per person and chat, without what was written.
+The request leaves it when you assign it to another person, and when it is answered, linked or
+dismissed. If the project wants an issue for each answered request, it stays until there is one.
+
+Both follow the category **Mentions and assignments** of your
 [notification settings](../notifications/settings.md), also for e-mail.
 
 ## Read requests
@@ -117,7 +125,7 @@ the numbers of the messages and who asked, but do not repeat what was written.
 | Call | Purpose |
 |---|---|
 | `POST /api/v1/projects/ACME/conversations/chat/7/passages/18/request/` | Mark message 18 as a request. It waits from now on |
-| `PATCH /api/v1/projects/ACME/conversation-requests/{id}/` with `assignee_id` and `lock_version` | Say who takes care of it; `null` for nobody. The person must be able to open the chat |
+| `PATCH /api/v1/projects/ACME/conversation-requests/{id}/` with `assignee_id` and `lock_version` | Say who takes care of it; `null` for nobody. The person must be able to open the chat, and [is notified](#who-a-request-is-assigned-to) |
 | `POST …/conversation-requests/{id}/dismiss/` with `lock_version` and, if you like, a `reason` | Nothing is needed. Everybody who may open the chat can read the reason |
 | `POST …/conversation-requests/{id}/reopen/` | An answered or dismissed request waits again, from now on |
 | `POST …/conversation-requests/{id}/issue/` | Create an issue from it |
