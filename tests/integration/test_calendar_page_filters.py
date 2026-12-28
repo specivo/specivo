@@ -71,7 +71,7 @@ async def test_unticking_every_kind_shows_the_empty_state_with_no_box_ticked(
     assert 'data-testid="cal-overdue"' not in html
     assert "Tick at least one kind" in html and 'data-testid="cal-no-kinds"' in html
     boxes = KIND_BOX.findall(html)
-    assert len(boxes) == 6 and not any(checked for _, checked in boxes)
+    assert len(boxes) == 7 and not any(checked for _, checked in boxes)
     # It is a filter: Clear filters is offered, and the pager keeps it.
     assert 'data-testid="cal-clear"' in html
     assert "kinds=none" in html
@@ -88,7 +88,9 @@ async def test_the_form_sends_the_empty_selection_with_every_submit(client: Asyn
     assert one.status_code == 303 and one.headers["location"] == MY + "?kinds=version"
     boosted = await get(client, cw.alex, MY + "?kinds=none&kinds=version", HX)
     assert boosted.headers["HX-Push-Url"] == MY + "?kinds=version"
-    every = "&".join(f"kinds={k}" for k in ("meeting", "issue_due", "issue_start", "version", "sprint", "recurring"))
+    every = "&".join(
+        f"kinds={k}" for k in ("meeting", "request", "issue_due", "issue_start", "version", "sprint", "recurring")
+    )
     full = await get(client, cw.alex, f"{MY}?kinds=none&{every}")
     assert full.status_code == 303 and full.headers["location"] == MY
 

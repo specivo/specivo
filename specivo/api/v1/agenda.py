@@ -10,7 +10,7 @@
 - ``scope``: ``me`` (default), ``project:KEY`` or ``user:<login>``. A project
   or person that does not exist and one you may not see answer the same 404.
 - ``kinds``: repeated or comma-separated: ``issue_due``, ``issue_start``,
-  ``issue_span``, ``version``, ``sprint``, ``recurring``, ``meeting``
+  ``issue_span``, ``version``, ``sprint``, ``recurring``, ``meeting``, ``request``
   (default: all but ``issue_span``). 422 for another, or for more than 20.
   Meetings are timed: ``start`` and ``end`` are instants, ``timezone`` the
   zone they were planned in; an occurrence of a meeting series that has no
@@ -52,7 +52,8 @@ async def agenda(
         None,
         max_length=MAX_KINDS,
         description=(
-            "issue_due, issue_start, issue_span, version, sprint, recurring, meeting (default: all but issue_span)"
+            "issue_due, issue_start, issue_span, version, sprint, recurring, meeting, request "
+            "(default: all but issue_span)"
         ),
     ),
     current_user: User = Depends(get_current_user),

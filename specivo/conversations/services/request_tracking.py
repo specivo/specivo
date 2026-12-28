@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
 from specivo.conversations.ids import id_lower_bound
-from specivo.conversations.models.conversation import Conversation, MessageKey
+from specivo.conversations.models.conversation import KIND_CHAT, Conversation, MessageKey
 from specivo.conversations.models.passage import STATE_DELETED, STATE_LIVE, Passage, Speaker
 from specivo.conversations.models.request import DISMISSED, LINKED, MESSAGE_REMOVED, OPEN, Request
 from specivo.conversations.models.source import MODE_BACKFILL
@@ -171,6 +171,34 @@ def still_said() -> tuple[ColumnElement[bool], ...]:
 def _counts() -> ColumnElement[bool]:
     """Over passages: the source has sent it, or a person marked it as a request."""
     return ~only_in_file(~MessageKey.marked)
+
+
+def is_confirmed() -> ColumnElement[bool]:
+    """Over requests: the source has sent at least one of its messages.
+
+    Without one it is there only because somebody marked a message that an export file brought. As in
+    :func:`_theirs`, but a client who is a user counts only as who asked.
+    """
+    marked = exists(
+        select(MessageKey.external_id).where(
+            MessageKey.conversation_id == Request.conversation_id, MessageKey.marked, MessageKey.imported
+        )
+    )
+    sent = exists(
+        select(Passage.id)
+        .join(Speaker, Speaker.id == Passage.speaker_id)
+        .where(
+            Passage.kind == KIND_CHAT,
+            Passage.conversation_id == Request.conversation_id,
+            Passage.thread_id.is_not_distinct_from(Request.thread_id),
+            Passage.occurred_at.between(Request.opened_at, Request.last_at),
+            Speaker.is_bot.is_(False),
+            or_(Speaker.user_id.is_(None), Speaker.id == Request.requester_speaker_id),
+            *still_said(),
+            ~only_in_file(),
+        )
+    )
+    return or_(~marked, sent)
 
 
 async def said(

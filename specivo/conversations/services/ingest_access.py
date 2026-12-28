@@ -117,6 +117,20 @@ async def find_chat(session: AsyncSession, source: Source, external_chat_id: str
     )
 
 
+async def refresh_source_writer(
+    session: AsyncSession, source: Source, actor: User, conversation: Conversation | None = None
+) -> User:
+    """Reload a bot, and the person it works for, after a write waits for a source, chat or code lock."""
+    core = ports.access()
+    try:
+        actor = await core.refresh_write_actor(session, actor)
+    except NotFoundError:
+        await refused(session, source.id, actor, CODE_NOT_PERMITTED, conversation)
+        raise
+    await core.require_person(session, actor)
+    return actor
+
+
 async def require_ingest(
     session: AsyncSession,
     source: Source,
@@ -129,11 +143,7 @@ async def require_ingest(
     """Check the module, the caller's permission, and that of the person it works for."""
     core = ports.access()
     if locked:
-        try:
-            actor = await core.refresh_write_actor(session, actor)
-        except NotFoundError:
-            await refused(session, source.id, actor, CODE_NOT_PERMITTED, conversation)
-            raise
+        actor = await refresh_source_writer(session, source, actor, conversation)
     else:
         core.forget_cached(session)
     if not await core.module_enabled(session, project_id, KIND_CHAT):

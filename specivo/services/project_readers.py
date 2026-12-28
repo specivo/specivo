@@ -12,7 +12,7 @@ participants, a conversation's members.
 
 from __future__ import annotations
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.sql_ids import id_in
@@ -47,34 +47,49 @@ async def audience(
     (``acting_principal.account_holds_admin_clause``); holders are the members
     whose roles, held directly or through a group, grant *permission*.
     """
-    enabled = await session.scalar(
-        select(EnabledModule.id).where(EnabledModule.project_id == project_id, EnabledModule.name == module)
+    admins, holders = await audiences(session, {project_id}, module, permission)
+    return (admins, holders[project_id]) if project_id in holders else (set(), set())
+
+
+async def audiences(
+    session: AsyncSession, project_ids: set[int], module: str, permission: Permission
+) -> tuple[set[int], dict[int, set[int]]]:
+    """Shared administrators and per-project permission holders, for enabled projects only."""
+    if not project_ids:
+        return set(), {}
+    enabled = set(
+        await session.scalars(
+            select(EnabledModule.project_id).where(
+                id_in(EnabledModule.project_id, project_ids), EnabledModule.name == module
+            )
+        )
     )
-    if enabled is None:
-        return set(), set()
+    if not enabled:
+        return set(), {}
     active = and_(User.status == "active", User.is_anonymous.is_(False))
-    # Administrators by the rule for stored accounts: an administrator agent whose person is not
-    # an active administrator is judged by its own roles.
     holds_admin = acting_principal.account_holds_admin_clause()
-    admins = set((await session.execute(select(User.id).where(holds_admin, active))).scalars())
+    admins = set(await session.scalars(select(User.id).where(holds_admin, active)))
     direct = (
-        select(Member.user_id.label("user_id"), Role.permissions)
+        select(Member.project_id, Member.user_id.label("user_id"), Role.permissions)
         .join(MemberRole, MemberRole.member_id == Member.id)
         .join(Role, Role.id == MemberRole.role_id)
-        .where(Member.project_id == project_id, Member.user_id.is_not(None))
+        .where(id_in(Member.project_id, enabled), Member.user_id.is_not(None))
     )
     via_group = (
-        select(UserGroupMember.user_id.label("user_id"), Role.permissions)
+        select(Member.project_id, UserGroupMember.user_id.label("user_id"), Role.permissions)
         .join(Member, Member.group_id == UserGroupMember.group_id)
         .join(MemberRole, MemberRole.member_id == Member.id)
         .join(Role, Role.id == MemberRole.role_id)
-        .where(Member.project_id == project_id)
+        .where(id_in(Member.project_id, enabled))
     )
-    granted: set[int] = set()
-    for stmt in (direct, via_group):
-        for user_id, permissions in await session.execute(stmt):
-            if role_grants(permissions or (), permission):
-                granted.add(int(user_id))
-    if granted:
-        granted = set((await session.execute(select(User.id).where(id_in(User.id, sorted(granted)), active))).scalars())
-    return admins, granted
+    grants = union_all(direct, via_group).subquery()
+    rows = await session.execute(
+        select(grants.c.project_id, grants.c.user_id, grants.c.permissions)
+        .join(User, User.id == grants.c.user_id)
+        .where(active)
+    )
+    holders: dict[int, set[int]] = {project_id: set() for project_id in enabled}
+    for project_id, user_id, permissions in rows:
+        if role_grants(permissions or (), permission):
+            holders[project_id].add(user_id)
+    return admins, holders

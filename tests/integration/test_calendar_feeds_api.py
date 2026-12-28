@@ -75,7 +75,7 @@ async def test_the_url_is_shown_once_and_the_list_has_only_the_prefix(
     assert created["url"].endswith(f"/calendar/feeds/{token}.ics")
     assert created["token_prefix"] == token[:8]
     assert created["scope"] == "me" and created["project"] is None
-    assert created["kinds"] == ["issues", "meetings", "recurring", "sprints", "versions"]
+    assert created["kinds"] == ["issues", "meetings", "recurring", "requests", "sprints", "versions"]
     assert created["issue_span"] == "due"
     listed = await client.get(URL, headers=auth(cw.alex))
     assert listed.status_code == 200
@@ -91,6 +91,11 @@ async def test_the_url_is_shown_once_and_the_list_has_only_the_prefix(
 
 
 async def test_a_project_feed_names_its_project(client: AsyncClient, cw: CalendarWorld) -> None:
+    defaulted = await client.post(
+        URL, json={"name": "Team", "scope": "project", "project": cw.home.key}, headers=auth(cw.alex)
+    )
+    assert defaulted.status_code == 201, defaulted.text
+    assert defaulted.json()["kinds"] == ["issues", "meetings", "recurring", "sprints", "versions"]
     body = {"name": "Home", "scope": "project", "project": cw.home.key, "kinds": ["issues"], "issue_span": "span"}
     resp = await client.post(URL, json=body, headers=auth(cw.priya))
     assert resp.status_code == 201, resp.text
@@ -110,7 +115,7 @@ async def test_a_project_the_owner_may_not_read_is_404(client: AsyncClient, cw: 
     [
         {"name": "x", "scope": "project"},
         {"name": "x", "scope": "me", "project": "ACME"},
-        {"name": "x", "kinds": ["requests"]},
+        {"name": "x", "kinds": ["unrecognised"]},
         {"name": ""},
         {"name": "x", "token": "chosen"},
     ],
@@ -181,6 +186,17 @@ async def test_rename_and_change_what_is_included(
     assert (resp.json()["name"], resp.json()["kinds"], resp.json()["issue_span"]) == ("Due dates", ["issues"], "span")
     bad = await client.patch(f"{URL}{feed.id}/", json={"scope": "project"}, headers=auth(cw.alex))
     assert bad.status_code == 422
+
+
+async def test_an_empty_list_gives_a_project_feed_its_defaults_without_requests(
+    client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    body = {"name": "Team", "scope": "project", "project": cw.home.key, "kinds": ["issues"]}
+    created = await client.post(URL, json=body, headers=auth(cw.alex))
+    assert created.status_code == 201, created.text
+    resp = await client.patch(f"{URL}{created.json()['id']}/", json={"kinds": []}, headers=auth(cw.alex))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["kinds"] == ["issues", "meetings", "recurring", "sprints", "versions"]
 
 
 async def test_revoke_and_rotate_kill_the_old_url(

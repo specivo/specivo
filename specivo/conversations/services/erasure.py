@@ -40,6 +40,7 @@ from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import access
 from specivo.conversations.models.conversation import FACT_TITLE_ERASED, KIND_CHAT, STATUS_ARCHIVED, Conversation
 from specivo.conversations.models.erasure import (
     DONE,
@@ -156,6 +157,7 @@ async def confirm(
         )
     refuse_linked(subject)
     chats = await lock_many(session, {*await erasure_subject.speakers(session, subject), *listed})
+    actor = await access.recheck_instance_admin(session, actor)
     held = [chat for chat in chats if chat.legal_hold]
     if held:
         return held

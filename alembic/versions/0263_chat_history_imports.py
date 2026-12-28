@@ -2,7 +2,7 @@
 
 Create Date: 2026-12-28
 Revision ID: 0263
-Revises: 0262
+Revises: 0264
 
 - ``conv.history_imports``: the imports of a chat, who asked for each, how far
   it is and what became of the messages.
@@ -11,11 +11,12 @@ Revises: 0262
   import (``origin``; all there are came from sources), and for an import who
   asked for it (``imported_by_id``).
 - ``conv.message_keys.imported``: the message is known only from a file, so
-  what its source says about it counts more. False for all there are.
+  what its source says about it counts more. ``marked``: a person made it a
+  request all the same. False for all there are.
 - ``conv.identities.recorded_since``: when an account that was not recorded
   was recorded again. Unknown (NULL) for a change before this upgrade.
 
-Downgrade drops the two tables and the four columns: imports that still run
+Downgrade drops the two tables and the five columns: imports that still run
 stop, with their files gone. Messages that were imported stay.
 """
 
@@ -24,7 +25,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0263"
-down_revision = "0262"
+down_revision = "0264"
 branch_labels = None
 depends_on = None
 
@@ -81,6 +82,7 @@ def upgrade() -> None:
         " ADD COLUMN imported BOOLEAN NOT NULL DEFAULT false,"
         " ADD COLUMN marked BOOLEAN NOT NULL DEFAULT false"
     )
+    op.execute("CREATE INDEX ix_message_keys_marked ON conv.message_keys (conversation_id) WHERE marked")
     op.execute("ALTER TABLE conv.identities ADD COLUMN recorded_since TIMESTAMPTZ")
 
 

@@ -166,7 +166,8 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   what stays out holds for it. Whoever brings the file can have written it, so it only adds messages: it
   changes no message, account name, member or request. Until the source has sent such a message too
   (`message_keys.imported`), it decides nothing: requests leave it out (`request_tracking.said`) unless a
-  person marked it, it counts for no statistics, and it neither maps its speaker to a user nor makes the user a
+  person marked it (`marked`), a request of such messages alone is on no calendar, AI suggestions neither read
+  nor name it, it counts for no statistics, and it neither maps its speaker to a user nor makes the user a
   member. What the source says about it replaces it, and the history keeps nothing of what the file said.
   The one condition is in `services/file_messages.py`. **Code that reads who wrote** decides with it, and
   **code that shows the words of a message** passes `imported` on to the reader: the message list, quotes

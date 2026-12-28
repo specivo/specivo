@@ -254,6 +254,7 @@ class MessageKey(Base):
     __table_args__ = (
         # Retention finds the keys of expired messages by the time in their ids.
         Index("ix_message_keys_conversation_passage", "conversation_id", "passage_id"),
+        Index("ix_message_keys_marked", "conversation_id", postgresql_where=text("marked")),
         {"schema": SCHEMA, "postgresql_partition_by": "HASH (conversation_id)"},
     )
 

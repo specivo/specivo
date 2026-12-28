@@ -81,7 +81,7 @@ from specivo.services.permission_service import (
     clear_role_cache,
     is_module_enabled,
 )
-from specivo.services.project_readers import audience, granting_project_ids
+from specivo.services.project_readers import audience, audiences, granting_project_ids
 from specivo.services.user_listing import visible_users_clause
 
 #: The module of each kind of conversation, and the permission to open one.
@@ -170,6 +170,16 @@ class CoreProjectAccess:
         admins, holders = await audience(session, project_id, module, Permission(permission) if permission else view)
         return conversations.Audience(frozenset(admins), frozenset(holders))
 
+    async def audiences(
+        self, session: AsyncSession, project_ids: set[int], kind: str
+    ) -> dict[int, conversations.Audience]:
+        module, view = _view_of(kind)
+        admins, holders = await audiences(session, project_ids, module, view)
+        admin_ids = frozenset(admins)
+        return {
+            project_id: conversations.Audience(admin_ids, frozenset(users)) for project_id, users in holders.items()
+        }
+
     async def require_write(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
         await acting_principal.require(session, actor, permission, project_id, [])
 
@@ -189,6 +199,11 @@ class CoreProjectAccess:
 
     async def refresh_write_actor(self, session: AsyncSession, actor: User) -> User:
         return await meeting_access.refresh_write_actor(session, actor, conversations.conversation_not_found)
+
+    async def require_person(self, session: AsyncSession, actor: User) -> None:
+        principal = acting_principal.principal_for(actor.id)
+        if principal is not None:
+            await acting_principal.require_active_person(session, actor, principal)
 
     def forget_cached(self, session: AsyncSession) -> None:
         clear_role_cache(session)

@@ -346,10 +346,11 @@ async def preview_transcript(
     403 ``transcript_purged_redactions`` when a redaction of the meeting was purged: no import is taken then.
     """
     _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
-    await conversations.refuse_purged_import(db, await _conversation(db, meeting))
+    conversation = await _conversation(db, meeting)
+    await conversations.refuse_purged_import(db, conversation)
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
-    return await _transcripts.preview(db, upload)
+    return await _transcripts.preview(db, upload, conversation=conversation)
 
 
 @router.post(

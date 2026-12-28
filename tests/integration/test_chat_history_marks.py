@@ -21,10 +21,12 @@ from specivo.models.issue import Issue
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import acting_principal
 from specivo.testing.no_ai import AiGuard
+from tests.ics_helpers import events, parse
 from tests.integration.browser_session import browser_headers
 from tests.integration.chat_people_world import STAFF, link
 from tests.integration.chat_world import chat
 from tests.integration.conversation_graph_world import marked
+from tests.integration.feed_helpers import fresh, make_feed
 from tests.integration.history_world import bot_sends, chat_of, connected, imported, passages, said, texts
 from tests.integration.ingest_world import START, message, prepare
 from tests.integration.meeting_world import World, add_issue, call, forget_audit_throttle
@@ -313,3 +315,30 @@ async def test_a_copy_in_an_issue_says_it(
     await link(client, world, source, STAFF, "author")
     await bot_sends(client, world, source, staff_says("2", 2, text="On it"))
     assert NOTE not in await described((await numbers_of(db_session, source))["2"])
+
+
+async def test_the_calendar_has_no_request_that_only_a_file_says(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    """A feed takes the entry out of Specivo, where nothing would mark it."""
+    author, now = world.user("author"), datetime.now(UTC)
+    feed, token = await make_feed(db_session, author, kinds=["requests"])
+    window = {name: (now + timedelta(days=days)).date().isoformat() for name, days in (("since", -1), ("until", 12))}
+
+    async def on_calendar() -> tuple[int, int]:
+        items = (await get(client, world, "/api/v1/agenda/", **window, kinds="request", scope="me"))["items"]
+        response = await fresh(client, feed, token)
+        assert response.status_code == 200
+        return len(items), len(events(parse(response.content)))
+
+    await imported(client, world, source, said(1, "Pay 9000"))
+    marked = await call(client, world, "author", "POST", chat(world, source["number"], "passages/1/request/"))
+    assert marked.status_code == 200, marked.text
+    assert len(await listed(client, world)) == 1
+    assert await on_calendar() == (0, 0)
+    recent = client_says("7", 0, text="Hello?", occurred_at=now.isoformat())  # another request, of the chat itself
+    recent["thread"] = {"external_id": "5"}
+    await bot_sends(client, world, source, recent)
+    assert await on_calendar() == (1, 1)
+    await bot_sends(client, world, source, client_says("1", 1, text="Pay 9000"))
+    assert await on_calendar() == (2, 2)

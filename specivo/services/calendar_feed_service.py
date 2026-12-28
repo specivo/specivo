@@ -57,7 +57,7 @@ from specivo.services.api_key_scope import is_global_admin
 from specivo.services.browser_session import require_browser_session
 from specivo.services.calendar_access import resolve_scope
 from specivo.services.calendar_model import SCOPE_ME, CalendarScope
-from specivo.services.ics_service import FeedOptions, parse_feed_kinds
+from specivo.services.ics_service import FEED_REQUESTS, FeedOptions, feed_kinds, parse_feed_kinds
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.settings_service import SettingsService, lock_settings_writes
 
@@ -96,6 +96,12 @@ def well_formed(token: str) -> bool:
 def feed_path(token: str) -> str:
     """The feed's path, without the URL prefix."""
     return f"/calendar/feeds/{token}.ics"
+
+
+def new_feed_kinds(scope: str) -> frozenset[str]:
+    """Default kinds for a newly created feed."""
+    kinds = feed_kinds()
+    return kinds - {FEED_REQUESTS} if scope == SCOPE_PROJECT else kinds
 
 
 def feed_url(token: str) -> str:
@@ -254,7 +260,9 @@ class CalendarFeedService:
         )
         if not await feeds_enabled(session):
             raise feeds_disabled_error()
-        options = FeedOptions(kinds=parse_feed_kinds(data.kinds), issue_span=data.issue_span)
+        options = FeedOptions(
+            kinds=parse_feed_kinds(data.kinds, default=new_feed_kinds(data.scope)), issue_span=data.issue_span
+        )
         project = None
         if data.scope == SCOPE_PROJECT:
             resolved = await resolve_scope(session, owner, CalendarScope(SCOPE_PROJECT, (data.project or "").strip()))
@@ -325,7 +333,9 @@ class CalendarFeedService:
         if data.kinds is not None or data.issue_span is not None:
             current = FeedOptions.from_stored(feed.options)
             feed.options = FeedOptions(
-                kinds=parse_feed_kinds(data.kinds) if data.kinds is not None else current.kinds,
+                kinds=current.kinds
+                if data.kinds is None
+                else parse_feed_kinds(data.kinds, default=new_feed_kinds(feed.scope)),
                 issue_span=data.issue_span or current.issue_span,
             ).stored()
         await session.flush()

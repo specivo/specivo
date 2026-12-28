@@ -1856,9 +1856,9 @@ messages in each, and a `confirm_phrase`. Look at these before you go on:
   with it.
 - `given_away` counts passages that were this person's until somebody gave them to another speaker. They are **not** erased,
   because that is how a wrong speaker is corrected. If the words are the person's after all, set the speaker back first.
-- `replaced_history` counts entries in the change history of a transcript that a new import replaced. Nobody can say any
-  more who said those words, so the text of all of them is erased, other people's too. A meeting that does not name the person at all any more, neither
-  as a speaker nor as an attendee, is not found: its old history stays.
+- `replaced_history` counts text-bearing history entries from a replaced transcript that still need
+  clearing. Replacing a transcript normally clears those words during import. A legal hold keeps the
+  transcript and its history.
 - `legal_hold` on a conversation means that the erasure will be refused.
 
 With `block`, Specivo also stores nothing that the accounts send later: such messages are answered

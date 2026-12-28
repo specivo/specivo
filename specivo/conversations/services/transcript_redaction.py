@@ -95,6 +95,10 @@ import is taken at all, from anyone, administrators included, in either mode
 and whatever the flags (403 ``transcript_purged_redactions``, audited): the
 purge made the words unrecoverable and the undo refuses it, so an import,
 which would bring them back from the original file, must refuse it too.
+A replacing import empties the redactions of the old passages itself
+(``purge.forget_replaced``) and marks their rows (:data:`REPLACED_KEY`): those
+refuse nothing, but count as redactions, so the flag and the undo right are
+still needed.
 
 Span offsets go stale when the passage changes, so a span needs the
 passage's ``lock_version`` (409 when it changed); a whole passage does not.
@@ -190,6 +194,8 @@ if TYPE_CHECKING:
 
 #: Revision actions whose rows hold transcript text (an ``unredact`` row only when its words could not be placed).
 TEXT_ACTIONS: tuple[str, ...] = ("edit_text", "split", "merge", "delete", "unredact")
+#: Marks, next to ``purged``, the ``redact`` row of a redaction that a replacing import emptied.
+REPLACED_KEY = "replaced"
 #: Keys of a hidden row's ``details`` that are offsets into the hidden text (they would give its length away).
 OFFSET_DETAIL_KEYS: tuple[str, ...] = ("at", "requested_at")
 #: Revision actions that join passage numbers into one lineage.
@@ -267,10 +273,16 @@ async def withholds_recording(session: AsyncSession, conversation_id: int) -> bo
 async def has_purged_redactions(session: AsyncSession, conversation_id: int) -> bool:
     """Whether words of the conversation are gone for good, so that no import may bring them back.
 
-    A redaction of it was purged, or a person was erased from it (also while that still runs).
+    A redaction of it was purged, or a person was erased from it (also while that still runs). One that
+    only a replacing import emptied (:data:`REPLACED_KEY`) does not count.
     """
+    by_import = exists().where(
+        PassageRevision.kind == PassageRedaction.kind,
+        PassageRevision.id == PassageRedaction.revision_id,
+        PassageRevision.details[REPLACED_KEY].astext == "true",
+    )
     purged = exists().where(
-        PassageRedaction.conversation_id == conversation_id, PassageRedaction.purged_at.is_not(None)
+        PassageRedaction.conversation_id == conversation_id, PassageRedaction.purged_at.is_not(None), ~by_import
     )
     erased = exists().where(ErasureConversation.conversation_id == conversation_id, ErasureConversation.withholds)
     return bool(await session.scalar(select(or_(purged, erased))))

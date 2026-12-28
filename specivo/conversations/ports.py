@@ -212,6 +212,10 @@ class ProjectAccess(Protocol):
         """
         ...
 
+    async def audiences(self, session: AsyncSession, project_ids: set[int], kind: str) -> dict[int, Audience]:
+        """Batch the stored-account view audiences of projects with the module enabled."""
+        ...
+
     async def require_write(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
         """The "on behalf of" guard: an agent and its person must both hold *permission* (403, audited).
 
@@ -236,6 +240,10 @@ class ProjectAccess(Protocol):
 
     async def refresh_write_actor(self, session: AsyncSession, actor: User) -> User:
         """Reload *actor* under the conversation's lock, validate its channel and discard cached grants."""
+        ...
+
+    async def require_person(self, session: AsyncSession, actor: User) -> None:
+        """403 when *actor* is an agent whose person is not active any more; reads afresh whether they administer."""
         ...
 
     def forget_cached(self, session: AsyncSession) -> None:

@@ -22,12 +22,13 @@ class MarkerOut(BaseModel):
 class CalendarItemOut(BaseModel):
     """One scheduled thing; dates for all-day items, instants with ``timezone`` for timed ones."""
 
-    kind: str = Field(description="issue_due, issue_start, issue_span, version, sprint, recurring or meeting")
+    kind: str = Field(description="issue_due, issue_start, issue_span, version, sprint, recurring, meeting or request")
     ref: str | None = Field(
-        description="The item's ref: ACME-12, meeting:ACME/12, version:ACME/1.4.0, sprint:ACME/Sprint 12 or "
+        description="The item's ref: ACME-12, meeting:ACME/12, chat:ACME/3#p7, "
+        "version:ACME/1.4.0, sprint:ACME/Sprint 12 or "
         "pattern:ACME/3 (a recurring task's pattern); null for a meeting series' occurrence that has no meeting yet"
     )
-    url: str
+    url: str | None
     title: str
     project: str
     date: dt.date = Field(description="The day the item is listed on, in your time zone")
