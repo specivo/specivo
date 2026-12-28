@@ -258,7 +258,7 @@ async def comment_edit(
         if adds_files and not CommentService.can_add_files(person, journal):
             return False
         files = AttachmentService()
-        return await _reads_comment(session, actor, person, journal) and await files.can_attach_to_container(
+        return await _reads_comment(session, person, journal) and await files.can_attach_to_container(
             session, person, "Journal", journal.id, own_ids=_comment_owners(actor, person, journal)
         )
 
@@ -278,7 +278,7 @@ async def comment_resolve(session: AsyncSession, actor: User, issue: Issue, jour
     async def may_resolve(person: User) -> bool:
         from specivo.services.comment_service import CommentService
 
-        return await _reads_comment(session, actor, person, journal) and await CommentService.can_resolve(
+        return await _reads_comment(session, person, journal) and await CommentService.can_resolve(
             session, person, issue, assignee_ids=(actor.id,)
         )
 
@@ -305,31 +305,23 @@ async def reaction(session: AsyncSession, actor_id: int, journal_id: int) -> Non
         raise NotFoundError(f"Journal {journal_id} not found")
 
     async def reads(person: User) -> bool:
-        return await _reads_comment(session, actor, person, journal)
+        return await _reads_comment(session, person, journal)
 
     await require_person_rule(
         session, actor, Permission.VIEW_ISSUES, journal.project_id, reads, issue_ids=[journal.issue_id]
     )
 
 
-async def _reads_comment(session: AsyncSession, actor: User, person: User, journal: Journal) -> bool:
-    """Whether *person* may read *journal* (``JournalService.get_readable``); the agent's own comment counts as theirs.
-
-    A private note takes ``view_private_notes`` unless it is the person's own;
-    one the agent wrote for them counts as theirs too (the issue itself is
-    checked by the caller).
-    """
+async def _reads_comment(session: AsyncSession, person: User, journal: Journal) -> bool:
+    """Whether *person* may read *journal*, after the caller checked the issue."""
     if journal.issue_id is None:
         return False
-    if _comment_owners(actor, person, journal):
-        return True
-    from specivo.services.journal_service import JournalService
+    from specivo.services.private_note_access import project_grant
 
-    try:
-        await JournalService().get_readable(session, journal.id, journal.issue_id, person)
-    except NotFoundError:
-        return False
-    return True
+    if not journal.is_private:
+        return True
+    grant = await project_grant(session, person, journal.project_id)
+    return grant.allows(journal.is_private, journal.user_id == person.id)
 
 
 def _comment_owners(actor: User, person: User, journal: Journal) -> tuple[int, ...]:

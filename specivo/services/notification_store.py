@@ -64,7 +64,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
-from specivo.core.sql_ids import id_in, id_not_in
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
@@ -229,31 +229,18 @@ async def _visible_meeting_rows(session: AsyncSession, reader: User) -> ColumnEl
 
 
 async def _readable_note_rows(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """Rows whose latest history entry is not a private note *reader* may not read (nor wrote).
-
-    The private note rule of rendering (``view_private_notes`` in the
-    project), checked once for the projects of *reader*'s rows that point at
-    somebody else's private note: two queries, then a correlated ``NOT EXISTS``.
-    """
+    """Rows whose latest history entry may be read, using batched project permissions."""
     from specivo.models.journal import Journal
-    from specivo.models.project import Project
-    from specivo.services.permission_service import Permission, projects_granting
+    from specivo.services.private_note_access import grants_for_projects
 
-    others_private = and_(Journal.is_private, Journal.user_id != reader.id)
-    project_ids = (
-        await session.execute(
-            select(Journal.project_id)
-            .join(Notification, Notification.journal_id == Journal.id)
-            .where(Notification.user_id == reader.id, others_private)
-            .distinct()
-        )
-    ).scalars()
-    projects = (await session.execute(select(Project).where(id_in(Project.id, list(project_ids))))).scalars()
-    allowed = await projects_granting(session, reader, list(projects), Permission.VIEW_PRIVATE_NOTES)
-    unreadable = select(Journal.id).where(
-        Journal.id == Notification.journal_id, others_private, id_not_in(Journal.project_id, sorted(allowed))
+    project_ids = await session.scalars(
+        select(Journal.project_id)
+        .join(Notification, Notification.journal_id == Journal.id)
+        .where(Notification.user_id == reader.id, Journal.is_private)
+        .distinct()
     )
-    return ~exists(unreadable)
+    grants = await grants_for_projects(session, reader, project_ids)
+    return ~exists(select(Journal.id).where(Journal.id == Notification.journal_id, ~grants.clause()))
 
 
 async def _visible_issue_rows(session: AsyncSession, reader: User) -> ColumnElement[bool]:

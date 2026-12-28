@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.models.decision import Decision
 from specivo.models.entity_link import EntityLink
+from specivo.models.journal import Journal
 from specivo.models.provenance import ORIGIN_AGENT, ORIGIN_PERSON
 from specivo.models.user import User
 from specivo.services.auth_service import _make_access_token
@@ -237,11 +238,23 @@ async def test_a_validation_error_is_shown_inline_and_keeps_the_text(client: Asy
 
 
 async def test_a_source_the_writer_cannot_open_is_refused_like_a_missing_one(client: AsyncClient, world, db_session):
-    for ref in (world.ref("secret"), f"{world.prefix}-999"):
-        resp = await post_form(
-            client, world, "recorder", list_url(world) + "new/", {"title": "T", "statement": "S", "source": ref}
-        )
+    issue = world.issues["open"]
+    note = Journal(
+        issue_id=issue.id,
+        project_id=issue.project_id,
+        user_id=world.user("manager").id,
+        sequence=71,
+        notes=SECRET_SUBJECT,
+        is_private=True,
+    )
+    db_session.add(note)
+    await db_session.flush()
+    comments = (f"{world.ref('open')}#71", f"{world.ref('open')}#999")
+    for ref in (world.ref("secret"), f"{world.prefix}-999", *comments):
+        form = {"title": "T", "statement": "Keep this wording", "source": ref}
+        resp = await post_form(client, world, "recorder", list_url(world) + "new/", form)
         assert resp.status_code == 422
+        assert "Keep this wording" in resp.text
         assert 'data-testid="decision-error-source"' in resp.text
         assert SECRET_SUBJECT not in resp.text
     assert await db_session.scalar(select(Decision.id).where(Decision.project_id == world.project.id)) is None
@@ -282,7 +295,6 @@ async def test_a_hidden_source_leaves_no_trace(client: AsyncClient, world, db_se
 
 
 async def test_a_private_comment_source_is_hidden(client: AsyncClient, world, db_session):
-    from specivo.models.journal import Journal
 
     journal_id = await db_session.scalar(
         select(Journal.id).where(Journal.issue_id == world.issues["open"].id, Journal.sequence == 2)

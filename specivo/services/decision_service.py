@@ -60,13 +60,12 @@ from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.decision import MAX_DECIDERS
-from specivo.services import decision_access, provenance, quote_copies
+from specivo.services import decision_access, private_note_access, provenance, quote_copies
 from specivo.services.decision_items import NO_SOURCE, Source, materialize, resolve_source
 from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.meeting_service import principal_details
 from specivo.services.nameable_users import viewers_users_clause
-from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -511,10 +510,10 @@ async def tied_clause(session: AsyncSession, reader: User, item: NodeKey) -> Any
         )
     else:
         return Decision.id.is_(None)
-    readable_note = or_(Journal.is_private.is_(False), Journal.user_id == reader.id)
-    if project_id is not None and await check_permission(reader, project_id, Permission.VIEW_PRIVATE_NOTES, session):
-        readable_note = true()
-    journals = select(Journal.id).where(parent, Journal.notes.is_not(None), readable_note)
+    grant = private_note_access.NoteGrant.HIDDEN
+    if project_id is not None:
+        grant = await private_note_access.project_grant(session, reader, project_id)
+    journals = select(Journal.id).where(parent, Journal.notes.is_not(None), grant.clause(reader.id))
     return or_(
         direct,
         Decision.source_journal_id.in_(journals),

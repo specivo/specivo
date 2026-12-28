@@ -23,6 +23,7 @@ from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_to
 from specivo.realtime.hub import Hub, HubLimits
 from specivo.realtime.publisher import RedisPublisher, publish, publish_now, set_publisher
 from specivo.realtime.topics import Grant, Refusal, TopicRef
+from specivo.services.private_note_access import NoteGrant
 from specivo.tasks._async import task_session
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.service, pytest.mark.serial]
@@ -46,7 +47,9 @@ class FakeConnection:
 
 class AllowAll:
     async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:
-        return Grant(project_topic(PROJECT), PROJECT, False, "all", False, datetime.now(UTC), False, None, None, None)
+        return Grant(
+            project_topic(PROJECT), PROJECT, False, "all", NoteGrant.OWN, datetime.now(UTC), False, None, None, None
+        )
 
     async def reauthorise(self, user_id: int, grant: Grant) -> Grant | Refusal:
         # A fresh read, as the real authoriser gives: a reconnect marks every grant stale.

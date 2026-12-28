@@ -12,6 +12,7 @@ from specivo.realtime.envelope import Envelope, MessageType
 from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_topic, user_topic
 from specivo.realtime.hub import Hub, HubAtCapacity, HubLimits, UnknownConnection
 from specivo.realtime.topics import Grant, Refusal, TopicRef
+from specivo.services.private_note_access import NoteGrant
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.unit]
 
@@ -68,7 +69,7 @@ class FakeAuthoriser:
             project_id=project_id,
             is_admin=user_id in self.admins,
             visibility=self.visibility.get(user_id, "all"),  # type: ignore[arg-type]
-            private_notes=False,
+            note_grant=NoteGrant.OWN,
             resolved_at=self.clock(),
             is_agent=user_id in self.works_for,
             works_for_id=self.works_for.get(user_id),
