@@ -423,11 +423,11 @@ async def test_an_agent_deletes_a_message_only_where_it_and_its_person_may(
     assert (refused.user_id, refused.permission) == (world.user("agent").id, "manage_conversations")
     assert refused.details["on_behalf_of"] == world.user("member").id
 
-    assert await delete("agent_for_author", 1) == 204
-    assert await delete("author", 2) == 204  # the person's own key
+    assert await delete("agent_for_author", 1) == 200
+    assert await delete("author", 2) == 200  # the person's own key
     world.user("agent").works_for_id = None
     await db_session.commit()
-    assert await delete("agent", 3) == 204
+    assert await delete("agent", 3) == 200
 
     shown = await call(client, world, "author", "GET", chat(world, made["number"], "passages/"))
     assert [m["text"] for m in shown.json()["items"]] == ["[deleted]"] * 3
@@ -478,10 +478,10 @@ async def test_a_message_with_hidden_text_is_deleted_only_by_who_may_purge_it(
     client.cookies.clear()
     assert (
         await call(client, world, "author", "DELETE", chat(world, made["number"], "passages/2/"))
-    ).status_code == 204
+    ).status_code == 200
 
     manager = await browser_headers(client, world.user("manager").login)
-    assert (await client.delete(url, headers=manager)).status_code == 204
+    assert (await client.delete(url, headers=manager)).status_code == 200
     assert await kept() == [None]
     shown = await client.get(chat(world, made["number"], "passages/"), headers=manager)
     assert [m["text"] for m in shown.json()["items"]] == ["[deleted]", "[deleted]"]

@@ -10,8 +10,9 @@ they may open, so two readers may get different issues. A conversation counts
 while the client is linked to its project; it may be a chat of another project
 of the same client. A rejected link does not count.
 
-Issues created from a request of the client belong here as well. Requests are
-not stored yet: whoever adds them adds a branch to :func:`issues_of`.
+An issue made from a request of the client is among them: it is linked
+``created_from`` the request's messages (``chat_request_issues``), and the
+request loses it when that link goes, so requests need no branch of their own.
 """
 
 from __future__ import annotations

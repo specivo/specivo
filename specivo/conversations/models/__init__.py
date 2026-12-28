@@ -18,6 +18,7 @@ from specivo.conversations.models.passage import (
     PassageRevisionOriginal,
     Speaker,
 )
+from specivo.conversations.models.request import Request
 from specivo.conversations.models.source import ConnectCode, IngestBatch, Source
 
 __all__ = [
@@ -40,6 +41,7 @@ __all__ = [
     "PassageRevision",
     "PassageRevisionOriginal",
     "ProjectCounter",
+    "Request",
     "Source",
     "Speaker",
     "Thread",

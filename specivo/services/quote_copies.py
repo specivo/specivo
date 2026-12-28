@@ -51,7 +51,12 @@ still found. An ``unknown`` copy (an issue created from passages before
 copies were recorded, migration 0179, or one whose transcript was replaced
 since) may hold words of any passage, so it matches every redaction of its
 conversation. This may list a copy that holds none of the hidden words, never
-miss one.
+miss one. In a chat a message keeps its number for good and no history is
+older than the records, so there an ``unknown`` copy matches its own numbers
+only: a chat runs for years, and every issue ever made from it would be listed.
+
+Chats (``chat_quote_copies``): an issue made from a request is recorded by
+:func:`record` too.
 
 Who sees what: the issues and decisions the reader may see are named (ref,
 subject or title, url; a decision by the decision log's read rule); the
@@ -250,19 +255,19 @@ async def delete_for_conversations(session: AsyncSession, conversation_ids: Iter
         )
 
 
-async def _copies(session: AsyncSession, conversation_id: int, numbers: set[int]) -> list[PassageQuoteCopy]:
-    """The conversation's copies that may hold words of *numbers*: those naming one, and every ``unknown`` one."""
+async def _copies(
+    session: AsyncSession, conversation: conversations.Conversation, numbers: set[int]
+) -> list[PassageQuoteCopy]:
+    """The conversation's copies that may hold words of *numbers*: those naming one, and in a meeting every
+    ``unknown`` one."""
     if not numbers:
         return []
+    named = PassageQuoteCopy.copied_numbers.overlap(sorted(numbers))
+    if conversation.kind != conversations.KIND_CHAT:
+        named = or_(PassageQuoteCopy.quote_copy == QUOTE_COPY_UNKNOWN, named)
     stmt = (
         select(PassageQuoteCopy)
-        .where(
-            PassageQuoteCopy.conversation_id == conversation_id,
-            or_(
-                PassageQuoteCopy.quote_copy == QUOTE_COPY_UNKNOWN,
-                PassageQuoteCopy.copied_numbers.overlap(sorted(numbers)),
-            ),
-        )
+        .where(PassageQuoteCopy.conversation_id == conversation.id, named)
         .order_by(PassageQuoteCopy.id)
     )
     return list((await session.execute(stmt)).scalars())
@@ -282,7 +287,7 @@ async def copies_for(
     """The issues and decisions holding a copy of words from passages *numbers* (or their lineage), for *reader*."""
     lineage = await conversations.passage_lineage(session, conversation, numbers)
     states: dict[Target, str] = {}
-    for copy in await _copies(session, conversation.id, lineage):
+    for copy in await _copies(session, conversation, lineage):
         # One item may hold several copies: it is listed once, "copied" over "unknown".
         item = _target_of(copy)
         states[item] = QUOTE_COPIED if states.get(item) == QUOTE_COPIED else copy.quote_copy

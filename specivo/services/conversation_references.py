@@ -5,8 +5,8 @@ No foreign key crosses into schema ``conv`` (wiki
 ``SET NULL`` a key would run are statements here instead
 (``conversations.api.forget_statements``). They run for:
 
-- a user, an API key, an agent session or an external participant deleted
-  through the ORM (``session.delete(row)``): ``before_delete`` finds the rows
+- a user, an API key, an agent session, an external participant or an issue
+  deleted through the ORM (``session.delete(row)``): ``before_delete`` finds the rows
   the database cascade removes with it (a user's API keys and agent
   sessions, an API key's agent sessions) while they exist, and
   ``after_delete`` clears the ids once the row is gone;
@@ -39,6 +39,7 @@ from sqlalchemy.orm import Mapper, ORMExecuteState, Session
 from specivo.conversations import api as conversations
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
+from specivo.models.issue import Issue
 from specivo.models.meeting import ExternalParticipant
 from specivo.models.user import User
 
@@ -48,6 +49,7 @@ TRACKED: dict[type[Any], str] = {
     ApiKey: conversations.REF_API_KEY,
     AgentSession: conversations.REF_AGENT_SESSION,
     ExternalParticipant: conversations.REF_EXTERNAL_PARTICIPANT,
+    Issue: conversations.REF_ISSUE,
 }
 
 

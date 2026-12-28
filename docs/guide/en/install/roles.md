@@ -94,7 +94,7 @@ that ticks or unticks the whole group.
 | | **Create and edit meetings** | Create and edit meetings, their participants and what they are attached to; import and review transcripts, map speakers, upload recordings, link passages |
 | | **Delete meetings** | Delete meetings permanently |
 | Conversations | **View conversations** | Open the project's chats. A chat for its members only stays hidden from everyone but its members, its author and administrators |
-| | **Manage conversations** | Create chats, change their title and status, add and remove members, say who the people in a chat are, hide text in messages, delete messages (one with hidden text only as an administrator). Only a chat's owners and administrators may change who its owners are, and whether it is open to its members or to the whole project |
+| | **Manage conversations** | Create chats, change their title and status, add and remove members, say who the people in a chat are, work with [clients' requests](../integrations/client-requests.md), link messages to issues and pages, hide text in messages, delete messages (one with hidden text only as an administrator). Only a chat's owners and administrators may change who its owners are, and whether it is open to its members or to the whole project |
 | | **Send messages to conversations** | For the account of a chat bot: send the messages of connected chats, see [Chat sources](../integrations/chat-sources.md). Gives no right to read them |
 | | **Delete conversations** | Delete chats with their messages permanently. A chat with hidden text needs an administrator of the project or of Specivo, signed in in a browser |
 | Planning | **Manage versions** | Create, edit, close and delete versions |

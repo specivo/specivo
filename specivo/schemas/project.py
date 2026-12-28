@@ -160,6 +160,29 @@ class ProjectUpdate(BaseModel):
         default=None,
         description="Allow replies to issue notification mail. Explicit null restores the instance default.",
     )
+    # Requests: client messages of the project's chats that wait for staff (conversation_request_settings).
+    conversation_request_rule: Literal["every_client_message", "marked_only"] | None = Field(
+        default=None,
+        description=(
+            "Which messages of chats become requests: every_client_message (what a client writes waits for an "
+            "answer; the default) or marked_only (only those somebody marks)."
+        ),
+    )
+    request_requires_issue: bool | None = Field(
+        default=None, description="An answered request still needs an issue. Off when never set."
+    )
+    staff_reaction_answers: bool | None = Field(
+        default=None, description="A staff reaction to a client's message counts as an answer. Off when never set."
+    )
+    request_gap_hours: int | None = Field(
+        default=None, ge=1, le=2160, description="Hours until a request without an answer is overdue. 4 when never set."
+    )
+    request_issue_gap_hours: int | None = Field(
+        default=None,
+        ge=1,
+        le=2160,
+        description="Hours until a request without an issue is overdue, where one is needed. 24 when never set.",
+    )
     # The knowledge health rule parameters; replaces the stored object (what it leaves out takes the defaults).
     knowledge_health: KnowledgeHealthConfig | None = Field(
         default=None,
@@ -426,6 +449,12 @@ class ProjectOut(BaseModel):
     # Who pays for AI usage when no billing account decides (employer,
     # employee or none). ``None`` in list responses and for anonymous visitors.
     ai_usage_payer_default: str | None = None
+    # Detail only: the rules for requests in chats, in effect.
+    conversation_request_rule: str | None = None
+    request_requires_issue: bool | None = None
+    staff_reaction_answers: bool | None = None
+    request_gap_hours: int | None = None
+    request_issue_gap_hours: int | None = None
     # Detail only. Null follows the instance default.
     reply_by_email: bool | None = None
 
