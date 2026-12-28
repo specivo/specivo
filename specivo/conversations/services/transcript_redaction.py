@@ -247,11 +247,21 @@ async def revision_texts(
 
 
 async def has_redactions(session: AsyncSession, conversation_id: int) -> bool:
-    """Whether the conversation has any redaction (a meeting's recording is then for privileged readers only)."""
+    """Whether the conversation has any redaction."""
     found = await session.scalar(
         select(PassageRedaction.id).where(PassageRedaction.conversation_id == conversation_id).limit(1)
     )
     return found is not None
+
+
+async def withholds_recording(session: AsyncSession, conversation_id: int) -> bool:
+    """Whether the recording says what the transcript does not any more: something is hidden, or a person was erased.
+
+    It is then for those who may see hidden text only, and is not sent anywhere.
+    """
+    hidden = exists().where(PassageRedaction.conversation_id == conversation_id)
+    erased = exists().where(ErasureConversation.conversation_id == conversation_id)
+    return bool(await session.scalar(select(or_(hidden, erased))))
 
 
 async def has_purged_redactions(session: AsyncSession, conversation_id: int) -> bool:

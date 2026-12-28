@@ -4,8 +4,10 @@
   through the bot (:func:`set_by_bot`). What was stored before stays.
 - ``conv.erasure_blocks``: accounts of an erased person, by a keyed hash of
   the source and the account's id, since the id itself is erased. They hold
-  while the erasure runs, and for good when the request says so or the person
-  had asked not to be recorded: that wish outlives their data.
+  while the erasure runs, and for good (``kept``) when the request says so or
+  the person asked not to be recorded, before the erasure or during it
+  (:func:`keep`): that wish outlives their data. Each request has rows of its
+  own, so the end of one lifts nothing another needs.
 
 Ingest reads both once per batch, under the source's shared lock, and drops
 what the accounts send (:func:`unrecorded`). Every change here holds the
@@ -20,18 +22,18 @@ import hashlib
 import hmac
 import json
 from collections.abc import Collection
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
-from specivo.conversations.models.erasure import ErasureBlock
+from specivo.conversations.models.erasure import RUNNING, ErasureBlock, ErasureRequest
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.policy import EVENT_DO_NOT_RECORD_CHANGED
 from specivo.conversations.schemas.chat_people import RecordingPreferenceOut
 from specivo.core.config import get_settings
-from specivo.core.sql_ids import values_in
+from specivo.core.sql_ids import id_in, values_in
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -67,15 +69,44 @@ async def unrecorded(session: AsyncSession, source_id: int, accounts: Collection
 
 
 async def is_blocked(session: AsyncSession, source_id: int, external_user_id: str) -> bool:
-    return await session.get(ErasureBlock, account_key(source_id, external_user_id)) is not None
+    key = account_key(source_id, external_user_id)
+    return bool(await session.scalar(select(exists().where(ErasureBlock.key_hash == key))))
+
+
+async def _blocks(session: AsyncSession, source_id: int, external_user_id: str) -> list[ErasureBlock]:
+    rows = await session.scalars(
+        select(ErasureBlock)
+        .where(ErasureBlock.key_hash == account_key(source_id, external_user_id))
+        .order_by(ErasureBlock.request_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list(rows)
+
+
+async def keep(session: AsyncSession, source_id: int, external_user_id: str, actor: User, by: str) -> bool:
+    """The person does not want to be recorded: a block there is stays for good. False when there is none (any more)."""
+    blocks = await _blocks(session, source_id, external_user_id)
+    if blocks and not any(block.kept for block in blocks):
+        for block in blocks:
+            block.kept = True
+        await session.flush()
+        await _audit(session, source_id, actor, {"identity_id": None, "do_not_record": True, "by": by})
+    return bool(blocks)
 
 
 async def lift(session: AsyncSession, source_id: int, external_user_id: str) -> bool:
-    """Record an erased account again; False while its erasure still runs."""
-    block = await session.get(ErasureBlock, account_key(source_id, external_user_id), populate_existing=True)
-    if block is not None and block.temporary:
+    """Record an erased account again; False while a request still works on it."""
+    blocks = await _blocks(session, source_id, external_user_id)
+    if await session.scalar(
+        select(
+            exists().where(id_in(ErasureRequest.id, [b.request_id for b in blocks]), ErasureRequest.status == RUNNING)
+        )
+    ):
         return False
-    await session.execute(delete(ErasureBlock).where(ErasureBlock.key_hash == account_key(source_id, external_user_id)))
+    for block in blocks:
+        await session.delete(block)
+    await session.flush()
     return True
 
 
@@ -85,13 +116,11 @@ async def set_preference(session: AsyncSession, identity: ChatIdentity, value: b
         return
     identity.do_not_record = value
     await session.flush()
-    await ports.journal().audit_source(
-        session,
-        identity.source_id,
-        actor,
-        EVENT_DO_NOT_RECORD_CHANGED,
-        {"identity_id": identity.id, "do_not_record": value, "by": by},
-    )
+    await _audit(session, identity.source_id, actor, {"identity_id": identity.id, "do_not_record": value, "by": by})
+
+
+async def _audit(session: AsyncSession, source_id: int, actor: User, details: dict[str, Any]) -> None:
+    await ports.journal().audit_source(session, source_id, actor, EVENT_DO_NOT_RECORD_CHANGED, details)
 
 
 def preference_out(external_user_id: str, *, do_not_record: bool) -> RecordingPreferenceOut:

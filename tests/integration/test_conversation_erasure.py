@@ -209,7 +209,7 @@ async def test_messages_after_the_erasure(
     ]
     assert await tables_holding(db_session, MARK) == []
     [block] = (await db_session.scalars(select(ErasureBlock))).all()
-    assert (block.temporary, CLIENT in block.key_hash and len(block.key_hash) != 64) == (False, False)
+    assert (block.kept, len(block.key_hash)) == (True, 64)
     # Neither the bot's preference nor a link makes a row with the account's id.
     url = f"{SOURCES}{source['id']}/identities/{CLIENT}/preferences/"
     told = await call(client, world, "bot", "POST", url, json={"do_not_record": False})

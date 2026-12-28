@@ -205,7 +205,7 @@ def _switch_refusal(connection: SpeechConnection | None, project: Project | None
 async def _meeting_refusal(session: AsyncSession, job: SpeechJob, meeting: Meeting | None) -> Refusal | None:
     if meeting is None or job.attachment_id is None or job.attachment_id != meeting.media_attachment_id:
         return "no_recording", _("The recording changed or was deleted before it was sent.")
-    if await conversations.has_redactions(session, meeting.conversation_id):
+    if await conversations.withholds_recording(session, meeting.conversation_id):
         return "redacted_meeting", _("Parts of this meeting's transcript were redacted before it was sent.")
     if download_only(meeting):
         return "media_download_only", _("The recording could not be checked safely, so it is not sent anywhere.")

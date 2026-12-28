@@ -164,9 +164,9 @@ class TranscriptImportPages:
         labels = [(s.label, s.count) for s in report.speakers[:PREVIEW_SPEAKERS]]
         existing = await _transcripts.count(session, conversation)
         # Redactions outlive the passages they hid (they hang off the history), so no passage count here.
-        redacted = await conversations.has_redactions(session, conversation.id)
-        # A purged redaction is never undone, so it always counts among the redactions.
-        purged = redacted and await conversations.has_purged_redactions(session, conversation.id)
+        # A purged one is never undone, and an erased person's words are gone the same way.
+        purged = await conversations.has_purged_redactions(session, conversation.id)
+        redacted = purged or await conversations.has_redactions(session, conversation.id)
         return ImportPreview(
             report=report,
             speakers=await _speakers.propose(session, conversation, actor, labels),

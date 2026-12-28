@@ -36,7 +36,7 @@ from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
-from specivo.models.meeting import ExternalParticipant, Meeting
+from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.conversation_erasure import (
@@ -96,15 +96,19 @@ async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User
     subject = await _erasure.subject_of(session, request)
     _erasure.refuse_linked(subject)
     found = await _subjects.speakers(session, subject)
+    listed = await _listed_in(session, subject.participants)
+    unmapped = await _subjects.unmapped(session, {*found, *listed})
     connected = await _subjects.connected(session, subject)
-    chats = await conversations.conversations_by_ids(session, list(found))
+    chats = await conversations.conversations_by_ids(session, sorted({*found, *listed}))
     keys = await _project_keys(session, {chat.project_id for chat in chats.values()})
     rows = [
         ErasurePreviewConversation(
             project_key=keys.get(chat.project_id),
             kind=chat.kind,
             number=chat.number,
-            passages=await _subjects.count(session, chat, found[chat.id]),
+            passages=await _subjects.count(session, chat, found.get(chat.id, ())),
+            unmapped_speakers=unmapped.get(chat.id, 0),
+            merged_in=await _subjects.merged_in(session, chat, found.get(chat.id, ())),
             legal_hold=chat.legal_hold,
         )
         for chat in sorted(chats.values(), key=lambda c: (c.project_id, c.kind, c.number))
@@ -158,6 +162,16 @@ async def _participants(session: AsyncSession, ids: Collection[int]) -> list[Era
     return [ErasureParticipantOut(id=pid, project_key=key, name=name) for pid, key, name in rows.tuples()]
 
 
+async def _listed_in(session: AsyncSession, participants: Collection[int]) -> set[int]:
+    """The conversations of the meetings that name one of *participants* as an attendee, speaking or not."""
+    found = await session.scalars(
+        select(Meeting.conversation_id)
+        .join(MeetingParticipant, MeetingParticipant.meeting_id == Meeting.id)
+        .where(id_in(MeetingParticipant.external_participant_id, participants))
+    )
+    return set(found)
+
+
 async def _project_keys(session: AsyncSession, ids: Collection[int]) -> dict[int, str]:
     rows = await session.execute(select(Project.id, Project.key).where(id_in(Project.id, ids)))
     return dict(rows.tuples().all())
@@ -181,7 +195,8 @@ async def confirm(
         )
     if request.status == "preview" and request.created_at + PREVIEW_LIFETIME < datetime.now(UTC):
         raise AppError(code="preview_expired", message=_("Ask for a new preview first"), status_code=409)
-    held = await _erasure.confirm(session, request, admin)
+    listed = await _listed_in(session, request.subject["external_participants"])
+    held = await _erasure.confirm(session, request, admin, listed)
     if held:
         raise await _on_hold(session, held, admin)
     await _log(session, AuditEvent.CONVERSATION_ERASURE_REQUESTED, request, admin.id, http_request)
@@ -307,7 +322,9 @@ async def _with_recording(session: AsyncSession, conversation_ids: Collection[in
     found = await session.scalars(
         select(Meeting.conversation_id).where(
             id_in(Meeting.conversation_id, conversation_ids),
-            Meeting.media_attachment_id.is_not(None) | Meeting.media_original_attachment_id.is_not(None),
+            Meeting.media_attachment_id.is_not(None)
+            | Meeting.media_original_attachment_id.is_not(None)
+            | Meeting.media_url.is_not(None),
         )
     )
     return set(found)
@@ -362,9 +379,21 @@ async def _step(session: AsyncSession, request_id: int) -> bool:
         _note(part.row, items)
         await _erasure.erase(session, part, numbers, actor)
     else:
+        await _note_left_over(session, part)
         await _erasure.close_part(session, part, actor)
     request.attempts = 0
     return True
+
+
+async def _note_left_over(session: AsyncSession, part: Any) -> None:
+    """List what may repeat words of theirs that were not found, or that nobody knows any more."""
+    said = await _erasure.said(session, part)
+    gone: set[int] = set()
+    if part.speakers:
+        named = await erased_copies.named_numbers(session, part.conversation)
+        gone = named - await _erasure.existing(session, part, named)
+    items = await erased_copies.left_over(session, part.conversation, said, gone)
+    part.row.items = {**items, **part.row.items}
 
 
 def _note(row: conversations.ErasureConversation, items: erased_copies.Items) -> None:
@@ -375,13 +404,14 @@ def _note(row: conversations.ErasureConversation, items: erased_copies.Items) ->
 
 async def _finish(session: AsyncSession, request: conversations.ErasureRequest) -> bool:
     """The person themselves, once nothing they said is left; whether there is more to do."""
-    held = await _erasure.finish(session, request)
+    participants = request.subject["external_participants"]
+    held = await _erasure.finish(session, request, await _listed_in(session, participants))
     if held:
         await _give_up(session, request, "conversation_on_hold")
         return False
     if request.status == "running":  # the person turned up in another conversation meanwhile
         return True
-    people = await erased_people.forget(session, request.subject["external_participants"])
+    people = await erased_people.forget(session, participants)
     request.counts = {**request.counts, "external_participants": people}
     await _log(session, AuditEvent.CONVERSATION_ERASURE_COMPLETED, request, None)
     return False

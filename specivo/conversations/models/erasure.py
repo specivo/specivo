@@ -16,7 +16,10 @@
     conversation: the file would bring the words back.
 ``erasure_blocks``
     Accounts whose events are not stored, by a keyed hash of the source and
-    the account's id. ``temporary`` ones last as long as their request runs.
+    the account's id: one row for each request that needs the account blocked,
+    so two requests about one person do not lift each other's. A row goes with
+    the end of its request unless it is ``kept``: the request asked for that,
+    or the person asked not to be recorded.
 """
 
 from __future__ import annotations
@@ -113,13 +116,11 @@ class ErasureBlock(Base):
 
     __tablename__ = "erasure_blocks"
     __table_args__ = (
-        Index("ix_erasure_blocks_request_id", "request_id", postgresql_where=text("request_id IS NOT NULL")),
+        Index("ix_erasure_blocks_request_id", "request_id"),
         {"schema": SCHEMA},
     )
 
     key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
-    temporary: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    request_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey(f"{SCHEMA}.erasure_requests.id", ondelete="SET NULL"), nullable=True
-    )
+    request_id: Mapped[int] = mapped_column(BigInteger, ForeignKey(f"{SCHEMA}.erasure_requests.id"), primary_key=True)
+    kept: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

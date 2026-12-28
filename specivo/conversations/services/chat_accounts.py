@@ -286,12 +286,21 @@ async def ask_not_to_record(
 ) -> RecordingPreferenceOut:
     """The person told the bot whether what they send may be stored; also while the source is paused.
 
-    An erased person who is not recorded stays so, and no row with their account's id is made.
+    While their data is erased nothing is stored anyway; a wish not to be recorded then outlives the erasure. An
+    erased person who is not recorded stays so, and no row with their account's id is made.
     """
     source = await ingest_access.open_source(session, source_id, actor, lock_for="connect", active=False)
-    if await erasure_blocks.is_blocked(session, source.id, external_user_id):
+    if await _stays_blocked(session, source, external_user_id, value, actor, BY_USER):
         return erasure_blocks.preference_out(external_user_id, do_not_record=True)
     return await _record_or_not(session, source, external_user_id, value, actor, BY_USER)
+
+
+async def _stays_blocked(
+    session: AsyncSession, source: Source, external_user_id: str, value: bool, actor: User, by: str
+) -> bool:
+    if value:
+        return await erasure_blocks.keep(session, source.id, external_user_id, actor, by)
+    return await erasure_blocks.is_blocked(session, source.id, external_user_id)
 
 
 async def set_recorded(
@@ -299,7 +308,7 @@ async def set_recorded(
 ) -> RecordingPreferenceOut:
     """An administrator says whether the account is recorded; False also lifts the block of a finished erasure."""
     source = await _lock_source(session, source_id)
-    blocked = await erasure_blocks.is_blocked(session, source.id, external_user_id)
+    blocked = await _stays_blocked(session, source, external_user_id, value, admin, BY_ADMINISTRATOR)
     if blocked and (value or not await erasure_blocks.lift(session, source.id, external_user_id)):
         return erasure_blocks.preference_out(external_user_id, do_not_record=True)
     if blocked:  # the row that says so is gone, and lifting it is audited like the preference it was

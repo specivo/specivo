@@ -73,6 +73,13 @@ class ErasureConversationRef(BaseModel):
 
 class ErasurePreviewConversation(ErasureConversationRef):
     passages: int = Field(description="Messages or transcript passages whose text will be erased")
+    unmapped_speakers: int = Field(
+        description="Speakers of a meeting nobody mapped. If one is the person, map it before you confirm: "
+        "what it said is not erased otherwise"
+    )
+    merged_in: int = Field(
+        description="Passages of somebody else that were merged into the person's: those words are erased with them"
+    )
     legal_hold: bool = Field(description="The erasure is refused until the hold is cleared")
 
 
@@ -107,13 +114,17 @@ class ErasureCopyOut(BaseModel):
     id: int
     ref: str | None = Field(description="As shown in Specivo; null when it was deleted since")
     outcome: Literal["replaced", "check"] = Field(
-        description="replaced: words were found and replaced; check: none were found, read it yourself"
+        description="replaced: words were found and replaced; check: none were found. Read both: "
+        "a part of a sentence or a paraphrase is not found"
     )
 
 
 class ErasureReportConversation(ErasureConversationRef):
     finished: bool
-    counts: dict[str, int]
+    counts: dict[str, int] = Field(
+        description="passages, reactions, speakers; merged_in: passages of somebody else that went with them; "
+        "unmapped_speakers: speakers of the meeting nobody mapped, whose words stayed"
+    )
     copies: list[ErasureCopyOut]
     merged_into: list[int] = Field(
         description="Passages of other people that hold words of the person since a merge; not changed"
@@ -129,5 +140,8 @@ class ErasureReportOut(BaseModel):
     created_at: datetime
     confirmed_at: datetime | None
     finished_at: datetime | None
-    counts: dict[str, int]
+    counts: dict[str, int] = Field(
+        description="Totals; kept_speakers, connected_accounts and connected_participants: what belongs with the "
+        "person as far as Specivo knows and was not erased"
+    )
     conversations: list[ErasureReportConversation]

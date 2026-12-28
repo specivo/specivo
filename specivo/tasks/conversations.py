@@ -51,8 +51,6 @@ _RETENTION_LOCK_KEY = "specivo:apply_conversation_retention"
 _RETENTION_LOCK_TIMEOUT = 7200  # seconds
 _GAPS_LOCK_KEY = "specivo:sweep_request_gaps"
 _GAPS_LOCK_TIMEOUT = 600  # seconds
-_ERASURE_LOCK_KEY = "specivo:run_conversation_erasures"
-_ERASURE_LOCK_TIMEOUT = 7200  # seconds
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=300)
@@ -209,18 +207,29 @@ def run_conversation_erasures() -> None:
 
 
 async def _run_erasures_async() -> int:
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from specivo.core.config import get_settings
+    from specivo.core.lock_namespaces import LockNamespace
+    from specivo.core.locks import try_advisory_lock
     from specivo.core.task_limits import soft_limit_reached
     from specivo.services import acting_principal
     from specivo.services.conversation_erasure import run
     from specivo.tasks._async import task_session
 
-    async with beat_lock(_ERASURE_LOCK_KEY, _ERASURE_LOCK_TIMEOUT) as acquired:
-        if not acquired:
-            logger.debug("Conversation erasure skipped: another worker holds the lock")
-            return 0
-        with acting_principal.autonomous():
-            async with task_session() as session:
-                ended = await run(session, soft_limit_reached)
+    # A lock of the database: it goes with a killed worker, so the next run takes the erasure up at once.
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
+    try:
+        async with try_advisory_lock(engine, LockNamespace.CONVERSATION_ERASURE, 0) as acquired:
+            if not acquired:
+                logger.debug("Conversation erasure skipped: another worker is at it")
+                return 0
+            with acting_principal.autonomous():
+                async with task_session() as session:
+                    ended = await run(session, soft_limit_reached)
+    finally:
+        await engine.dispose()
     if ended:
         logger.info("Conversation erasure: %d requests ended", ended)
     return ended

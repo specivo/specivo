@@ -21,9 +21,10 @@ from dataclasses import dataclass
 from sqlalchemy import ColumnElement, and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.conversation import KIND_MEETING, Conversation
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory
 from specivo.conversations.models.passage import (
+    ERASED_PERSON,
     ERASED_PLACEHOLDER,
     STATE_DELETED,
     Passage,
@@ -216,6 +217,63 @@ async def _only_in_history(session: AsyncSession, conversation: Conversation, mi
         )
     )
     return merged | {number for number in deleted if number is not None}
+
+
+async def said(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> set[int]:
+    """The numbers of everything the person said that is still known, erased and deleted passages too."""
+    ids = [speaker.id for speaker in mine]
+    live = await session.scalars(
+        select(Passage.number).where(
+            Passage.kind == conversation.kind,
+            Passage.conversation_id == conversation.id,
+            id_in(Passage.speaker_id, ids),
+        )
+    )
+    row = PassageRevision
+    deleted = await session.scalars(
+        select(row.passage_number).where(
+            row.kind == conversation.kind,
+            row.conversation_id == conversation.id,
+            row.action == "delete",
+            id_in(row.old_speaker_id, ids),
+        )
+    )
+    found = {*live, *deleted, *await merged_away(session, conversation, mine)}
+    return {number for number in found if number is not None}
+
+
+async def merged_in(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> int:
+    """How many passages of somebody else were merged into the person's: their words are erased with it."""
+    if conversation.kind != KIND_MEETING or not mine:
+        return 0
+    row = PassageRevision
+    labels = await session.scalars(
+        select(row.details["merged_speaker"].astext).where(
+            row.kind == conversation.kind,
+            row.conversation_id == conversation.id,
+            row.action == "merge",
+            row.details["forced"].as_boolean(),
+            values_in(row.passage_number, await said(session, conversation, mine)),
+        )
+    )
+    return sum(label not in {speaker.label for speaker in mine} for label in labels)
+
+
+async def unmapped(session: AsyncSession, conversation_ids: Collection[int]) -> dict[int, int]:
+    """How many speakers of each meeting nobody mapped: one of them may be the person."""
+    rows = await session.execute(
+        select(Speaker.conversation_id, func.count())
+        .join(Conversation, Conversation.id == Speaker.conversation_id)
+        .where(
+            id_in(Speaker.conversation_id, conversation_ids),
+            Conversation.kind == KIND_MEETING,
+            Speaker.user_id.is_(None),
+            Speaker.external_participant_id.is_(None),
+            Speaker.label.not_like(f"{ERASED_PERSON}%"),
+        )
+        .group_by(Speaker.conversation_id)
+    )
+    return dict(rows.tuples().all())
 
 
 async def merged_away(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> set[int]:

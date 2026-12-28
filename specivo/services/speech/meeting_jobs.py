@@ -199,7 +199,7 @@ async def _media_refusal(
     attachment = await session.get(Attachment, meeting.media_attachment_id) if meeting.media_attachment_id else None
     if attachment is None:
         return None, _refused(CODE_NO_RECORDING, _("This meeting has no uploaded recording."))
-    if await conversations.has_redactions(session, meeting.conversation_id):
+    if await conversations.withholds_recording(session, meeting.conversation_id):
         message = _("Parts of this meeting's transcript were redacted; its recording still holds them.")
         return attachment, _refused(CODE_REDACTED, message)
     if download_only(meeting):

@@ -78,6 +78,8 @@ class LockNamespace(enum.IntEnum):
     MAIL_IN_SOURCE_POLL = 0x5350_0021
     #: Serializes workers purging the same project.
     PROJECT_PURGE = 0x5350_0022
+    #: The job that erases people from conversations (``tasks.conversations``, the second key is 0): one at a time.
+    CONVERSATION_ERASURE = 0x5350_0023
 
 
 __all__ = ["LockNamespace"]

@@ -9,9 +9,12 @@ Revises: 0259
 - ``conv.erasure_conversations``: the conversations of a confirmed request,
   with what was erased and which issues held copies.
 - ``conv.erasure_blocks``: accounts whose messages are not stored, by a keyed
-  hash of the source and the account's id.
+  hash of the source and the account's id, one row for each request that
+  needs it.
+- ``webhook_deliveries`` can be found by the issue they are about: their
+  stored bodies repeat its text.
 
-Downgrade drops the three tables. Erased text stays erased: it cannot be
+Downgrade drops the three tables and the index. Erased text stays erased: it cannot be
 restored, neither by a downgrade nor by any other step. The accounts that were
 blocked are recorded again after a downgrade.
 """
@@ -61,17 +64,20 @@ def upgrade() -> None:
     op.execute("CREATE INDEX ix_erasure_conversations_conversation_id ON conv.erasure_conversations (conversation_id)")
     op.execute(
         "CREATE TABLE conv.erasure_blocks ("
-        " key_hash VARCHAR(64) PRIMARY KEY,"
-        " temporary BOOLEAN NOT NULL,"
-        " request_id BIGINT REFERENCES conv.erasure_requests (id) ON DELETE SET NULL,"
-        " created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+        " key_hash VARCHAR(64) NOT NULL,"
+        " request_id BIGINT NOT NULL REFERENCES conv.erasure_requests (id),"
+        " kept BOOLEAN NOT NULL DEFAULT false,"
+        " created_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+        " PRIMARY KEY (key_hash, request_id))"
     )
+    op.execute("CREATE INDEX ix_erasure_blocks_request_id ON conv.erasure_blocks (request_id)")
     op.execute(
-        "CREATE INDEX ix_erasure_blocks_request_id ON conv.erasure_blocks (request_id) WHERE request_id IS NOT NULL"
+        "CREATE INDEX ix_webhook_deliveries_issue_id ON webhook_deliveries ((payload -> 'data' -> 'issue' ->> 'id'))"
     )
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX ix_webhook_deliveries_issue_id")
     op.execute("DROP TABLE conv.erasure_blocks")
     op.execute("DROP TABLE conv.erasure_conversations")
     op.execute("DROP TABLE conv.erasure_requests")

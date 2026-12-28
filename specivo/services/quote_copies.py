@@ -296,6 +296,16 @@ async def targets_of(
     return states
 
 
+async def unattributed(session: AsyncSession, conversation: conversations.Conversation) -> dict[Target, set[int]]:
+    """The copies of this conversation and the numbers they name, to find those whose passage is gone."""
+    found: dict[Target, set[int]] = {}
+    for copy in await session.scalars(
+        select(PassageQuoteCopy).where(PassageQuoteCopy.conversation_id == conversation.id)
+    ):
+        found.setdefault(_target_of(copy), set()).update(copy.copied_numbers)
+    return found
+
+
 async def copies_for(
     session: AsyncSession, conversation: conversations.Conversation, numbers: Iterable[int], reader: User
 ) -> QuoteCopiesOut:

@@ -310,6 +310,7 @@ from specivo.conversations.services.transcript_redaction import (
     has_purged_redactions,
     has_redactions,
     redacted_numbers,
+    withholds_recording,
 )
 from specivo.conversations.services.transcript_redaction import lineage_of as passage_lineage
 from specivo.conversations.services.transcript_redaction import list_for_reader as redactions_for_reader
@@ -507,6 +508,7 @@ __all__ = [
     "get",
     "has_purged_redactions",
     "has_redactions",
+    "withholds_recording",
     "ids_of_project",
     "last_passage_ms",
     "lock",
