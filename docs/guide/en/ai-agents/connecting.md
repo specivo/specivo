@@ -70,6 +70,7 @@ the ones it asks for:
 | `admin` | Creating, changing and deleting metadata schemas and tags. |
 | `ai-spend` | AI usage logging and reports, AI subscriptions, billing accounts, reimbursement claims and spend budgets. |
 | `meetings` | Meetings and their transcripts: list, show, read a transcript in pages, create, update, import a transcript, map speakers, correct passages and link them to issues and pages. |
+| `conversations` | Recorded chats with clients: list and read them, who is who, the requests that wait for an answer, two reports, and storing messages for a chat's bot. |
 | `knowledge` | Who knows about an issue, a page or a topic (`specivo_who_knows`). |
 
 Add the `toolsets` parameter to the server URL, with the names separated by commas, or `all` for
