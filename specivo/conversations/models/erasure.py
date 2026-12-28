@@ -12,8 +12,8 @@
     far, ``items`` the issues and decisions with copied words (``issue:12``)
     and what became of them, ``merged_numbers`` other people's passages that
     hold words of the person since a merge. The job needs no position: what
-    still has words is what is left. While a row is here no transcript is imported into its
-    conversation: the file would bring the words back.
+    still has words is what is left. While a row ``withholds``, no transcript is
+    imported into its conversation: the file would bring the words back.
 ``erasure_blocks``
     Accounts whose events are not stored, by a keyed hash of the source and
     the account's id: one row for each request that needs the account blocked,
@@ -40,6 +40,7 @@ from sqlalchemy import (
     false,
     func,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -108,6 +109,8 @@ class ErasureConversation(Base):
     merged_numbers: Mapped[list[int]] = mapped_column(
         ARRAY(Integer), nullable=False, default=list, server_default=text("'{}'::integer[]")
     )
+    #: No transcript is imported and the recording is not for everybody; false where nothing was said or recorded.
+    withholds: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

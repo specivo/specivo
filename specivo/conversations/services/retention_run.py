@@ -351,7 +351,9 @@ class _Run:
             self.result.requests += requests
             self.result.message_keys += keys
             self.result.ingest_batches += batches
-        await self._step("accounts", erasure.forget_unseen_accounts, self.session, self.plan.at - UNSEEN_FOR)
+        unseen_since = self.plan.at - UNSEEN_FOR
+        for source_id in await self._step("sources", erasure.sources, self.session) or ():
+            await self._step("accounts", erasure.forget_unseen_accounts, self.session, unseen_since, source_id)
 
     async def _tidy(self, ids: Sequence[int]) -> tuple[int, int, int]:
         session = self.session

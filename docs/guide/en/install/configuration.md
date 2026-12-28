@@ -1878,21 +1878,23 @@ the conversations it is about. If the person asks not to be recorded meanwhile, 
 `GET /api/v1/admin/conversations/erasure-requests/{id}/` shows the `status` (`running`, `done` or `failed`),
 the counts, and for each conversation what a person should still look at. It holds no names and no text.
 
-- `copies` lists issues, decisions and meetings that may repeat the person's words. `replaced` means that
-  copies were found and replaced by `[erased]`. `check` means that none were found, also because the message was
-  deleted long ago and nobody knows its words any more. Somebody should read both: half a sentence, a short answer or
-  a paraphrase is not found.
+- `copies` lists issues, decisions and meetings that may repeat the person's words. `replaced` means that the item quoted
+  the person, the quote now reads `[erased]`, and nothing like the person's words was found in the rest. `check` means that
+  somebody has to read it: copies may have been replaced there too, but a part can be left, or the message was deleted long
+  ago and nobody knows its words any more. A paraphrase or a translation is never found.
 - `merged_into` lists transcript passages of other people that the person's words were merged into. They are not
   changed, so edit them by hand.
 - `has_recording` marks a meeting whose recording may hold the person's voice. Specivo cannot cut one voice out, so
-  the recording stays. From the confirmation on, only administrators signed in with a browser can play or download it, as
-  for a meeting with [redacted text](../projects/meeting-review.md#redacted-text), and it is not sent to the speech service any
-  more. Delete it by hand if you have to.
+  the recording stays. From the confirmation on, only administrators and people who may manage the project can play or
+  download it, signed in with a browser, as for a meeting with
+  [redacted text](../projects/meeting-review.md#redacted-text), and it is not sent to the speech service any more. Delete it by
+  hand if you have to. A **link** to a recording kept elsewhere stays visible to everybody who may open the meeting: remove
+  the link, and the recording there.
 - In `counts`, `kept_speakers`, `connected_accounts` and `connected_participants` say how much of what the preview showed
   was left alone; `unmapped_speakers` and `merged_in` are as in the preview.
 
 No transcript can be imported any more into a meeting named in a report, by anyone, because the file would bring the words
-back. A speech transcript that was waiting to be imported there is deleted.
+back. A meeting that has no transcript and no recording yet is the exception. A speech transcript that was waiting to be imported there is deleted.
 
 `failed` keeps the accounts blocked. Find the reason in `error` and in the log of the workers, then
 confirm the same request again. An administrator can also lift the block with the

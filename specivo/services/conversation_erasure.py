@@ -392,14 +392,21 @@ async def _note_left_over(session: AsyncSession, part: Any) -> None:
     if part.speakers:
         named = await erased_copies.named_numbers(session, part.conversation)
         gone = named - await _erasure.existing(session, part, named)
-    items = await erased_copies.left_over(session, part.conversation, said, gone)
-    part.row.items = {**items, **part.row.items}
+    unknown = await erased_copies.left_over(
+        session, part.conversation, await _erasure.deleted_before(session, part), gone
+    )
+    others = await erased_copies.left_over(session, part.conversation, said, ())
+    own = await erased_copies.with_own_text(session, part.conversation)
+    part.row.items = {**others, **own, **part.row.items, **unknown}
+    # A meeting that only lists the person and was not held yet may be recorded and transcribed as any other.
+    if await _erasure.is_silent(session, part) and not await _with_recording(session, {part.conversation.id}):
+        part.row.withholds = False
 
 
 def _note(row: conversations.ErasureConversation, items: erased_copies.Items) -> None:
-    """An item where words were replaced once stays so: a later batch may find none of its own in it."""
-    kept = {item for item, outcome in row.items.items() if outcome == erased_copies.REPLACED}
-    row.items = {**row.items, **{item: outcome for item, outcome in items.items() if item not in kept}}
+    """An item stays ``check`` once a batch was not sure of it, whatever another one found."""
+    doubtful = {item for item, outcome in row.items.items() if outcome == erased_copies.CHECK}
+    row.items = {**row.items, **{item: outcome for item, outcome in items.items() if item not in doubtful}}
 
 
 async def _finish(session: AsyncSession, request: conversations.ErasureRequest) -> bool:

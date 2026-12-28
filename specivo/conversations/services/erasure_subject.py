@@ -242,6 +242,19 @@ async def said(session: AsyncSession, conversation: Conversation, mine: Collecti
     return {number for number in found if number is not None}
 
 
+async def deleted_before(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> set[int]:
+    """The numbers of the person's messages that were deleted before: nobody knows any more what they said."""
+    found = await session.scalars(
+        select(Passage.number).where(
+            Passage.kind == conversation.kind,
+            Passage.conversation_id == conversation.id,
+            id_in(Passage.speaker_id, [speaker.id for speaker in mine]),
+            Passage.state == STATE_DELETED,
+        )
+    )
+    return set(found)
+
+
 async def merged_in(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> int:
     """How many passages of somebody else were merged into the person's: their words are erased with it."""
     if conversation.kind != KIND_MEETING or not mine:

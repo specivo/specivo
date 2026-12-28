@@ -206,7 +206,9 @@ async def _add_parts(session: AsyncSession, request: ErasureRequest, chats: Sequ
             [{"request_id": request.id, "conversation_id": chat.id} for chat in chats]
         )
         await session.execute(
-            stmt.on_conflict_do_update(constraint="erasure_conversations_pkey", set_={"finished_at": None})
+            stmt.on_conflict_do_update(
+                constraint="erasure_conversations_pkey", set_={"finished_at": None, "withholds": True}
+            )
         )
 
 
@@ -384,8 +386,12 @@ def _forget_direct_chat(chat: Conversation, subject: Subject, names: set[str]) -
 
 
 async def said(session: AsyncSession, part: Part) -> set[int]:
-    """The numbers of everything the person said here, to find copies of what is long deleted."""
+    """The numbers of everything the person said here."""
     return await erasure_subject.said(session, part.conversation, part.speakers)
+
+
+async def deleted_before(session: AsyncSession, part: Part) -> set[int]:
+    return await erasure_subject.deleted_before(session, part.conversation, part.speakers)
 
 
 async def existing(session: AsyncSession, part: Part, numbers: Collection[int]) -> set[int]:
@@ -398,6 +404,13 @@ async def existing(session: AsyncSession, part: Part, numbers: Collection[int]) 
         )
     )
     return set(rows)
+
+
+async def is_silent(session: AsyncSession, part: Part) -> bool:
+    """Whether nobody said anything here (yet)."""
+    chat = part.conversation
+    anything = exists().where(Passage.kind == chat.kind, Passage.conversation_id == chat.id)
+    return not part.speakers and not await session.scalar(select(anything))
 
 
 async def finish(session: AsyncSession, request: ErasureRequest, listed: Collection[int] = ()) -> list[Conversation]:
@@ -461,14 +474,21 @@ async def parts_of(session: AsyncSession, request_id: int) -> list[tuple[Erasure
     return list(rows.tuples().all())
 
 
-async def forget_unseen_accounts(session: AsyncSession, before: datetime) -> int:
-    """Remove the accounts whose chats are all deleted: nobody is linked to them, and no chat names them.
+async def sources(session: AsyncSession) -> list[int]:
+    return list(await session.scalars(select(Source.id).order_by(Source.id)))
+
+
+async def forget_unseen_accounts(session: AsyncSession, before: datetime, source_id: int) -> int:
+    """Remove the source's accounts whose chats are all deleted: nobody is linked to them, and no chat names them.
 
     One that asked not to be recorded is kept, since the wish has to be found; so is one an open erasure is
     about, which looks for the person by it.
     """
     # As every change of accounts: a link or a preference being stored finds the row it just made.
-    await session.execute(select(Source.id).order_by(Source.id).with_for_update(key_share=True))
+    # A source that is busy just now is left for the next day.
+    locked = select(Source.id).where(Source.id == source_id).with_for_update(key_share=True, skip_locked=True)
+    if await session.scalar(locked) is None:
+        return 0
     asked = exists().where(
         or_(
             ErasureRequest.status.in_((RUNNING, FAILED)),
@@ -484,6 +504,7 @@ async def forget_unseen_accounts(session: AsyncSession, before: datetime) -> int
     gone = await session.scalars(
         delete(ChatIdentity)
         .where(
+            ChatIdentity.source_id == source_id,
             ChatIdentity.user_id.is_(None),
             ChatIdentity.do_not_record.is_(False),
             ChatIdentity.last_seen_at < before,

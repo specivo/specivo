@@ -28,7 +28,7 @@ from tests.fixtures.speech_service import fake_speech as fake_speech  # the fixt
 from tests.integration.conversation_search_world import meeting_row, meeting_with
 from tests.integration.erasure_world import account, admin_headers, confirm, erase, preview, report, tables_holding
 from tests.integration.ingest_world import SOURCES, conversation_of, message, sent
-from tests.integration.meeting_world import World, call, forget_audit_throttle
+from tests.integration.meeting_world import World, call, create_meeting, forget_audit_throttle
 from tests.integration.request_world import act, build_request_world, one_request, with_staff
 from tests.integration.speech_jobs_world import (
     connect,
@@ -137,7 +137,7 @@ async def test_the_daily_clean_up_does_not_lose_the_block(
     assert await conversation_erasure._step(db_session, request_id)
     assert await conversation_erasure._step(db_session, request_id)
     await db_session.commit()
-    assert await erasure.forget_unseen_accounts(db_session, datetime.now(UTC) + timedelta(days=9)) == 0
+    assert await erasure.forget_unseen_accounts(db_session, datetime.now(UTC) + timedelta(days=9), source["id"]) == 0
     # Even without the row the request does what it was asked to.
     await db_session.execute(ChatIdentity.__table__.delete().where(ChatIdentity.external_user_id == CLIENT))
     await db_session.commit()
@@ -217,7 +217,8 @@ async def test_what_repeats_the_issue_and_what_only_looks_like_it(
 
     done = await erase(client, db_session, world, accounts=[account(source, CLIENT)])
 
-    assert done["conversations"][0]["copies"][0]["outcome"] == "replaced"
+    # The comment "New" may be a copy or a teammate's own word: a person has to look.
+    assert done["conversations"][0]["copies"][0]["outcome"] == "check"
     assert await tables_holding(db_session, MARK) == []
     row = await db_session.get(Issue, issue_id, populate_existing=True)
     assert row is not None
@@ -230,6 +231,33 @@ async def test_what_repeats_the_issue_and_what_only_looks_like_it(
     assert left["issue"]["status"] == {"id": 1, "name": "New"} and left["notes"] == "New"
     assert left["changes"] == {"subject": {"old": "[erased]", "new": "Gate"}, "status": {"old": "New", "new": "Closed"}}
     assert left["issue"]["subject"] == "[erased]" and MARK not in left["issue"]["description"]
+
+
+async def test_an_issue_that_may_still_repeat_the_words_is_to_be_checked(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    said = r"The key is in C:\Users\_shared\.ssh next to the harbour plans"
+    request = await one_request(client, world, source, said, "Please tell nobody about any of it")
+    made = [
+        await act(
+            client, world, "author", request, "issue", subject="Keys", tracker_id=world.tracker_id, copy_quote=True
+        )
+    ]
+    issue_id = made[0].json()["issue_id"]
+    db_session.add(
+        Journal(
+            issue_id=issue_id,
+            project_id=world.project.id,
+            user_id=world.user("member").id,
+            notes="She said: tell nobody about the key",
+            sequence=900,
+        )
+    )
+    await db_session.commit()
+    done = await erase(client, db_session, world, accounts=[account(source, CLIENT)])
+    assert [copy["outcome"] for copy in done["conversations"][0]["copies"]] == ["check"]
+    row = await db_session.get(Issue, issue_id, populate_existing=True)
+    assert row is not None and row.description == "> [erased]\n>\n> [erased]"
 
 
 async def test_an_issue_made_of_a_message_deleted_before_is_listed(
@@ -286,6 +314,17 @@ async def test_a_meeting_that_only_lists_the_person_counts(
     await db_session.refresh(guest)
     assert (guest.name, guest.email) == ("Erased person", None)
     assert await tables_holding(db_session, MARK) == []
+
+
+async def test_a_meeting_still_to_come_can_be_transcribed(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = int((await create_meeting(client, world))["number"])
+    guest, _meeting = await _attendee(db_session, world, number)
+    await erase(client, db_session, world, external_participant_ids=[guest.id])
+    files = {"file": ("call.vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\n<v Alex Kim>Hello</v>\n", "text/vtt")}
+    resp = await call(client, world, "author", "POST", f"{world.base}{number}/transcript/", files=files)
+    assert resp.status_code == 201, resp.text
 
 
 async def test_words_of_others_merged_into_the_persons_are_counted(

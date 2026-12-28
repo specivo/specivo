@@ -3,9 +3,11 @@
 A copy is rarely the message letter by letter: it was escaped for Markdown,
 put into quote lines, cut at a length, joined with its neighbours, or pasted
 by hand. Both sides are therefore compared *flat* (:class:`_Flat`): without
-escapes and quote marks, one space between words, one case. Every flat
-character knows where it came from, so exactly the copy is replaced and
-everything around it stays. No regular expression is made from what was said:
+quote marks, one space between words, one case. What was said is plain text
+and keeps its backslashes; the text it is looked for in is read twice, with
+its Markdown escapes undone (a quote Specivo made) and as it stands (a paste).
+Every flat character knows where it came from, so exactly the copy is replaced
+and everything around it stays. No regular expression is made from what was said:
 the person wrote it, and one could be made to run forever.
 
 How much has to agree depends on what is known of the text:
@@ -14,9 +16,14 @@ How much has to agree depends on what is known of the text:
   ("Thank you") are anybody's words;
 - a whole quote line: :data:`QUOTED_MIN`, since somebody is quoted there;
 - a quote line of an item that is recorded to quote just these passages
-  (*quoted*): any length, also a piece of a passage (an excerpt starts and
-  ends inside one, and a long one is cut) and several of them in one line;
+  (*quoted*): any length when it is a whole message or line; several passages
+  joined in one line; a piece of one (an excerpt starts and ends inside a
+  passage) from :data:`LOOSE_MIN` between whole words, or from
+  :data:`QUOTED_MIN` where the text says it was cut;
 - a title: the beginning of what was said, as titles are made.
+
+What is left can still hold a piece of the words. :meth:`ErasedWords.traces`
+says so, for a person to look at.
 """
 
 from __future__ import annotations
@@ -29,6 +36,9 @@ from specivo.conversations import api as conversations
 
 QUOTED_MIN = 8
 LOOSE_MIN = 20
+#: So many characters in a row that agree with what was said are a trace of it; shorter texts count whole.
+TRACE = 12
+TRACE_MIN = 4
 
 _ERASED = conversations.ERASED_PLACEHOLDER
 _ESCAPABLE = frozenset("\\`*_{}[]()#!|<>~=+.-")
@@ -46,13 +56,13 @@ class _Flat:
 
     __slots__ = ("at", "plain")
 
-    def __init__(self, text: str, offset: int = 0) -> None:
+    def __init__(self, text: str, offset: int = 0, *, markdown: bool) -> None:
         chars: list[str] = []
         self.at: Spans = []
         i, gap = 0, False
         while i < len(text):
             start, char = i, text[i]
-            if char == "\\" and text[i + 1 : i + 2] in _ESCAPABLE and i + 1 < len(text):
+            if markdown and char == "\\" and text[i + 1 : i + 2] in _ESCAPABLE and i + 1 < len(text):
                 i += 1
                 char = text[i]
             i += 1
@@ -72,12 +82,22 @@ class _Flat:
         """Where characters *start* to *end* (not empty) are in the text."""
         return self.at[start][0], self.at[end - 1][1]
 
+    def between_words(self, start: int, end: int) -> bool:
+        """Whether characters *start* to *end* neither begin nor end inside a word."""
+        plain = self.plain
+        return not any(0 < at < len(plain) and plain[at - 1].isalnum() and plain[at].isalnum() for at in (start, end))
+
     def spans_of(self, words: str) -> Spans:
         found, start = [], self.plain.find(words)
         while start >= 0:
             found.append(self.span(start, start + len(words)))
             start = self.plain.find(words, start + len(words))
         return found
+
+
+def _both(text: str, offset: int = 0) -> tuple[_Flat, ...]:
+    """*text* as Markdown and, where that differs, as it stands."""
+    return tuple(_Flat(text, offset, markdown=markdown) for markdown in ((True, False) if "\\" in text else (True,)))
 
 
 def _overlap(head: str, tail: str) -> int:
@@ -112,66 +132,95 @@ class ErasedWords:
 
     def __init__(self, words: Iterable[str]) -> None:
         self._said = list(dict.fromkeys(words))
+        #: One text comes again and again: in the issue, each entry of its history and each webhook body.
+        self._cleaned: dict[tuple[str, bool], str] = {}
 
     @cached_property
     def _texts(self) -> set[str]:
         """What was said, whole messages and passages."""
-        return {plain for word in self._said if (plain := _Flat(word).plain)}
+        return {_Flat(word, markdown=False).plain for word in self._said} - {""}
 
     @cached_property
     def _pieces(self) -> list[str]:
         """The texts and each of their lines, the longest first."""
-        lines = {_Flat(line).plain for word in self._said for line in word.splitlines()}
+        lines = {_Flat(line, markdown=False).plain for word in self._said for line in word.splitlines()}
         return sorted((self._texts | lines) - {""}, key=lambda piece: (-len(piece), piece))
+
+    @cached_property
+    def _traces(self) -> tuple[set[str], list[str]]:
+        """Every run of :data:`TRACE` characters of what was said, and the texts that are shorter."""
+        runs = {text[i : i + TRACE] for text in self._texts for i in range(len(text) - TRACE + 1)}
+        return runs, [piece for piece in self._pieces if TRACE_MIN <= len(piece) < TRACE]
+
+    def traces(self, text: str | None) -> bool:
+        """Whether *text* still has something in common with what was said, more than chance would give."""
+        if not text:
+            return False
+        runs, short = self._traces
+        return any(
+            any(flat.plain[i : i + TRACE] in runs for i in range(len(flat.plain) - TRACE + 1))
+            or any(piece in flat.plain for piece in short)
+            for flat in _both(text)
+        )
 
     def clean(self, text: str | None, *, quoted: bool = False) -> str | None:
         """*text* with ``[erased]`` in place of every copy, the same text when it has none; see the module."""
         if not text or not self._texts:
             return text
-        flat = _Flat(text)
-        spans = [span for piece in self._pieces if len(piece) >= LOOSE_MIN for span in flat.spans_of(piece)]
+        known = self._cleaned.get((text, quoted))
+        if known is None:
+            known = self._cleaned[text, quoted] = self._clean(text, quoted)
+        return known
+
+    def _clean(self, text: str, quoted: bool) -> str:
+        spans = self._anywhere(text)
         start = 0
         for line in text.split("\n"):
             if _QUOTE.match(line):
-                spans += self._in_line(_Flat(line, start), quoted)
+                for flat in _both(line, start):
+                    spans += self._in_line(flat, quoted)
             start += len(line) + 1
         return _without(text, spans) if spans else text
 
+    def _anywhere(self, text: str) -> Spans:
+        long = [piece for piece in self._pieces if len(piece) >= LOOSE_MIN]
+        return [span for flat in _both(text) for piece in long for span in flat.spans_of(piece)]
+
     def clean_title(self, title: str) -> str:
         """A title: also one made of the beginning of what was said."""
-        flat = _Flat(title)
-        spans = [span for piece in self._pieces if len(piece) >= LOOSE_MIN for span in flat.spans_of(piece)]
-        start = flat.plain.rstrip(_CUT)
-        if len(start) >= QUOTED_MIN:
-            if any(text.startswith(start) for text in self._texts):
+        for flat in _both(title):
+            start = flat.plain.rstrip(_CUT)
+            if len(start) >= QUOTED_MIN and any(text.startswith(start) for text in self._texts):
                 return _ERASED
-            if spans:
-                spans += self._cut_off(flat)
+        spans = self._anywhere(title)
+        if spans:
+            spans += [span for flat in _both(title) for span in self._at_the_ends(flat)]
         return _without(title, spans) if spans else title
 
     def _in_line(self, flat: _Flat, quoted: bool) -> Spans:
         """The copies in one quote line."""
+        if not flat.plain:
+            return []
+        if (quoted or len(flat.plain) >= QUOTED_MIN) and flat.plain in self._pieces:
+            return [flat.span(0, len(flat.plain))]
+        if not quoted:
+            return []
         plain = flat.plain.strip(_CUT)
-        if not plain:
-            return []
-        whole = [flat.span(0, len(flat.plain))]
-        if (quoted or len(plain) >= QUOTED_MIN) and any(flat.plain == piece for piece in self._pieces):
-            return whole
-        if not quoted or len(plain) < QUOTED_MIN:
-            return []
-        if any(plain in text for text in self._texts):
-            return whole
-        spans = [span for piece in self._pieces if len(piece) >= QUOTED_MIN for span in flat.spans_of(piece)]
-        return spans + self._cut_off(flat)
+        if len(plain) >= LOOSE_MIN and any(plain in text for text in self._texts):
+            return [flat.span(0, len(flat.plain))]
+        spans = [span for piece in self._pieces if len(piece) >= LOOSE_MIN for span in flat.spans_of(piece)]
+        return spans + self._at_the_ends(flat)
 
-    def _cut_off(self, flat: _Flat) -> Spans:
+    def _at_the_ends(self, flat: _Flat) -> Spans:
         """The first and the last passage of a joined quote, which can begin and end inside what was said."""
         spans: Spans = []
         begins = max((_overlap(text, flat.plain) for text in self._texts), default=0)
-        if begins >= QUOTED_MIN:
+        if begins >= LOOSE_MIN and flat.between_words(0, begins):
             spans.append(flat.span(0, begins))
         uncut = flat.plain.rstrip(_CUT)
+        is_cut = flat.plain.endswith("\u2026")
         ends = max((_overlap(uncut, text) for text in self._texts), default=0)
-        if ends >= QUOTED_MIN:
-            spans.append(flat.span(len(uncut) - ends, len(uncut)))
+        start = len(uncut) - ends
+        if ends >= (QUOTED_MIN if is_cut else LOOSE_MIN) and flat.between_words(start, len(uncut)):
+            spans.append(flat.span(start, len(uncut)))
         return spans

@@ -15,9 +15,12 @@ by id and hold no text. What was already sent (e-mail, webhooks, a mirror) is
 out of reach.
 
 No history entry is written and nobody is notified: the text itself says what
-happened to it. Every item is reported, ``replaced`` or, when none of the
-words were found in it, ``check``: it may repeat them in other words. What
-was made of words nobody knows any more is reported by :func:`left_over`.
+happened to it. Every item is reported. ``replaced`` is said only of one that
+is recorded to quote these passages, where a copy was found and nothing left
+has anything in common with them. All others are ``check``, for a person to
+read: nothing was found, a part may be left, or the item can hold words of any
+passage. What was made of words nobody knows any more is reported by
+:func:`left_over`.
 """
 
 from __future__ import annotations
@@ -70,7 +73,8 @@ async def replace(
     for (kind, item_id), state in sorted((await quote_copies.targets_of(session, conversation, numbers)).items()):
         change = _in_issue if kind == ISSUE else _in_decision
         quoted = state == QUOTE_COPIED
-        items[f"{kind}:{item_id}"] = REPLACED if await change(session, item_id, words, quoted=quoted) else CHECK
+        done = await change(session, item_id, words, quoted=quoted)
+        items[f"{kind}:{item_id}"] = REPLACED if done and quoted else CHECK
     if conversation.kind == conversations.KIND_MEETING:
         items |= await _in_meeting(session, conversation, numbers, words)
     return items
@@ -79,13 +83,7 @@ async def replace(
 async def left_over(
     session: AsyncSession, conversation: conversations.Conversation, said: Collection[int], gone: Collection[int]
 ) -> Items:
-    """What to read once the person's words are gone, all to be checked.
-
-    The items made of any passage of theirs (*said*), also of one that was
-    deleted long before and whose words nobody knows any more, and of
-    passages that are not stored at all (*gone*): those can have been
-    anybody's. And the meeting, when it has a text people wrote.
-    """
+    """The items made of passages *said*, and of passages that are not stored at all (*gone*): all to be checked."""
     found = set(await quote_copies.targets_of(session, conversation, said)) if said else set()
     if gone:
         missing = set(gone)
@@ -94,11 +92,15 @@ async def left_over(
             for item, numbers in (await quote_copies.unattributed(session, conversation)).items()
             if numbers & missing
         }
-    items = {f"{kind}:{item_id}": CHECK for kind, item_id in found}
+    return {f"{kind}:{item_id}": CHECK for kind, item_id in found}
+
+
+async def with_own_text(session: AsyncSession, conversation: conversations.Conversation) -> Items:
+    """The conversation's meeting, when it has a text people wrote."""
     meeting = await session.scalar(select(Meeting).where(Meeting.conversation_id == conversation.id))
-    if meeting is not None and (meeting.agenda or meeting.notes or meeting.summary):
-        items[f"{MEETING}:{meeting.id}"] = CHECK
-    return items
+    if meeting is None or not (meeting.agenda or meeting.notes or meeting.summary):
+        return {}
+    return {f"{MEETING}:{meeting.id}": CHECK}
 
 
 async def named_numbers(session: AsyncSession, conversation: conversations.Conversation) -> set[int]:
@@ -124,6 +126,7 @@ def _clean(row: Any, names: Collection[str], words: ErasedWords, *, quoted: bool
 
 
 async def _in_issue(session: AsyncSession, issue_id: int, words: ErasedWords, *, quoted: bool) -> bool:
+    """Clean the issue and what repeats it; whether a copy was there and nothing of the words is left."""
     issue = await session.scalar(
         select(Issue).where(Issue.id == issue_id).with_for_update(of=Issue).execution_options(populate_existing=True)
     )
@@ -138,7 +141,22 @@ async def _in_issue(session: AsyncSession, issue_id: int, words: ErasedWords, *,
         await _reindex(session, {(ISSUE, issue_id), *(("journal", journal_id) for journal_id in journals)})
     await _in_derived(session, issue_id, words, changed=changed or bool(journals))
     await _in_deliveries(session, issue_id, words, quoted=quoted)
-    return changed or bool(journals)
+    return (changed or bool(journals)) and not await _has_traces(session, issue, words)
+
+
+async def _has_traces(session: AsyncSession, issue: Issue, words: ErasedWords) -> bool:
+    """Whether the issue, its comments or its history still have something in common with the words."""
+    if words.traces(issue.subject) or words.traces(issue.description):
+        return True
+    comments = await session.execute(
+        select(Journal.notes, Journal.resolved_summary).where(Journal.issue_id == issue.id)
+    )
+    history = await session.execute(
+        select(JournalDetail.old_value, JournalDetail.new_value)
+        .join(Journal, Journal.id == JournalDetail.journal_id)
+        .where(Journal.issue_id == issue.id, JournalDetail.prop_key.in_(("subject", "description")))
+    )
+    return any(words.traces(text) for row in (*comments.tuples(), *history.tuples()) for text in row)
 
 
 async def _in_history(session: AsyncSession, issue_id: int, words: ErasedWords, *, quoted: bool) -> set[int]:
@@ -251,6 +269,7 @@ async def _reindex(session: AsyncSession, keys: set[tuple[str, int]]) -> None:
 
 
 async def _in_decision(session: AsyncSession, decision_id: int, words: ErasedWords, *, quoted: bool) -> bool:
+    """As :func:`_in_issue`."""
     decision = await session.get(Decision, decision_id, with_for_update=True, populate_existing=True)
     if decision is None:  # pragma: no cover - its copy's record goes with it
         return False
@@ -260,7 +279,8 @@ async def _in_decision(session: AsyncSession, decision_id: int, words: ErasedWor
         decision.title, changed = title, True
     if changed:
         await _reindex(session, {(DECISION, decision_id)})
-    return changed
+    texts = (decision.title, decision.statement, decision.rationale)
+    return changed and not any(words.traces(text) for text in texts)
 
 
 async def _in_meeting(
@@ -277,6 +297,4 @@ async def _in_meeting(
             item.text, changed = text, True
     await meeting_proposal_redaction.scrub(session, meeting, numbers)
     await session.flush()
-    if changed:
-        return {f"{MEETING}:{meeting.id}": REPLACED}
-    return {f"{MEETING}:{meeting.id}": CHECK} if meeting.notes or meeting.summary else {}
+    return {f"{MEETING}:{meeting.id}": CHECK} if changed else {}  # what else is in it was written by people

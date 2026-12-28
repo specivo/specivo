@@ -114,8 +114,8 @@ class ErasureCopyOut(BaseModel):
     id: int
     ref: str | None = Field(description="As shown in Specivo; null when it was deleted since")
     outcome: Literal["replaced", "check"] = Field(
-        description="replaced: words were found and replaced; check: none were found. Read both: "
-        "a part of a sentence or a paraphrase is not found"
+        description="replaced: it quoted the person, the quote was replaced and nothing of the words was found "
+        "in the rest; check: read it yourself, something may be left"
     )
 
 

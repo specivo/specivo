@@ -260,7 +260,7 @@ async def withholds_recording(session: AsyncSession, conversation_id: int) -> bo
     It is then for those who may see hidden text only, and is not sent anywhere.
     """
     hidden = exists().where(PassageRedaction.conversation_id == conversation_id)
-    erased = exists().where(ErasureConversation.conversation_id == conversation_id)
+    erased = exists().where(ErasureConversation.conversation_id == conversation_id, ErasureConversation.withholds)
     return bool(await session.scalar(select(or_(hidden, erased))))
 
 
@@ -272,7 +272,7 @@ async def has_purged_redactions(session: AsyncSession, conversation_id: int) -> 
     purged = exists().where(
         PassageRedaction.conversation_id == conversation_id, PassageRedaction.purged_at.is_not(None)
     )
-    erased = exists().where(ErasureConversation.conversation_id == conversation_id)
+    erased = exists().where(ErasureConversation.conversation_id == conversation_id, ErasureConversation.withholds)
     return bool(await session.scalar(select(or_(purged, erased))))
 
 

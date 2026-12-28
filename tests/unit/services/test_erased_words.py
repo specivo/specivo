@@ -47,11 +47,15 @@ def test_copies_go_and_the_rest_stays(text: str | None, left: str | None) -> Non
     ("text", "left"),
     [
         (_quoted(SHORT, "No, never at all."), "> [erased]\n>\n> No, never at all."),
-        ("> The \\*gate\\* code is…", "> [erased]"),
-        ("> code is 7731, ask", "> [erased]"),
+        ("> The \\*gate\\* code is…", "> [erased]…"),
+        ("> code is 7731, ask @sam", "> [erased]"),
         # The excerpt starts inside one passage, goes on with somebody else's and is cut inside the next.
-        ("> (harbour office) Fine with me. The \\*gate\\* co…", "> [erased] Fine with me. [erased]…"),
+        ("> 7731, ask @sam (harbour office) Fine with me. The \\*gate\\* co…", "> [erased] Fine with me. [erased]…"),
         ("> We start at noon. Yes. Fine.", "> We start at noon. Yes. Fine."),
+        # What somebody else said begins or ends like it, or is a small part of it.
+        ("> (harbour office), says Sam", "> (harbour office), says Sam"),
+        ("> Sam: that is the \\*gate\\*", "> Sam: that is the \\*gate\\*"),
+        ("> gate code is", "> gate code is"),
     ],
 )
 def test_a_quote_known_to_be_of_these_words(text: str, left: str) -> None:
@@ -70,6 +74,42 @@ def test_a_message_that_quotes_is_found() -> None:
     said = "> Is the gate shut?\nIt is shut since Monday"
     copy = "\n".join(f"> {escape_markdown(line)}" for line in said.splitlines())
     assert ErasedWords([said]).clean(copy) == "> \\> [erased]"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        r"It is in C:\Users\dana\.ssh\_backup now",
+        r"\\files\_share\*.txt",
+        r"match \.\* or \[a-z\]+ here",
+        r"two \\ of them \_",
+        "\\",
+    ],
+)
+def test_backslashes_that_were_said(said: str) -> None:
+    words = ErasedWords([said])
+    assert words.clean(f"> {escape_markdown(said)}", quoted=True) == "> [erased]"
+    assert words.clean(f"> {said}", quoted=True) == "> [erased]"
+    if len(said) >= 20:
+        assert words.clean(f"see {said} please") == "see [erased] please"
+        assert words.clean(f"see {escape_markdown(said)} please") == "see [erased] please"
+
+
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [
+        ("They wrote: the *gate* code is 77", True),
+        ("> (harbour office), says Sam", True),
+        ("The code? ask \\@sam (harbour o", True),
+        ("[erased] and nothing else", False),
+        ("We go on Monday", False),
+        ('It is "No way"', True),
+        ("Yes", False),
+        (None, False),
+    ],
+)
+def test_traces_of_the_words(text: str | None, left: bool) -> None:
+    assert ErasedWords([SAID, SHORT, "no way"]).traces(text) is left
 
 
 def test_letters_that_fold_into_two() -> None:
@@ -97,6 +137,7 @@ def test_a_message_cannot_make_the_search_run_long() -> None:
     words = ErasedWords(hostile)
     words.clean(text, quoted=True)
     words.clean_title(text[:255])
+    words.traces(text)
     assert time.process_time() - started < 5
 
 
