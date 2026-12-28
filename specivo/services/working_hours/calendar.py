@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from bisect import bisect_left, bisect_right
+from calendar import isleap
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 DAY_MINUTES = 24 * 60
@@ -46,36 +48,69 @@ def add_working_hours(start: datetime, hours: timedelta, calendar: WorkCalendar)
         raise ValueError("hours must not be negative")
     if hours == _NONE:
         return start.astimezone(UTC)
-    left = hours
-    for opens, closes in _shifts(start, calendar):
-        if left <= closes - opens:
-            return opens + left
-        left -= closes - opens
-    raise OverflowError("no working time left in the calendar")  # pragma: no cover - the year 9999
+    year = _local_year(start, calendar)
+    left = _year(calendar, year).until(start) + hours
+    while left > (total := _year(calendar, year).total):
+        left -= total
+        year += 1
+    return _year(calendar, year).moment(left)
 
 
 def working_hours_between(a: datetime, b: datetime, calendar: WorkCalendar) -> timedelta:
     """The working time from *a* to *b*; none when *b* is not after *a*."""
-    total, until = _NONE, b.astimezone(UTC)
-    for opens, closes in _shifts(a, calendar):
-        if opens >= until:
-            break
-        total += min(closes, until) - opens
-    return total
+    if b <= a:
+        return _NONE
+    first, last = _local_year(a, calendar), _local_year(b, calendar)
+    whole = sum((_year(calendar, year).total for year in range(first, last)), _NONE)
+    return whole + _year(calendar, last).until(b) - _year(calendar, first).until(a)
 
 
-def _shifts(since: datetime, calendar: WorkCalendar) -> Iterator[tuple[datetime, datetime]]:
-    """The working days from *since* on, each from when it opens (*since*, when that is in it) to its end, in UTC."""
+@dataclass(frozen=True, slots=True)
+class _Year:
+    """The shifts of one local year: when each opens, in UTC, and the year's working time before and after it."""
+
+    opens: tuple[datetime, ...]
+    before: tuple[timedelta, ...]
+    after: tuple[timedelta, ...]
+
+    @property
+    def total(self) -> timedelta:
+        return self.after[-1] if self.after else _NONE
+
+    def until(self, moment: datetime) -> timedelta:
+        """The working time of the year that has passed at *moment*."""
+        i = bisect_right(self.opens, moment) - 1
+        return _NONE if i < 0 else min(self.before[i] + (moment - self.opens[i]), self.after[i])
+
+    def moment(self, worked: timedelta) -> datetime:
+        """The first moment at which *worked*, more than nothing, has passed."""
+        i = bisect_left(self.after, worked)
+        return self.opens[i] + (worked - self.before[i])
+
+
+def _local_year(moment: datetime, calendar: WorkCalendar) -> int:
+    return moment.astimezone(ZoneInfo(calendar.timezone)).year
+
+
+@lru_cache(maxsize=256)
+def _year(calendar: WorkCalendar, year: int) -> _Year:
+    """Built once, then every sum is a search in it: a project may have thousands of requests."""
     zone = ZoneInfo(calendar.timezone)
-    moment = since.astimezone(UTC)
-    day = since.astimezone(zone).date()
-    while day < date.max:
-        if day.isoweekday() in calendar.weekdays and day not in calendar.holidays:
-            opens = max(_instant(day, calendar.start, zone), moment)
-            closes = _instant(day, calendar.end, zone)
-            if opens < closes:  # not over yet, and not a shift the clock change swallowed
-                yield opens, closes
-        day += _DAY
+    opens: list[datetime] = []
+    before: list[timedelta] = []
+    after: list[timedelta] = []
+    worked = _NONE
+    for number in range(366 if isleap(year) else 365):
+        day = date(year, 1, 1) + number * _DAY
+        if day.isoweekday() not in calendar.weekdays or day in calendar.holidays:
+            continue
+        begins, ends = _instant(day, calendar.start, zone), _instant(day, calendar.end, zone)
+        if begins < ends:  # not a shift the clock change swallowed
+            opens.append(begins)
+            before.append(worked)
+            worked += ends - begins
+            after.append(worked)
+    return _Year(tuple(opens), tuple(before), tuple(after))
 
 
 def _instant(day: date, minutes: int, zone: ZoneInfo) -> datetime:

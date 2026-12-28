@@ -93,6 +93,7 @@ Every five minutes Specivo looks for requests that wait too long, and sends a
   It cannot open the chat yet, because chats have no page of their own so far.
 - When somebody answers, links or dismisses a request, it leaves the notification. After the last one
   the notification is **Done**.
+- If you assign a request after its first reminder, the new person is not told again.
 - After a reminder that came late, for example because the server was down, the second one comes a full
   time to answer later.
 - Nobody is told while the chat is paused or archived, its source is paused, or the project is closed or

@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, or_, select, update
@@ -44,6 +44,9 @@ from specivo.conversations.models.conversation import (
 from specivo.conversations.models.request import ANSWERED, ESCALATED, NOT_REMINDED, OPEN, Request
 from specivo.conversations.models.source import SOURCE_ACTIVE, Source
 from specivo.conversations.services import conversation_service, request_bursts
+
+#: New settings do not look at answered requests that began longer ago than this.
+_ANSWERED_BEFORE = timedelta(days=366)
 
 
 @dataclass(slots=True)
@@ -77,6 +80,16 @@ async def settle(session: AsyncSession, requests: Iterable[Request]) -> None:
     await session.flush()
     for conversation_id, ids in sorted(over.items()):
         await ports.journal().reminders_over(session, conversation_id, ids)
+
+
+async def readers(session: AsyncSession, chat: Conversation) -> frozenset[int]:
+    """The accounts that may open *chat* now; one that works for a person only when that person may too."""
+    accounts = await access.reader_ids(session, chat)
+    return _with_person(accounts, await ports.people().persons_of(session, accounts), accounts)
+
+
+def _with_person(accounts: Collection[int], persons: dict[int, int], among: Collection[int]) -> frozenset[int]:
+    return frozenset(user_id for user_id in accounts if persons.get(user_id, user_id) in among)
 
 
 async def still_told_of(session: AsyncSession, request_ids: Collection[int]) -> set[int]:
@@ -188,16 +201,12 @@ async def _people_of(session: AsyncSession, chat: Conversation) -> _People:
     managing = await ports.access().audience(session, chat.project_id, chat.kind, access.MANAGE)
     accounts = await access.reader_ids(session, chat)
     persons = await ports.people().persons_of(session, accounts)
-
-    def _with_person(among: Collection[int]) -> frozenset[int]:
-        return frozenset(user_id for user_id in accounts if persons.get(user_id, user_id) in among)
-
-    readers = _with_person(accounts)
+    opening = _with_person(accounts, persons, accounts)
     return _People(
-        readers=readers,
-        owners=frozenset(user_id for user_id in readers if roles.get(user_id) == ROLE_OWNER),
-        members=readers & roles.keys(),
-        managers=readers & managing.holders & _with_person(managing.admins | managing.holders),
+        readers=opening,
+        owners=frozenset(user_id for user_id in opening if roles.get(user_id) == ROLE_OWNER),
+        members=opening & roles.keys(),
+        managers=opening & managing.holders & _with_person(accounts, persons, managing.admins | managing.holders),
     )
 
 
@@ -225,7 +234,8 @@ async def apply_rules(session: AsyncSession, project_id: int, now: datetime) -> 
     concerned = [Request.status == OPEN, and_(Request.status == ANSWERED, Request.remind_at.is_not(None))]
     concerned.append(and_(Request.status == ANSWERED, Request.reminder_level > NOT_REMINDED))
     if rules.requires_issue:
-        concerned.append(Request.status == ANSWERED)
+        recent = Request.waiting_since > now - _ANSWERED_BEFORE
+        concerned.append(and_(Request.status == ANSWERED, recent))
     requests = list(
         await session.scalars(
             select(Request)

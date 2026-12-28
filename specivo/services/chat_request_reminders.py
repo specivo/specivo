@@ -56,6 +56,9 @@ async def _remind(session: AsyncSession, conversation_id: int, now: datetime) ->
     if reminders is None:
         return 0
     told = await chat_request_notifications.write(session, reminders)
+    if told is None:
+        await session.rollback()
+        return 0
     await _audit.log_event(
         session,
         event_type=AuditEvent.CONVERSATION_REQUEST_REMINDED,

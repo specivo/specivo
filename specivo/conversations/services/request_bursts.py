@@ -130,24 +130,37 @@ def after_reminder(request: Request, now: datetime, rules: RequestRules) -> tupl
     return REMINDED, rules.after(now, gap) if late else rules.after(request.waiting_since, 2 * gap)
 
 
+def _start_over(request: Request, now: datetime, rules: RequestRules) -> None:
+    """Due in the future after all: what people were told no longer holds, and they are told again then."""
+    if request.reminder_level and request.due_at > now:
+        request.reminder_level = NOT_REMINDED
+        set_due(request, rules)
+
+
 def apply_rules(request: Request, now: datetime, rules: RequestRules) -> None:
     """The project's settings changed: *request* is due by the new ones.
 
     One that was answered long ago does not begin to need an issue now: nobody is told of it.
     """
-    due, planned = request.due_at, request.remind_at
     if not waits(request, rules):
         _rest(request)
         return
+    due, planned = request.due_at, request.remind_at
     set_due(request, rules)
+    _start_over(request, now, rules)
     if request.remind_at is None:
         return
-    if request.due_at == due and planned is not None:
+    if request.reminder_level:
+        told = request.reminded_at
+        if told is not None and told - due >= LATE:
+            request.remind_at = max(request.remind_at, rules.after(told, _gap(request, rules)))
+    elif request.due_at == due and planned is not None:
         request.remind_at = planned
+        return
     elif request.status == ANSWERED and planned is None and request.remind_at <= now:
         request.remind_at = None
-    else:
-        _put_off(request, now, rules)
+        return
+    _put_off(request, now, rules)
 
 
 def open_from(message: Message, rules: RequestRules, *, waiting_since: datetime | None = None) -> Request:
@@ -252,11 +265,12 @@ def take_reaction(request: Request, message: Message, at: datetime, rules: Reque
     return True
 
 
-def shrink(request: Request, left: Sequence[Message], rules: RequestRules) -> bool:
+def shrink(request: Request, left: Sequence[Message], rules: RequestRules, now: datetime) -> bool:
     """Make *request* the messages *left* (by place) after some were deleted; whether that changed it."""
     first, last = left[0], left[-1]
     changed = (request.first_number, request.last_number) != (first.number, last.number)
     _begin_with(request, first, rules)
+    _start_over(request, now, rules)
     request.last_number, request.last_at = last.number, last.occurred_at
     return changed
 

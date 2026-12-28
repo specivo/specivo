@@ -111,7 +111,8 @@ def send_notification_email(
         failure = exc
     else:
         _record_notice_delivery(inbound_notice)
-        logger.info("Notification email sent to %s: %s", to_email, msg["Subject"])
+        # Without the subject, which may name a chat only its members know.
+        logger.info("Notification email sent to %s", to_email)
         return
 
     protected = bool(headers)

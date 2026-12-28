@@ -9,10 +9,12 @@ many requests wait, never what they say or who wrote them.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -24,6 +26,8 @@ from specivo.services.notification_email_payload import render_email
 from specivo.services.notification_preferences import resolve_channels
 from specivo.services.notification_render_chats import CHAT_SUBJECT, requests_of, title_of, visible_chats
 from specivo.services.permission_service import clear_role_cache
+
+logger = logging.getLogger(__name__)
 
 _DIRECT = NotificationCategory.DIRECT.value
 
@@ -79,7 +83,13 @@ async def build(session: AsyncSession, rows: Sequence[Notification]) -> dict[int
     for user in people:
         if can_be_mailed(user):
             theirs = [row for row in rows if row.user_id == user.id]
-            mails = await _of_user(session, user, theirs, waiting)
+            try:
+                mails = await _of_user(session, user, theirs, waiting)
+            except SQLAlchemyError:  # the transaction is lost anyway
+                raise
+            except Exception:  # one person's mail must not hold back the others'
+                logger.exception("Could not build the chat mails of user %s; they are skipped", user.id)
+                continue
             out |= {row_id: (user.email, user.language, mail) for row_id, mail in mails.items()}
     return out
 

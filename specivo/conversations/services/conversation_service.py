@@ -85,7 +85,7 @@ async def get(session: AsyncSession, conversation_id: int) -> Conversation:
 
 
 async def by_ids(session: AsyncSession, ids: Collection[int]) -> dict[int, Conversation]:
-    """The conversations among *ids* that exist, read afresh, by id."""
+    """The conversations among *ids* that exist, read afresh, by id; no right to read them is checked."""
     if not ids:
         return {}
     rows = await session.scalars(

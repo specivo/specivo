@@ -86,7 +86,7 @@ async def drop_deleted(session: AsyncSession, chat: Conversation, request: Reque
     """Take deleted messages out of a request without an issue; whether that changed it."""
     left = await messages_of(session, chat, request)
     if left:
-        return request_bursts.shrink(request, left, rules)
+        return request_bursts.shrink(request, left, rules, datetime.now(UTC))
     if request.status == DISMISSED:
         return False
     request_bursts.dismiss(request, MESSAGE_REMOVED, None)

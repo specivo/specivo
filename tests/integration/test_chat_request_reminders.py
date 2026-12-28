@@ -11,16 +11,18 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.conversations.models.conversation import Conversation, ConversationMember
 from specivo.conversations.models.source import Source
 from specivo.models.notification import Notification, NotificationPreference
 from specivo.models.project import EnabledModule, Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services import acting_principal, chat_request_reminders, notification_email
+from specivo.realtime.events import user_topic
+from specivo.services import acting_principal, chat_request_notifications, chat_request_reminders, notification_email
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.settings_service import SettingsService
 from specivo.testing.no_ai import AiGuard
@@ -215,6 +217,58 @@ async def test_after_a_long_stop_there_is_one_notification_and_time_to_act(
     assert await _sweep(db_session, back + timedelta(hours=4)) == 5
 
 
+async def test_requests_that_become_due_later_join_the_row(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    """The unread row takes them in; a read one is replaced by an unread one about all of them."""
+    for n, name in enumerate(("m1", "m2", "m3")):
+        await _ask(client, world, source, name, FRIDAY + n * timedelta(minutes=10))
+    await _sweep(db_session, DUE)
+    await _sweep(db_session, DUE + timedelta(minutes=10))
+    assert await _rows(db_session, world) == {"author": ("request_overdue", 2, False)}
+    [item], total, _of_kind = await _inbox(client, world, "author")
+    assert (item["title"], total) == ("2 client requests are overdue", 1)
+    read = await call(client, world, "author", "POST", f"{API}bulk/", json={"action": "read", "ids": [item["id"]]})
+    assert read.json()["updated"] == 1
+    await _sweep(db_session, DUE + timedelta(minutes=20))
+    assert await _rows(db_session, world) == {"author": ("request_overdue", 1, False)}
+    [item], total, _of_kind = await _inbox(client, world, "author")
+    assert (item["title"], total) == ("3 client requests are overdue", 1)
+    for n in (1, 2, 3):
+        await sent(client, world, source, staff_says(f"s{n}", 0, thread=f"m{n}") | at(DUE + timedelta(hours=1)))
+    assert (await _rows(db_session, world))["author"][2] is True
+
+
+async def test_an_account_somebody_else_holds_puts_the_reminder_off(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = await _ask(client, world, source)
+
+    async def _held(*_args: object) -> None:
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chat_request_notifications, "_lock_people", _held)
+        assert await _sweep(db_session, DUE) == 0
+    assert (await request_row(db_session, request["id"])).reminder_level == 0
+    assert await _sweep(db_session, DUE) == 1
+
+
+async def test_an_issue_deleted_in_the_database_does_not_remind_at_once(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    request = await _ask(client, world, source)
+    issue = await add_issue(db_session, world, "Gate")
+    assert (await link_to(client, db_session, world, source, 1, issue.display_key)).status_code == 201
+    before = datetime.now(UTC)
+    for statement in conversations.forget_statements(conversations.REF_ISSUE, [issue.id]):
+        await db_session.execute(statement)
+    await db_session.commit()
+    row = await request_row(db_session, request["id"])
+    assert row.status == "open" and row.remind_at is not None
+    assert row.remind_at >= max(row.due_at, before + timedelta(hours=23))
+
+
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
@@ -345,6 +399,30 @@ async def test_nobody_outside_the_chat_learns_of_it(
     assert (await call(client, world, "author", "GET", f"{API}{item['id']}/")).status_code == 404
     bulk = await call(client, world, "author", "POST", f"{API}bulk/", json={"action": "done", "ids": [item["id"]]})
     assert bulk.json()["updated"] == 0
+
+
+async def test_open_pages_of_former_readers_hear_nothing(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat = await _join(db_session, source, world, "member", role="owner")
+    await _ask(client, world, source)
+    await _sweep(db_session, DUE)
+    assert set(await _rows(db_session, world)) == {"author", "member"}
+    await db_session.execute(
+        delete(ConversationMember).where(
+            ConversationMember.conversation_id == chat.id, ConversationMember.user_id == world.user("member").id
+        )
+    )
+    await db_session.commit()
+    told: list[tuple[str, ...]] = []
+    monkeypatch.setattr(chat_request_notifications, "publish", lambda _session, event: told.append(event.topics))
+    await sent(client, world, source, staff_says("s1", 0, thread="m1") | at(DUE))
+    assert told == [(user_topic(world.user("author").id),)]
+    # The row itself is settled all the same.
+    assert {name: done for name, (_reason, _count, done) in (await _rows(db_session, world)).items()} == {
+        "author": True,
+        "member": True,
+    }
 
 
 async def test_an_agent_needs_its_person_in_the_chat(

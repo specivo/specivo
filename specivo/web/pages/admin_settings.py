@@ -184,8 +184,9 @@ async def admin_settings_defaults(
         to_set[SIMILAR_ISSUES_SETTING_KEY] = similar_issues_enabled
 
     if to_set:
+        old_timezone = await _settings_svc.get(db, "default_timezone")
         await _settings_svc.set_many(db, to_set)
-        if "default_timezone" in to_set:
+        if to_set.get("default_timezone", old_timezone) != old_timezone:
             await after_timezone_change(db)
         await db.commit()
         if "default_language" in to_set:

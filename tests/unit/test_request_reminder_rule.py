@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -131,3 +132,30 @@ def test_requests_answered_long_ago_do_not_begin_to_need_an_issue() -> None:
     recent.reminder_level = 1
     bursts.apply_rules(recent, DUE, RULES)
     assert (recent.reminder_level, recent.remind_at) == (0, None)
+
+
+def test_a_longer_gap_takes_a_reminder_back() -> None:
+    request = _request()
+    _remind(request, DUE)
+    bursts.apply_rules(request, DUE + timedelta(minutes=30), _rules(20))
+    assert (request.reminder_level, request.remind_at) == (0, request.due_at)
+    assert request.due_at > DUE + timedelta(hours=1)
+
+
+def test_a_new_holiday_moves_the_second_reminder() -> None:
+    request = _request(_rules(8))
+    due = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)  # Monday 16:00
+    _remind(request, due, _rules(8))
+    assert request.remind_at == datetime(2026, 12, 8, 8, 0, tzinfo=UTC)
+    closed = WorkCalendar(timezone="Asia/Bangkok", holidays=frozenset({date(2026, 12, 8)}))
+    bursts.apply_rules(request, due + timedelta(hours=1), replace(_rules(8), calendar=closed))
+    assert (request.reminder_level, request.due_at) == (1, due)
+    assert request.remind_at == datetime(2026, 12, 9, 8, 0, tzinfo=UTC)
+
+
+def test_the_first_message_deleted_after_the_reminder() -> None:
+    request = _request()
+    _remind(request, DUE)
+    later = Message(2, DUE - timedelta(minutes=10), None, None, None)
+    bursts.shrink(request, [later], RULES, DUE + timedelta(minutes=5))
+    assert request.due_at > DUE and (request.reminder_level, request.remind_at) == (0, request.due_at)

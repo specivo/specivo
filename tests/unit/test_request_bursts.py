@@ -184,8 +184,8 @@ def test_a_reaction_answers_once_the_burst_is_over(minute: int, answers: bool) -
 
 def test_a_deleted_message_leaves_the_burst() -> None:
     [request] = run("c1 c2 c3")
-    assert bursts.shrink(request, [said("c2")[0], said("c3")[0]], RULES)
+    assert bursts.shrink(request, [said("c2")[0], said("c3")[0]], RULES, at(9))
     assert (request.first_number, request.opened_at, request.due_at) == (2, at(2), at(2) + RULES.gap)
-    assert bursts.shrink(request, [said("c2")[0]], RULES)
+    assert bursts.shrink(request, [said("c2")[0]], RULES, at(9))
     assert (request.first_number, request.last_number, request.last_at) == (2, 2, at(2))
-    assert not bursts.shrink(request, [said("c2")[0]], RULES)
+    assert not bursts.shrink(request, [said("c2")[0]], RULES, at(9))
