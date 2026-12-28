@@ -134,3 +134,56 @@ def test_ignore_external_pull_requests_is_on_by_default_and_can_be_turned_off(
     admin_page.get_by_test_id("repository-row").get_by_role("button", name="Edit").click()
     expect(admin_page.get_by_test_id("repository-ignore-external")).not_to_be_checked()
     tracker.assert_no_errors()
+
+
+@pytest.mark.parametrize(
+    ("opener_name", "title", "last_button"),
+    [
+        ("Connect a repository", "Connect a repository", "Connect repository"),
+        ("Edit", "Edit repository", "Save changes"),
+        ("Delete", "Disconnect repository", "Disconnect"),
+    ],
+)
+@pytest.mark.parametrize("width", [1280, 390])
+def test_repository_dialogs_work_from_the_keyboard(
+    admin_page: Page,
+    project_key: str,
+    api_client: httpx.Client,
+    opener_name: str,
+    title: str,
+    last_button: str,
+    width: int,
+) -> None:
+    admin_page.set_viewport_size({"width": width, "height": 900})
+    created = api_client.post(
+        f"/api/v1/projects/{project_key}/repositories/",
+        json={"provider": "github", "repo_full_name": _REPO, "repo_url": f"https://github.example.com/{_REPO}"},
+    )
+    assert created.status_code == 201, created.text
+    _open_tab(admin_page, project_key)
+    opener = admin_page.get_by_role("button", name=opener_name, exact=True)
+    opener.press("Enter")
+    dialog = admin_page.get_by_role("dialog", name=title, exact=True)
+    expect(dialog).to_be_visible()
+    expect(dialog).to_have_attribute("aria-modal", "true")
+    cancel = dialog.get_by_role("button", name="Cancel", exact=True)
+    first_field = cancel if opener_name == "Delete" else dialog.get_by_label("Repository URL", exact=True)
+    expect(first_field).to_be_focused()
+
+    close = dialog.get_by_role("button", name="Close", exact=True)
+    expect(close).to_have_attribute("type", "button")
+    last = dialog.get_by_role("button", name=last_button, exact=True)
+    last.press("Tab")
+    expect(close).to_be_focused()
+    admin_page.keyboard.press("Shift+Tab")
+    expect(last).to_be_focused()
+
+    admin_page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(opener).to_be_focused()
+
+    admin_page.keyboard.press("Enter")
+    expect(first_field).to_be_focused()
+    cancel.click()
+    expect(dialog).to_be_hidden()
+    expect(opener).to_be_focused()
