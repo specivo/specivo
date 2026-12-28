@@ -118,11 +118,24 @@ async def find_chat(session: AsyncSession, source: Source, external_chat_id: str
 
 
 async def require_ingest(
-    session: AsyncSession, source: Source, actor: User, project_id: int, conversation: Conversation | None = None
+    session: AsyncSession,
+    source: Source,
+    actor: User,
+    project_id: int,
+    conversation: Conversation | None = None,
+    *,
+    locked: bool,
 ) -> None:
-    """Module (404), the caller's permission (403), and that of the person it works for (403)."""
+    """Check the module, the caller's permission, and that of the person it works for."""
     core = ports.access()
-    core.forget_cached(session)
+    if locked:
+        try:
+            actor = await core.refresh_write_actor(session, actor)
+        except NotFoundError:
+            await refused(session, source.id, actor, CODE_NOT_PERMITTED, conversation)
+            raise
+    else:
+        core.forget_cached(session)
     if not await core.module_enabled(session, project_id, KIND_CHAT):
         await refused(session, source.id, actor, CODE_MODULE_OFF, conversation)
         raise access.conversation_not_found()
@@ -168,7 +181,7 @@ async def open_chat(
         raise chat_not_connected()
     if locked:
         chat = await _lock_soon(session, chat)
-    await require_ingest(session, source, actor, chat.project_id, chat)
+    await require_ingest(session, source, actor, chat.project_id, chat, locked=locked)
     return chat
 
 
