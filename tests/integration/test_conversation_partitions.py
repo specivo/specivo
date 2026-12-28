@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
+from specivo.conversations.models.source import Source
 from specivo.conversations.services import partitions as partitions_module
 from specivo.core import partitioning
 from specivo.core.partitioning import PartitionBlockedError, PartitionsBusyError
@@ -385,24 +386,33 @@ async def test_the_periodic_run_retries_the_first_partitions_of_a_kind_in_use(
         assert await _exists(session, f"conv.{table}_chat_2031_06")
     passage = await _passage(session, chat, datetime(2031, 5, 15, 11, tzinfo=UTC))
     assert await _home(session, "passages", "id", passage) == "conv.passages_chat_2031_05"
-    assert not await _exists(session, "conv.passages_email")
+    assert await _children(session, "email") == sorted(f"conv.{table}_email_default" for table in TABLES)
     await conversation_partitions.record_blocked(session)
     assert await conversation_partitions.status(session, today=TODAY) == "ok"
 
 
-async def test_the_periodic_run_prepares_an_enabled_module_and_skips_an_idle_kind(
-    session: AsyncSession,
-    periodic_run,
-) -> None:
+async def test_an_enabled_module_nobody_uses_needs_no_months(session: AsyncSession, periodic_run) -> None:
     session.add(ProjectFactory.build(modules=("conversations",)))
     await session.flush()
-    await partitioning.ensure(session, partitions_module.group("email"), [])  # empty defaults from a daily run
+    await conversation_partitions.record_blocked(session)
+    assert await conversation_partitions.status(session, today=TODAY) == "ok"
 
-    assert await conversation_partitions.status(session, today=TODAY) == "missing"
     await periodic_run()
 
-    assert await _exists(session, "conv.passages_chat_2031_05")
-    assert await _children(session, "email") == sorted(f"conv.{table}_email_default" for table in TABLES)
+    # Only what the first message needs to be stored.
+    assert await _children(session, "chat") == sorted(f"conv.{table}_chat_default" for table in TABLES)
+
+
+async def test_the_periodic_run_makes_the_next_month_of_the_batches(session: AsyncSession, periodic_run) -> None:
+    session.add(Source(kind="telegram", name="Harbour bot"))
+    await session.flush()
+    assert await conversation_partitions.status(session, today=TODAY) == "missing"
+
+    await periodic_run()
+
+    assert await _exists(session, "conv.ingest_batches_2031_06")
+    await conversation_partitions.record_blocked(session)
+    assert await conversation_partitions.status(session, today=TODAY) == "ok"
 
 
 async def test_two_concurrent_runs_create_each_partition_once(db_engine: AsyncEngine) -> None:

@@ -11,8 +11,9 @@ Tasks:
   (they refuse writes of their month until they go;
   ``specivo.core.partitioning.drop_leftover_exclusions``), then attach the
   current month or months waiting in a default when any is missing.
-  For conversation kinds in use, also retry missing list levels and next
-  month's partitions (``partitioning.catch_up``).
+  For conversation kinds in use, and the ingest batches of a chat source,
+  also next month's; for every kind the list levels its first conversation
+  needs (``partition_management.catch_up_group``).
 - purge_wiki_trash: Delete wiki pages that have been in the trash longer than
   ``WIKI_TRASH_RETENTION_DAYS``, with their attachments and files.
 - purge_old_notifications: Delete read or done notifications older than
@@ -249,14 +250,14 @@ def drop_partition_exclusions(self) -> None:  # noqa: ARG001
 
 
 async def _drop_partition_exclusions_async() -> list[tuple[str, str]]:
+    from specivo.conversations.api import partition_kinds_in_use
     from specivo.core.partitioning import drop_leftover_exclusions
-    from specivo.services.conversation_partitions import kinds_to_maintain
     from specivo.tasks._async import task_session
     from specivo.tasks.partition_management import catch_up_group, registry
 
     dropped: list[tuple[str, str]] = []
     async with task_session() as session:
-        used = set(await kinds_to_maintain(session))
+        used = set(await partition_kinds_in_use(session))
         for group in registry():
             dropped += await drop_leftover_exclusions(session, group)
             await session.commit()  # each group's lock and drops end here

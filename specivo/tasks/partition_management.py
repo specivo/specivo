@@ -146,13 +146,21 @@ def registry() -> list[SiblingGroup]:
 
 
 async def catch_up_group(session: AsyncSession, group: SiblingGroup, kinds_in_use: Collection[str]) -> list[str]:
-    """Keep the current month and, for active conversation kinds, the month checked by health."""
+    """Make what *group* lacks: the current month, and next month's where the health check asks for it.
+
+    It does for the conversation kinds in use, and for the ingest batches when chats are. Another
+    kind gets only its list levels and their defaults, as from the daily run, so that its first
+    conversation can store passages.
+    """
     level = group.tables[0].level
     if level is None:
-        return await partitioning.catch_up(session, group, commit=True)
-    if level.value not in kinds_in_use:
+        ahead = int(group.key == conversations.ingest_batch_group().key and conversations.KIND_CHAT in kinds_in_use)
+        return await partitioning.catch_up(session, group, months_ahead=ahead, commit=True)
+    if level.value in kinds_in_use:
+        return await partitioning.catch_up(session, group, months_ahead=1, commit=True)
+    if not await partitioning.missing(session, [name for t in group.tables for name in (t.parent, t.default)]):
         return []
-    return await partitioning.catch_up(session, group, months_ahead=1, commit=True)
+    return await partitioning.ensure(session, group, [], commit=True)
 
 
 def partitioned_tables_owned_elsewhere() -> dict[str, tuple[str, ...]]:
