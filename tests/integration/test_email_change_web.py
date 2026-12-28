@@ -109,14 +109,15 @@ async def test_profile_request_shows_pending_then_cancel(client: AsyncClient, db
 
     with patch(DELAY) as delay:
         resp = await browser.post(
-            "/my/profile/email/", {"new_email": "emw-pending-new@example.com", "current_password": TEST_PASSWORD}
+            "/my/profile/email/",
+            {"new_email": "emw-pending-new@xn--bcher-kva.example", "current_password": TEST_PASSWORD},
         )
     assert resp.status_code == 303
     assert resp.headers["location"] == "/my/profile/?email=requested"
     assert delay.call_count == 1
 
     page = await browser.get("/my/profile/?email=requested")
-    assert "Change to emw-pending-new@example.com pending." in page.text
+    assert "Change to emw-pending-new@bücher.example pending." in page.text
     assert "Check the inbox of the new address" in page.text
     assert "/my/profile/email/resend/" in page.text and "/my/profile/email/cancel/" in page.text
 
@@ -308,3 +309,21 @@ async def test_reauth_needs_an_identity_at_the_provider(
     resp = await browser.post("/auth/oidc/test-idp/reauth/")
     assert resp.status_code == 303
     assert resp.headers["location"] == "/my/profile/?sso_error=sso_reauth_mismatch"
+
+
+async def test_profile_displays_unicode_domain_and_api_returns_stored_address(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    stored = "emw-display@xn--bcher-kva.example"
+    user = await _user(db_session, login="emw_display", email=stored)
+    browser = Browser(client)
+    await browser.sign_in(user.login)
+
+    profile = await browser.get("/my/profile/")
+    assert profile.status_code == 200
+    assert profile.text.count("<bdi>emw-display@bücher.example</bdi>") == 3
+    assert stored not in profile.text
+
+    response = await browser.get("/api/v1/auth/me/email/")
+    assert response.status_code == 200
+    assert response.json()["email"] == stored

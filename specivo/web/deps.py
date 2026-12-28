@@ -22,6 +22,7 @@ from specivo.core.app_url import base_path, prefixed, redirect_destination, stri
 from specivo.core.app_url import safe_next_path as safe_next_path
 from specivo.core.colour_contrast import readable_text_on
 from specivo.core.database import DB_SESSION
+from specivo.core.email_address import readable_email
 from specivo.core.middleware import (
     ANONYMOUS_READER_STATE_KEY,
     ROBOTS_INDEX,
@@ -475,6 +476,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
 
     # Text colour (dark or white) that reads best on a user-chosen fill
     templates.env.filters["text_on"] = readable_text_on
+    templates.env.filters["readable_email"] = readable_email
 
     # Timezone-aware datetime filters
     templates.env.filters["localtime"] = _localtime

@@ -25,6 +25,8 @@ prove you can read mail sent to it.
 1. Under **Email address**, enter the new address and your current password, then select
    **Change email**. A domain written in Unicode, such as `bücher.example`, is saved in its IDNA
    form (`xn--bcher-kva.example`); both name the same mailbox, and either one signs you in.
+   Your profile shows the readable Unicode domain. The admin user list and account details
+   show both spellings when they differ.
 2. Specivo sends a link to the new address. Until you open it, your account keeps the old address:
    you still sign in, reset your password and receive notifications with it.
 3. Open the link and select **Confirm email address**. The link opens a page with that button rather

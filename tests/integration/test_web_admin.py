@@ -7,8 +7,13 @@ are gone.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.testing.factories.user import UserFactory
 
 # ---------------------------------------------------------------------------
 # Tests: admin pages
@@ -74,3 +79,23 @@ async def test_sidebar_has_no_security_section(admin_client: AsyncClient):
     assert resp.status_code == 200
     assert "Agent Policies" not in resp.text
     assert 'sidebar-section-label">Security<' not in resp.text
+
+
+async def test_admin_pages_show_both_email_spellings(admin_client: AsyncClient, db_session: AsyncSession):
+    stored = "team@xn--bcher-kva.example"
+    account = UserFactory.build(email=stored)
+    db_session.add(account)
+    await db_session.flush()
+
+    listing = await admin_client.get("/admin/users/")
+    assert listing.status_code == 200
+    user_data = listing.text.split("adminUsers({ users: ", 1)[1]
+    users, _ = json.JSONDecoder().raw_decode(user_data)
+    row = next(user for user in users if user["id"] == account.id)
+    assert row["email"] == stored
+    assert row["readable_email"] == "team@bücher.example"
+
+    detail = await admin_client.get(f"/admin/users/{account.id}/")
+    assert detail.status_code == 200
+    assert "<bdi>team@bücher.example</bdi>" in detail.text
+    assert f"<bdi>{stored}</bdi>" in detail.text
