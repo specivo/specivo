@@ -23,7 +23,8 @@
    name and options (:func:`settings_version`), so a rotated URL never reads
    the old body, and a body built from the options of before a change (by a
    request that ran while the change was not committed yet) is never read
-   once the change is; it is read only after the token resolved.
+   once the change is; it is read only after the token resolved. Bodies
+   carry a generation updated in the transaction that hides a project.
 4. **304** when ``If-None-Match`` names the body's ``ETag``. The ETag is an
    HMAC of the body keyed by the token hash: equal bodies of two feeds do not
    share one, and it tells nothing to someone without the URL.
@@ -61,7 +62,7 @@ from specivo.models.user import User
 from specivo.services import acting_principal, project_reach
 from specivo.services.calendar_feed_service import (
     CalendarFeedService,
-    feeds_enabled,
+    delivery_settings,
     well_formed,
 )
 from specivo.services.ics_service import FeedOptions, build_feed
@@ -149,17 +150,21 @@ async def drop_cache(feed: CalendarFeed) -> None:
         logger.warning("Calendar feed %s: could not drop the cached body (%s)", feed.id, describe_error(exc))
 
 
-async def _cached(feed: CalendarFeed) -> bytes | None:
+async def _cached(feed: CalendarFeed, generation: str) -> bytes | None:
     try:
         text = await (await _redis()).get(_cache_key(feed))
     except REDIS_ERRORS:  # no cache: build the body
         return None
-    return text.encode() if isinstance(text, str) else None
+    if isinstance(text, str):
+        stored_generation, _, body = text.partition("\n")
+        if stored_generation == generation:
+            return body.encode()
+    return None
 
 
-async def _store(feed: CalendarFeed, body: bytes) -> None:
+async def _store(feed: CalendarFeed, body: bytes, generation: str) -> None:
     try:
-        await (await _redis()).set(_cache_key(feed), body.decode(), ex=CACHE_SECONDS)
+        await (await _redis()).set(_cache_key(feed), f"{generation}\n{body.decode()}", ex=CACHE_SECONDS)
     except REDIS_ERRORS as exc:  # no cache: the next request builds again
         logger.warning("Calendar feed %s: could not cache the body (%s)", feed.id, describe_error(exc))
 
@@ -186,19 +191,19 @@ async def deliver(
     if not allowed:
         return _too_many(retry_after)
     resolved = await _service.resolve(session, token)
-    enabled = await feeds_enabled(session)
+    enabled, generation = await delivery_settings(session)
     if resolved is None or not enabled:
         return NOT_FOUND
     feed, owner = resolved
     allowed, retry_after = await _allowed(feed_limiter(feed), str(feed.id))
     if not allowed:
         return _too_many(retry_after)
-    body = await _cached(feed)
+    body = await _cached(feed, generation)
     if body is None:
         body = await _built(session, feed, owner, now)
         if body is None:
             return NOT_FOUND
-        await _store(feed, body)
+        await _store(feed, body, generation)
     await _service.touch(session, feed, now)
     etag = etag_for(feed, body)
     headers = {"Cache-Control": CACHE_CONTROL, "ETag": etag}

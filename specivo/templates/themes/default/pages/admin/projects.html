@@ -33,14 +33,36 @@
 
   {% if project_purges %}
   <section class="card sp-card-pad sp-mb-md" aria-labelledby="project-purges-heading">
-    <h2 class="sp-card-h3" id="project-purges-heading">{% trans %}Projects being deleted{% endtrans %}</h2>
-    <ul style="margin-bottom: 0;">
-      {% for key, count in project_purges %}
-      <li><bdi>{{ key }}</bdi> ·
-        {% trans count=count %}{{ count }} row removed{% pluralize %}{{ count }} rows removed{% endtrans %}
-      </li>
-      {% endfor %}
-    </ul>
+    <h2 class="sp-card-h3" style="font-size: var(--sp-font-size-lg);" id="project-purges-heading">{% trans %}Projects being deleted{% endtrans %}</h2>
+    <div class="sp-table-scroll">
+      <table class="sp-table">
+        <thead>
+          <tr>
+            <th scope="col">{% trans %}Key{% endtrans %}</th>
+            <th scope="col">{% trans %}Deletion requested{% endtrans %}</th>
+            <th scope="col">{% trans %}Last attempt{% endtrans %}</th>
+            <th scope="col">{% trans %}Attempts{% endtrans %}</th>
+            <th scope="col">{% trans %}Rows removed{% endtrans %}</th>
+            <th scope="col">{% trans %}Last error{% endtrans %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for purge in project_purges %}
+          <tr>
+            <th scope="row"><bdi>{{ purge.key }}</bdi></th>
+            <td>{{ purge.deleting_at | localdt(user.timezone) }}</td>
+            <td>{{ purge.attempted_at | localdt(user.timezone) if purge.attempted_at else _('Never') }}</td>
+            <td>{{ purge.attempts }}</td>
+            <td>{{ purge.removed }}</td>
+            <td>{{ purge.error or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if purges_truncated %}
+    <p class="sp-text-muted">{% trans count=project_purges | length %}Showing the first {{ count }} pending deletions.{% endtrans %}</p>
+    {% endif %}
   </section>
   {% endif %}
 

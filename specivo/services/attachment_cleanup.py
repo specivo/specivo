@@ -26,11 +26,6 @@ _CONTAINER_IDS = {"Issue": Issue.id, "Journal": Journal.id, "WikiPage": WikiPage
 _attachments = AttachmentService()
 
 
-async def collect_project_attachment_ids(session: AsyncSession, project_id: int) -> list[int]:
-    """Find attachments whose parents a project deletion may remove."""
-    return list(await session.scalars(select(Attachment.id).where(_project_attachments(project_id))))
-
-
 def _project_attachments(project_id: int) -> ColumnElement[bool]:
     issues = select(Issue.id).where(Issue.project_id == project_id)
     pages = select(WikiPage.id).join(Wiki, Wiki.id == WikiPage.wiki_id).where(Wiki.project_id == project_id)

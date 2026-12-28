@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
@@ -21,11 +21,12 @@ from specivo.models.client import Client, ClientProject
 from specivo.models.passage_link import PassageLink
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.services import acting_principal, project_purge
-from specivo.services.meeting_conversation import delete_project_transcripts
 from specivo.services.passage_link_rules import link_conversation
 from specivo.testing.factories.project import ProjectFactory
+from specivo.testing.factories.user import AdminUserFactory
 from tests.integration.chat_world import (
     SENT,
     TITLE,
@@ -37,6 +38,7 @@ from tests.integration.chat_world import (
     create_chat,
 )
 from tests.integration.meeting_world import World, call
+from tests.integration.project_purge_helpers import wait_on_lock
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -152,9 +154,7 @@ async def test_a_projects_delete_takes_its_chats(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(project_purge, "publish", lambda _: None)
-    monkeypatch.setattr(
-        project_purge, "get_session_factory", lambda: async_sessionmaker(_test_connection, expire_on_commit=False)
-    )
+    factory = async_sessionmaker(_test_connection, expire_on_commit=False)
     made = await create_chat(client, world)
     row = await chat_row(db_session, world, made["number"])
     await add_message(db_session, row)
@@ -163,7 +163,7 @@ async def test_a_projects_delete_takes_its_chats(
     assert (await call(client, world, "admin", "DELETE", f"/api/v1/projects/{world.project.key}/")).status_code == 204
     assert (await call(client, world, "author", "GET", chat(world, 1))).status_code == 404
     assert await conversations.ids_of_project(db_session, project_id) == [conversation_id]
-    await project_purge.ProjectPurger(project_id, batch_size=1).run()
+    await project_purge.ProjectPurger(factory, project_id, batch_size=1).run()
     for model in (Conversation, ProjectCounter):
         assert (
             await db_session.scalar(select(func.count()).select_from(model).where(model.project_id == project_id)) == 0
@@ -179,34 +179,40 @@ async def test_a_chat_is_not_made_in_a_project_that_is_gone(db_session: AsyncSes
 
 
 @pytest.mark.serial
-async def test_a_project_delete_and_a_new_chat_wait_for_each_other(db_engine) -> None:
-    """No foreign key ties a chat to its project: the row lock both take leaves no chat of a deleted project."""
+async def test_a_project_delete_and_a_new_chat_wait_for_each_other(db_engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The write that already holds the project lock finishes; the late write is refused."""
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
     make = async_sessionmaker(db_engine, expire_on_commit=False)
     project = ProjectFactory.build(key="CVRACE", identifier="cvrace", name="Race")
-    async with make() as session:
-        session.add(project)
-        await session.commit()
+    admin = AdminUserFactory.build(login="purge_race_admin")
+    async with make.begin() as session:
+        session.add_all((project, admin))
     try:
         async with make() as writer, make() as deleter, make() as late:
             assert await ports.access().lock_project(writer, project.id)
-            await conversations.create(writer, kind="chat", project_id=project.id, access="members")
-            deleting = asyncio.create_task(delete_project_transcripts(deleter, project.id))
-            await asyncio.sleep(0.2)
-            assert not deleting.done()
+            first = await conversations.create(writer, kind="chat", project_id=project.id, access="members")
+            deleting_pid = await deleter.scalar(text("SELECT pg_backend_pid()"))
+            assert deleting_pid is not None
+            deleting = asyncio.create_task(project_purge.request_purge(deleter, project, admin, None))
+            await wait_on_lock(db_engine, deleting_pid)
             await writer.commit()
-            await deleting
-            assert await conversations.ids_of_project(deleter, project.id) == []
+            await asyncio.wait_for(deleting, timeout=5)
+            assert await conversations.ids_of_project(deleter, project.id) == [first.id]
+            late_pid = await late.scalar(text("SELECT pg_backend_pid()"))
+            assert late_pid is not None
             waiting = asyncio.create_task(ports.access().lock_project(late, project.id))
-            await asyncio.sleep(0.2)
-            assert not waiting.done()
-            await deleter.execute(delete(Project).where(Project.id == project.id))
+            await wait_on_lock(db_engine, late_pid)
             await deleter.commit()
-            assert await waiting is False
+            assert await asyncio.wait_for(waiting, timeout=5) is False
+        await project_purge.purge(db_engine, project.id)
+        async with make() as check:
+            assert await conversations.ids_of_project(check, project.id) == []
+            assert await check.get(Project, project.id) is None
     finally:
-        async with make() as session:
+        async with make.begin() as session:
             await conversations.purge_project(session, project.id)
             await session.execute(delete(Project).where(Project.id == project.id))
-            await session.commit()
+            await session.execute(delete(User).where(User.id == admin.id))
 
 
 async def test_a_write_checks_membership_and_permission_again_under_the_lock(

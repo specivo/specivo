@@ -522,7 +522,7 @@ class EntryVisibilityProjects:
             visible.append(and_(id_in(project_column, self.own_only), own))
         public_all = self.public_visibility == TIME_ENTRIES_VISIBILITY_ALL
         if self.public_visibility is not None and (public_all or own is not None):
-            public = select(Project.id).where(Project.is_public.is_(True))
+            public = select(Project.id).where(Project.is_public.is_(True), Project.deleting_at.is_(None))
             if self.member_projects:
                 public = public.where(id_not_in(Project.id, self.member_projects))
             public_clause: ColumnElement[bool] = project_column.in_(public)
@@ -549,9 +549,10 @@ async def entry_visibility_projects(
     rows = await session.execute(
         select(Member.project_id, Role.permissions, visibility_column)
         .select_from(Member)
+        .join(Project, Project.id == Member.project_id)
         .outerjoin(MemberRole, MemberRole.member_id == Member.id)
         .outerjoin(Role, Role.id == MemberRole.role_id)
-        .where(member_principal_clause(user.id))
+        .where(member_principal_clause(user.id), Project.deleting_at.is_(None))
     )
     by_project: dict[int, set[str]] = {}
     for project_id, permissions, visibility in rows:
@@ -591,7 +592,9 @@ async def check_permission(
     2. A project outside the authenticating API key's project limit is
        denied, admin or not; so is a project-less (global) permission
        (``specivo.services.api_key_scope``).
-    3. Admins always have all permissions.
+    3. Admins have all permissions without fetching a project on each call.
+       Callers resolve live project ids first (for example via ProjectService or
+       a project visibility clause). The bypass assumes a live project id.
     4. Any role from ``get_user_roles`` granting *permission* or ``"*"``; for a ``READ``
        permission (``permission_kinds``), an agent's person must hold it too (:func:`_person_reads`).
     """

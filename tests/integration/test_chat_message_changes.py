@@ -31,7 +31,6 @@ from specivo.conversations.services.ingest_batch import RESULTS
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.permission_service import clear_role_cache
-from specivo.services.project_service import ProjectService
 from specivo.testing.no_ai import AiGuard
 from tests.integration.browser_session import browser_headers
 from tests.integration.chat_world import chat
@@ -49,6 +48,7 @@ from tests.integration.ingest_world import (
     stored,
 )
 from tests.integration.meeting_world import World, call, forget_audit_throttle
+from tests.integration.project_purge_helpers import request_and_purge
 from tests.integration.test_conversations_core import _tables_holding
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
@@ -835,6 +835,6 @@ async def test_a_project_with_hidden_chat_text_can_be_deleted(
 ) -> None:
     await sent(client, world, source, message("1", f"Then {SECRET}"))
     await _redact_span(client, db_session, world, source, 5, 9)
-    await ProjectService().delete(db_session, world.project)
+    await request_and_purge(db_session, world.project, world.user("admin"))
     await db_session.commit()
     assert await conversation_of(db_session, source) is None

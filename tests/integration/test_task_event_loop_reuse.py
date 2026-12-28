@@ -388,3 +388,29 @@ class TestEmbeddingTaskLoopReuse:
                     )
                 ).scalar_one()
                 assert emb_count >= 1
+
+
+async def test_project_purge_tasks_reuse_worker(real_db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.core.utils import utcnow
+    from specivo.services import project_purge
+    from specivo.tasks.project_purge import dispatch_project_purges, purge_project
+
+    projects = [await _make_project(real_db_session, "TLRP") for _ in range(2)]
+    ids = [project.id for project in projects]
+    for project in projects:
+        project.deleting_at = utcnow()
+    await real_db_session.commit()
+    # Let the first task open the pooled connection on its own loop.
+    await real_db_session.bind.dispose()
+    published: list[int] = []
+    monkeypatch.setattr(project_purge, "publish", published.append)
+    _run_in_worker_thread(
+        dispatch_project_purges.run,
+        lambda: purge_project.run(ids[0]),
+        dispatch_project_purges.run,
+        lambda: purge_project.run(ids[1]),
+    )
+
+    assert [project_id for project_id in published if project_id in ids] == [*ids, ids[1]]
+    async with _fresh_read_session() as read:
+        assert not list(await read.scalars(select(Project.id).where(Project.id.in_(ids))))

@@ -380,6 +380,7 @@ class VersionService:
         stmt = (
             select(Version, Project.key, Project.name.label("project_name"))
             .join(Project, Project.id == Version.project_id)
+            .where(Project.deleting_at.is_(None))
             .order_by(Project.name.asc(), Project.id.asc())
         )
         fetched = (await session.execute(stmt)).all()

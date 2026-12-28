@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import Request
-from sqlalchemy import and_, delete, exists, func, or_, select, text, union
+from sqlalchemy import and_, delete, func, or_, select, text, union
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -232,18 +232,20 @@ class ProjectService:
     # Core CRUD
     # -----------------------------------------------------------------------
 
+    async def _lock_live_parent(self, session: AsyncSession, parent_id: int) -> Project | None:
+        return await session.scalar(
+            select(Project)
+            .where(Project.id == parent_id, Project.deleting_at.is_(None))
+            .with_for_update(read=True, key_share=True)
+            .execution_options(populate_existing=True)
+        )
+
     async def _parent_for_create(self, session: AsyncSession, key: str) -> Project:
         from specivo.core.constants import MAX_PROJECT_DEPTH
 
         parent = await self._get_by_key(session, key)
         if parent is not None:
-            stmt = (
-                select(Project)
-                .where(Project.id == parent.id, Project.deleting_at.is_(None))
-                .with_for_update(read=True, key_share=True)
-                .execution_options(populate_existing=True)
-            )
-            parent = await session.scalar(stmt)
+            parent = await self._lock_live_parent(session, parent.id)
         if parent is None:
             raise NotFoundError(f"Parent project '{key}' not found")
         depth = parent.path.count(".") + 1 if parent.path else 1
@@ -654,8 +656,7 @@ class ProjectService:
 
         new_parent: Project | None = None
         if new_parent_id is not None:
-            result = await session.execute(select(Project).where(Project.id == new_parent_id))
-            new_parent = result.scalar_one_or_none()
+            new_parent = await self._lock_live_parent(session, new_parent_id)
             if new_parent is None:
                 raise NotFoundError(f"Parent project with id {new_parent_id} not found")
 
@@ -742,35 +743,6 @@ class ProjectService:
         await session.flush()
         await session.refresh(project)
         return project, issues_rekeyed
-
-    async def delete(self, session: AsyncSession, project: Project) -> None:
-        """Delete *project* with its issues, wiki pages, time entries and meetings (cascade) and its conversations.
-
-        Subprojects are not deleted along with it: ``projects.parent_id`` is
-        ``RESTRICT``, so a project that has any raises ``ConflictError`` and
-        nothing is deleted. Delete or move the subprojects first.
-        """
-        has_children = await session.scalar(select(exists().where(Project.parent_id == project.id)))
-        if has_children:
-            raise ConflictError(
-                message=f"Project '{project.key}' has subprojects; delete or move them before deleting it"
-            )
-        access_changed(session, project_id=project.id)
-        from specivo.services.attachment_cleanup import collect_project_attachment_ids, remove_orphan_attachment_rows
-        from specivo.services.meeting_media_store import remove_project_media
-
-        await remove_project_media(session, project.id)
-        attachment_ids = await collect_project_attachment_ids(session, project.id)
-        # Meeting transcripts are in schema ``conv``, which no cascade reaches: deleted here.
-        from specivo.services.meeting_conversation import delete_project_transcripts
-
-        await delete_project_transcripts(session, project.id)
-        await request_key_refresh(session, project.id, project.key, deleted=True)
-        await session.delete(project)
-        await session.flush()
-        # A concurrent issue move can take an attachment out of the cascade.
-        await remove_orphan_attachment_rows(session, only_ids=attachment_ids)
-        clear_role_cache(session)
 
     # -----------------------------------------------------------------------
     # Membership

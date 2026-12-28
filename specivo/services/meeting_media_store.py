@@ -179,20 +179,6 @@ async def remove_kept_original(session: AsyncSession, meeting: Meeting, actor: U
     return True
 
 
-async def remove_project_media(session: AsyncSession, project_id: int) -> int:
-    """Delete the recordings of every meeting of the project (before the project goes); how many."""
-    meetings = await session.execute(
-        select(Meeting).where(
-            Meeting.project_id == project_id,
-            or_(Meeting.media_attachment_id.is_not(None), Meeting.media_original_attachment_id.is_not(None)),
-        )
-    )
-    removed = 0
-    for meeting in meetings.scalars().all():
-        removed += await remove_media_file(session, meeting, None)
-    return removed
-
-
 def sweep_stale_parts(upload_dir: Path, older_than: datetime) -> int:
     """Remove ``.media-*.part`` files last written before *older_than*: uploads a killed process left behind."""
     if not upload_dir.is_dir():

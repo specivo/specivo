@@ -16,7 +16,6 @@ from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
-from specivo.services.project_service import ProjectService
 from specivo.testing.no_ai import AiGuard
 from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory
@@ -33,6 +32,7 @@ from tests.integration.client_world import (
     of,
 )
 from tests.integration.meeting_world import World, call, forget_audit_throttle, join
+from tests.integration.project_purge_helpers import request_and_purge
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -500,7 +500,7 @@ async def test_a_deleted_home_leaves_the_client_in_use_and_to_administrators(
     number = (await create_chat(client, world))["number"]
     await _set_client(client, world, number, made["id"])
     await make_client(client, world, "Orchard Foods")
-    await ProjectService().delete(db_session, world.other)
+    await request_and_purge(db_session, world.other, world.user("admin"))
     await db_session.commit()
     path = f"{CLIENTS}{made['key']}/"
     for who in ("author", "manager"):
@@ -678,7 +678,7 @@ async def test_a_deleted_project_leaves_the_client_to_administrators(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     made = await make_client(client, world, "Harbour Lines", who="other_member", projects=[{"key": world.other.key}])
-    await ProjectService().delete(db_session, world.other)
+    await request_and_purge(db_session, world.other, world.user("admin"))
     await db_session.commit()
     assert await names(client, world, "other_member", CLIENTS) == []
     assert await names(client, world, "scoped", CLIENTS) == []

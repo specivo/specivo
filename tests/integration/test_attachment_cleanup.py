@@ -19,14 +19,14 @@ from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.journal import Journal
 from specivo.models.wiki import Wiki, WikiPage
-from specivo.services import attachment_cleanup, attachment_file_sweep, attachment_service
+from specivo.services import attachment_file_sweep, attachment_service, project_purge
 from specivo.services.attachment_cleanup import remove_orphan_attachment_rows
 from specivo.services.attachment_file_sweep import FileSweepPolicy, sweep_unreferenced_attachment_files
 from specivo.services.attachment_files import SWEEP_TRASH_DIR, unlink_stored_file
 from specivo.services.attachment_service import THUMBNAIL_DIR, AttachmentService
-from specivo.services.project_service import ProjectService
 from tests.factories.meeting import add_meeting
 from tests.integration.meeting_world import World, add_issue, build_world
+from tests.integration.project_purge_helpers import run_batches
 
 pytestmark = pytest.mark.integration
 
@@ -115,9 +115,9 @@ async def test_project_deletion_cleans_all_attachment_types_after_commit(
     await db_session.commit()
 
     transaction = await db_session.begin_nested()
-    await ProjectService().delete(db_session, world.project)
+    await project_purge.request_purge(db_session, world.project, world.user("admin"), None)
     stmt = select(Attachment.id).where(Attachment.id.in_(doomed_ids))
-    assert (await db_session.scalars(stmt)).all() == []
+    assert set(await db_session.scalars(stmt)) == set(doomed_ids)
     assert all(path.is_file() for path in doomed_files)
     if roll_back:
         await transaction.rollback()
@@ -125,6 +125,8 @@ async def test_project_deletion_cleans_all_attachment_types_after_commit(
         await transaction.commit()
     await db_session.commit()
 
+    if not roll_back:
+        await run_batches(db_session, project_id)
     assert set(await db_session.scalars(stmt)) == (set(doomed_ids) if roll_back else set())
     assert all(path.is_file() is roll_back for path in doomed_files)
     assert await db_session.get(Attachment, unrelated_id) is not None
@@ -190,7 +192,7 @@ async def test_nightly_row_sweep_leaves_files_to_the_file_sweep_which_moves_them
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_files_of_an_issue_moved_after_collection_survive_project_deletion(
+async def test_files_of_an_issue_moved_before_the_worker_survive_project_deletion(
     db_session: AsyncSession, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     issue = await add_issue(db_session, world, "Moving issue")
@@ -204,20 +206,12 @@ async def test_files_of_an_issue_moved_after_collection_survive_project_deletion
     ]
     ids = {attachment.id for attachment in attached}
     paths = [path for attachment in attached for path in AttachmentService().stored_paths(attachment)]
-    collect = attachment_cleanup.collect_project_attachment_ids
-
-    async def collect_then_move(session: AsyncSession, project_id: int) -> list[int]:
-        candidates = await collect(session, project_id)
-        assert ids.issubset(candidates)
-        issue.project_id = world.other.id
-        issue.project_key = world.other.key
-        note.project_id = world.other.id
-        await session.flush()
-        return candidates
-
-    monkeypatch.setattr(attachment_cleanup, "collect_project_attachment_ids", collect_then_move)
-    await ProjectService().delete(db_session, world.project)
-    await db_session.commit()
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    await project_purge.request_purge(db_session, world.project, world.user("admin"), None)
+    issue.project_id = world.other.id
+    issue.project_key = world.other.key
+    note.project_id = world.other.id
+    await run_batches(db_session, world.project.id)
 
     assert set(await db_session.scalars(select(Attachment.id).where(Attachment.id.in_(ids)))) == ids
     assert all(path.is_file() for path in paths)
@@ -547,9 +541,7 @@ async def test_project_purge_batches_remove_files_and_leave_other_projects_alone
     from specivo.services import project_purge
 
     # The fixture binds all worker transactions to this test's rollback connection.
-    monkeypatch.setattr(
-        project_purge, "get_session_factory", lambda: async_sessionmaker(_test_connection, expire_on_commit=False)
-    )
+    factory = async_sessionmaker(_test_connection, expire_on_commit=False)
     monkeypatch.setattr(project_purge, "publish", lambda _: None)
     author = world.user("author")
     issue = await add_issue(db_session, world, "Purge plan")
@@ -563,7 +555,7 @@ async def test_project_purge_batches_remove_files_and_leave_other_projects_alone
     await db_session.commit()
     assert all(path.is_file() for path in own_paths)
 
-    await project_purge.ProjectPurger(project_id, batch_size=1).run()
+    await project_purge.ProjectPurger(factory, project_id, batch_size=1).run()
 
     assert await db_session.scalar(select(Attachment.id).where(Attachment.id == own_id)) is None
     assert await db_session.scalar(select(Attachment.id).where(Attachment.id == other_id)) == other_id

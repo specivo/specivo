@@ -120,6 +120,9 @@ class Project(Base, TimestampMixin):
 
     # The key remains reserved while the hidden project is being purged.
     deleting_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    purge_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    purge_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    purge_last_error: Mapped[str | None] = mapped_column(Text)
     purge_progress: Mapped[dict[str, int] | None] = mapped_column(JSONB)
 
     # Atomic counter for PROJECT-NNN issue numbers

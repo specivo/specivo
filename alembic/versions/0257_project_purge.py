@@ -14,6 +14,9 @@ depends_on = None
 def upgrade() -> None:
     op.add_column("projects", sa.Column("deleting_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("projects", sa.Column("purge_progress", postgresql.JSONB(), nullable=True))
+    op.add_column("projects", sa.Column("purge_attempted_at", sa.DateTime(timezone=True)))
+    op.add_column("projects", sa.Column("purge_attempts", sa.Integer(), nullable=False, server_default="0"))
+    op.add_column("projects", sa.Column("purge_last_error", sa.Text()))
     op.create_index(
         "ix_projects_deleting_at", "projects", ["deleting_at"], postgresql_where=sa.text("deleting_at IS NOT NULL")
     )
@@ -29,6 +32,10 @@ def downgrade() -> None:
             END IF;
         END $$;
     """)
+    op.execute("DELETE FROM settings WHERE key = 'calendar_feed_purge_generation'")
     op.drop_index("ix_projects_deleting_at", table_name="projects")
+    op.drop_column("projects", "purge_last_error")
+    op.drop_column("projects", "purge_attempts")
+    op.drop_column("projects", "purge_attempted_at")
     op.drop_column("projects", "purge_progress")
     op.drop_column("projects", "deleting_at")

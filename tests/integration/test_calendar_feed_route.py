@@ -25,7 +25,7 @@ from specivo.core.config import get_settings
 from specivo.models.member import Member
 from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
-from specivo.services import calendar_service
+from specivo.services import calendar_service, project_purge
 from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY, CalendarFeedService
 from specivo.services.ics_service import feed_host
 from specivo.services.permission_service import clear_role_cache
@@ -442,3 +442,21 @@ async def test_skips_after_the_feed_was_cached_show_after_the_cache_expires(
     assert dec(28) not in exdates(cached)
     after = by_uid(parse((await fresh(client, feed, token)).content))[uid("pattern", cw.pattern.id)]
     assert dec(28) in exdates(after)
+
+
+async def test_cached_personal_feed_drops_a_project_as_soon_as_purge_is_requested(
+    client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    issue = await dated(db_session, cw, "Due on the third", None, dec(3), assignee=cw.alex)
+    _feed, token = await make_feed(db_session, cw.alex, kinds=["issues"])
+    _, project_token = await make_feed(db_session, cw.alex, project=cw.home.key, kinds=["issues"])
+    issue_uid = uid("issue", issue.id)
+    assert issue_uid in by_uid(parse((await fetch(client, token)).content))
+    assert (await fetch(client, project_token)).status_code == 200
+
+    await project_purge.request_purge(db_session, cw.home, cw.world.admin, None)
+    await db_session.commit()
+
+    assert issue_uid not in by_uid(parse((await fetch(client, token)).content))
+    assert (await fetch(client, project_token)).status_code == 404

@@ -117,7 +117,7 @@ class TimeEntryTimerService:
             .select_from(ActiveTimer)
             .join(Project, Project.id == ActiveTimer.project_id)
             .outerjoin(Issue, Issue.id == ActiveTimer.issue_id)
-            .where(ActiveTimer.user_id == user.id)
+            .where(ActiveTimer.user_id == user.id, Project.deleting_at.is_(None))
         )
         row = (await session.execute(stmt)).first()
         if row is None:

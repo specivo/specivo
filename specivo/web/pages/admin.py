@@ -541,6 +541,8 @@ async def admin_projects(
             }
         )
 
+    project_purges, purges_truncated = await list_progress(db)
+
     # For parent dropdown (active projects only)
     active_projects = [{"key": p.key, "name": p.name} for p in all_projects if p.status != 9]
 
@@ -552,7 +554,8 @@ async def admin_projects(
             "user": user,
             "active_page": "admin",
             "projects_data": projects_data,
-            "project_purges": await list_progress(db),
+            "project_purges": project_purges,
+            "purges_truncated": purges_truncated,
             "all_projects": active_projects,
             "project_colors": DEFAULT_PROJECT_COLORS,
             "project_color_names": project_color_names(),

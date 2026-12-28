@@ -19,12 +19,12 @@ import asyncio
 import logging
 import signal
 import threading
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from typing import NoReturn
 
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from specivo.core.config import get_settings
@@ -134,29 +134,26 @@ def _soft_limit_stops(loop: asyncio.AbstractEventLoop, task: asyncio.Task) -> It
 
 @asynccontextmanager
 async def task_session():
-    """Yield a session on a per-call engine bound to the current event loop.
+    """Yield a session on a per-call engine bound to the current event loop."""
+    async with task_engine() as engine, async_sessionmaker(engine, expire_on_commit=False)() as session:
+        yield session
 
-    Celery's prefork worker reuses one child process for many tasks, each run
-    by :func:`run_async` in a *new* loop. The shared cached engine's asyncpg
-    connections stay bound to the first loop, so later tasks fail with
-    "got Future attached to a different loop". A dedicated NullPool engine
-    created and disposed inside the task avoids any cross-loop pool reuse.
 
-    Live events the session committed are sent by tasks on this loop
-    (``specivo.realtime.publisher``); they are awaited before the engine is
-    disposed, because the loop ends right after the task's coroutine.
-    """
+@asynccontextmanager
+async def task_engine() -> AsyncIterator[AsyncEngine]:
+    """Provide one NullPool engine for a task, including tasks with several transactions."""
     from specivo.realtime.publisher import drain
 
     # A task's errors reach logs, Celery results and stored job rows: keep the
     # statement parameters (row content) out of their messages.
     engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
     try:
-        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-            yield session
+        yield engine
     finally:
-        await drain()
-        await engine.dispose()
+        try:
+            await drain()
+        finally:
+            await engine.dispose()
 
 
 def raise_named(exc: Exception) -> NoReturn:

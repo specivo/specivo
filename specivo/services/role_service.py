@@ -130,13 +130,17 @@ class RoleService:
 
     async def usage(self, session: AsyncSession, role_id: int, limit: int = 50) -> RoleUsage:
         """Return how many memberships hold the role and the projects they are on, by key (at most *limit*)."""
-        count = await session.scalar(
-            select(func.count(func.distinct(MemberRole.member_id))).where(MemberRole.role_id == role_id)
+        memberships = (
+            select(Member.id, Member.project_id)
+            .join(Project, Project.id == Member.project_id)
+            .where(Member.id.in_(_usage_rows(role_id)), Project.deleting_at.is_(None))
+            .subquery()
         )
+        count = await session.scalar(select(func.count()).select_from(memberships))
         rows = (
             await session.execute(
                 select(Project.id, Project.key, Project.name)
-                .where(Project.id.in_(select(Member.project_id).where(Member.id.in_(_usage_rows(role_id)))))
+                .where(Project.id.in_(select(memberships.c.project_id)))
                 .order_by(Project.key)
                 .limit(limit)
             )

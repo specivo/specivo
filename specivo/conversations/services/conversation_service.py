@@ -195,6 +195,8 @@ async def project_conversation_ids(session: AsyncSession, project_id: int, *, af
 async def project_purge_batches(session: AsyncSession) -> tuple[Batch, ...]:
     """Bounded deletion plan for everything the conversations package owns for a project."""
     plan = await Cascade.load(session, "conv", "conversations", "project_id")
+    if plan.blocking_foreign_keys():
+        raise ValueError("A conversation purge needs an explicit rule for a blocking foreign key")
     if plan.self_cascades():
         raise ValueError("A conversation purge needs an explicit rule for a self cascade")
     batches = [batch for table in plan.order for batch in (*plan.cleanup(table), plan.delete(table))]
@@ -205,12 +207,14 @@ async def project_purge_batches(session: AsyncSession) -> tuple[Batch, ...]:
     return tuple(batches)
 
 
-async def project_has_purge_data(session: AsyncSession, project_id: int) -> bool:
-    """Whether a worker must make another pass before the core project can go."""
-    from sqlalchemy import exists, or_
+async def project_purge_blocker(session: AsyncSession, project_id: int) -> str | None:
+    """Name one table with project-owned data that still needs a purge pass."""
+    from sqlalchemy import exists
 
-    models = (Conversation, ProjectCounter, ConnectCode, IdentityMemory)
-    return bool(await session.scalar(select(or_(*(exists().where(m.project_id == project_id) for m in models)))))
+    for model in (Conversation, ProjectCounter, ConnectCode, IdentityMemory):
+        if await session.scalar(select(exists().where(model.project_id == project_id))):
+            return f"conv.{model.__tablename__}"
+    return None
 
 
 async def lock_project(session: AsyncSession, project_id: int) -> list[int]:

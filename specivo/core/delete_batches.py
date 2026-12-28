@@ -11,6 +11,8 @@ from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -42,7 +44,7 @@ _FKS = text("""
     JOIN pg_class parent ON parent.oid = fk.confrelid
     JOIN pg_namespace n ON n.oid = parent.relnamespace AND n.oid = child.relnamespace
     WHERE fk.contype = 'f' AND fk.conparentid = 0 AND n.nspname = :schema
-      AND fk.confdeltype IN ('c', 'n')
+      AND fk.confdeltype IN ('a', 'r', 'c', 'n', 'd')
     ORDER BY child.relname, parent.relname, fk.conname
 """)
 
@@ -62,11 +64,20 @@ class Batch:
             f"SELECT r.tableoid, r.ctid FROM {table} AS r WHERE {self.predicate} "  # noqa: S608
             f"LIMIT :batch_size FOR UPDATE"
         )
-        match = "r.tableoid = picked.tableoid AND r.ctid = picked.ctid"
+        # The array lets Postgres fetch the chosen heap tuples directly. Keep
+        # tableoid in the join because two partitions can have the same ctid.
+        match = (
+            "r.ctid = ANY (ARRAY(SELECT ctid FROM picked)) AND r.tableoid = picked.tableoid AND r.ctid = picked.ctid"
+        )
         if self.clear:
             assignments = ", ".join(f"{_quote(name)} = NULL" for name in self.clear)
             return f"WITH picked AS ({picked}) UPDATE {table} AS r SET {assignments} FROM picked WHERE {match}"  # noqa: S608
         return f"WITH picked AS ({picked}) DELETE FROM {table} AS r USING picked WHERE {match}"  # noqa: S608
+
+    async def locked_ids(self, session: AsyncSession, project_id: int, batch_size: int) -> list[int]:
+        table = f"{_quote(self.schema)}.{_quote(self.table)}"
+        sql = f"SELECT r.id FROM {table} AS r WHERE {self.predicate} LIMIT :batch_size FOR UPDATE"  # noqa: S608
+        return list(await session.scalars(text(sql), {"project_id": project_id, "batch_size": batch_size}))
 
     async def execute(self, session: AsyncSession, project_id: int, batch_size: int) -> int:
         result = await session.execute(text(self.statement()), {"project_id": project_id, "batch_size": batch_size})
@@ -118,10 +129,21 @@ class Cascade:
             return f"r.{_quote(self.scope)} = :project_id"
         return " OR ".join(self._matches(fk) for fk in self.paths[table])
 
-    def _matches(self, fk: ForeignKey) -> str:
+    def _matches(self, fk: ForeignKey, parent_predicate: str | None = None) -> str:
+        if fk.parent == self.root and fk.referenced == (self.scope,):
+            return f"r.{_quote(fk.columns[0])} = :project_id"
         refs = ", ".join(f"r.{_quote(name)}" for name in fk.referenced)
         parent = f"{_quote(self.schema)}.{_quote(fk.parent)}"
-        return fk.matches(f"SELECT {refs} FROM {parent} AS r WHERE {self.predicate(fk.parent)}")  # noqa: S608
+        predicate = parent_predicate if parent_predicate is not None else self.predicate(fk.parent)
+        return fk.matches(f"SELECT {refs} FROM {parent} AS r WHERE {predicate}")  # noqa: S608
+
+    def _path_predicates(self, table: str) -> Iterator[str]:
+        if table == self.root:
+            yield self.predicate(table)
+            return
+        for fk in sorted(self.paths[table], key=lambda path: path.parent != self.root):
+            for predicate in self._path_predicates(fk.parent):
+                yield self._matches(fk, predicate)
 
     def cleanup(self, table: str) -> tuple[Batch, ...]:
         """Run reference updates before deleting the owning row so they are bounded too."""
@@ -131,10 +153,20 @@ class Cascade:
             if fk.action == "n" and fk.parent == table
         )
 
-    def delete(self, table: str) -> Batch:
-        conditions = [f"({self.predicate(table)})"]
+    def delete(self, table: str, *, handled_child: tuple[str, tuple[str, ...]] | None = None) -> Batch:
+        return self._delete_batch(table, self.predicate(table), handled_child)
+
+    def deletes(self, table: str) -> Iterator[Batch]:
+        """One indexed path at a time for tables where combining paths scans unrelated rows."""
+        for predicate in self._path_predicates(table):
+            yield self._delete_batch(table, predicate, None)
+
+    def _delete_batch(self, table: str, predicate: str, handled_child: tuple[str, tuple[str, ...]] | None) -> Batch:
+        conditions = [f"({predicate})"]
         conditions.extend(
-            self._no_dependent(fk) for fk in self.foreign_keys if fk.parent == table and fk.child != table
+            self._no_dependent(fk)
+            for fk in self.foreign_keys
+            if fk.parent == table and fk.child != table and (fk.child, fk.columns) != handled_child
         )
         return Batch(self.schema, table, " AND ".join(conditions))
 
@@ -145,16 +177,20 @@ class Cascade:
         )
         return f"NOT EXISTS (SELECT 1 FROM {table} AS child WHERE {matches})"  # noqa: S608
 
-    async def has_direct_dependents(self, session: AsyncSession, project_id: int) -> bool:
+    async def direct_dependent(self, session: AsyncSession, project_id: int) -> str | None:
         """Check again before a final delete in case a dependency appeared during the purge."""
         for fk in self.foreign_keys:
-            if fk.parent != self.root or fk.child == self.root:
+            if fk.parent != self.root:
                 continue
             table = f"{_quote(self.schema)}.{_quote(fk.child)}"
             sql = f"SELECT EXISTS (SELECT 1 FROM {table} AS r WHERE {self._matches(fk)})"  # noqa: S608
             if await session.scalar(text(sql), {"project_id": project_id}):
-                return True
-        return False
+                return f"{self.schema}.{fk.child}"
+        return None
+
+    def blocking_foreign_keys(self) -> tuple[ForeignKey, ...]:
+        """References that require an explicit policy before the owning rows are deleted."""
+        return tuple(fk for fk in self.foreign_keys if fk.action in {"a", "r", "d"} and fk.parent in self.paths)
 
     def self_cascades(self) -> tuple[ForeignKey, ...]:
         return tuple(

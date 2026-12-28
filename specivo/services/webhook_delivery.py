@@ -48,6 +48,7 @@ from specivo.core.constants import (
 )
 from specivo.core.net_safety import BlockedAddressError, Resolver, UnresolvableHostError, resolve_public_addresses
 from specivo.core.utils import utcnow
+from specivo.models.project import Project
 from specivo.models.webhook import DELIVERY_FAILED, DELIVERY_PENDING, DELIVERY_SUCCEEDED, Webhook, WebhookDelivery
 from specivo.schemas.webhook import WebhookEvent
 from specivo.services.batched_delete import delete_in_batches
@@ -212,7 +213,8 @@ async def deliver(
         return None
 
     result: _Attempt
-    if not webhook.is_active and row.event != WebhookEvent.PING:
+    deleting = await session.scalar(select(Project.deleting_at).where(Project.id == webhook.project_id))
+    if deleting is not None or (not webhook.is_active and row.event != WebhookEvent.PING):
         result = _Attempt(error="The webhook is disabled; not sent.")
     else:
         try:

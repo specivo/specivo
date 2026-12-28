@@ -141,9 +141,10 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   in the package (`chat_policy.py`), since a chat owns itself.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and
   conversation ids in core are plain columns. What a cascade would do is an explicit call in the same
-  transaction (`purge_project` with the project's delete, the member mirror with every roster change, and
-  `forget_statements` from the delete listeners of users, API keys, agent sessions and external
-  participants in `specivo/services/conversation_references.py`). Readers treat an id that names no row as
+  transaction (the member mirror with every roster change, and `forget_statements` from the
+  delete listeners in `specivo/services/conversation_references.py`). Project deletion first hides
+  the project, then a background worker removes core and conversation data in bounded transactions.
+  Each batch that deletes issues also clears their soft references. Readers treat an id that names no row as
   deleted. The nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone)
   and clears the ids of deleted rows a raw SQL delete left, and repairs drifted meeting access, as audit
   events.

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
+from datetime import date
 from uuid import uuid4
 
 import pytest
@@ -11,17 +13,26 @@ from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
+from specivo.core.exceptions import NotFoundError
+from specivo.core.utils import utcnow
+from specivo.mcp.tools.wiki import _read_wiki
+from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.inbound_mail import InboundMessage
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
+from specivo.models.repository import RepositoryIntegration
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.models.webhook import Webhook
 from specivo.schemas.project import ProjectCreate
 from specivo.services import project_purge
+from specivo.services.ai_spend_report_service import AiSpendReportService, ReportFilters
+from specivo.services.ai_usage_service import AiUsageService
 from specivo.services.project_service import ProjectService
+from specivo.services.wiki_service import WikiService
 from specivo.testing.factories.issue import IssueFactory
 from specivo.testing.factories.project import ProjectFactory
 from specivo.testing.factories.user import TEST_PASSWORD, UserFactory
@@ -29,6 +40,7 @@ from tests.integration.no_ai_guard import (
     AiCallGuard,
     fail_on_ai_call,  # noqa: F401
 )
+from tests.integration.project_purge_helpers import wait_on_lock
 
 pytestmark = pytest.mark.integration
 
@@ -49,6 +61,9 @@ async def test_schema_projects_and_conversations_have_a_batch_for_each_cascading
     core = await project_purge.core_plan(db_session)
     assert set(core.order) == set(await db_session.scalars(_CASCADE, {"root": "public.projects"}))
     assert [(fk.child, fk.columns) for fk in core.self_cascades()] == [("issues", ("root_id",))]
+    assert [(fk.child, fk.parent, fk.columns) for fk in core.blocking_foreign_keys()] == [
+        ("projects", "projects", ("parent_id",))
+    ]
 
     conv = await conversations.project_purge_batches(db_session)
     cascade = set(await db_session.scalars(_CASCADE, {"root": "conv.conversations"}))
@@ -92,12 +107,102 @@ async def test_hidden_and_key_reserved_until_purge(
     assert (await admin_client.post("/api/v1/projects/", json=data)).status_code == 409
 
 
+async def test_request_disables_repository_and_webhook_deliveries(
+    admin_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    target = ProjectFactory.build()
+    neighbour = ProjectFactory.build()
+    db_session.add_all((target, neighbour))
+    await db_session.flush()
+    integrations = [
+        RepositoryIntegration(
+            project_id=p.id,
+            provider="github",
+            repo_full_name="demo/operations",
+            repo_url="https://forge.example/demo/operations",
+            secret_encrypted="unused",
+        )
+        for p in (target, neighbour)
+    ]
+    hooks = [Webhook(project_id=p.id, url="https://hooks.example/events", secret="unused") for p in (target, neighbour)]
+    db_session.add_all([*integrations, *hooks])
+    await db_session.commit()
+
+    assert (await admin_client.delete(f"/api/v1/projects/{target.key}/")).status_code == 204
+
+    for pending, untouched in (integrations, hooks):
+        await db_session.refresh(pending)
+        await db_session.refresh(untouched)
+        assert not pending.is_active
+        assert untouched.is_active
+
+
+async def test_usage_without_an_issue_disappears_from_cross_project_reads(
+    admin_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    reader = UserFactory.build()
+    author = UserFactory.build()
+    target = ProjectFactory.build()
+    db_session.add_all((reader, author, target))
+    await db_session.flush()
+    role = Role(name="Purge usage reader", permissions=["view_ai_usage"], builtin=0, ai_usage_visibility="all")
+    member = Member(project_id=target.id, user_id=reader.id)
+    db_session.add_all((role, member))
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=member.id, role_id=role.id))
+    day = utcnow().date()
+    entries = [
+        AiUsageEntry(
+            user_id=owner.id,
+            reporter_user_id=owner.id,
+            project_id=project_id,
+            tool_slug="codex",
+            provider="testlab",
+            model="demo",
+            usage_date=day,
+            priced_at=utcnow(),
+            input=23,
+            source="manual",
+            attribution_method="explicit",
+        )
+        for owner, project_id in ((reader, target.id), (author, target.id), (reader, None))
+    ]
+    db_session.add_all(entries)
+    await db_session.commit()
+    assert await _usage_counts(db_session, reader, admin_client.state.user, day) == (3, 3, 3)
+
+    await project_purge.request_purge(db_session, target, admin_client.state.user, None)
+    await db_session.commit()
+
+    assert await _usage_counts(db_session, reader, admin_client.state.user, day) == (1, 1, 1)
+    assert await db_session.scalar(select(AiUsageEntry.id).where(AiUsageEntry.id == entries[0].id)) == entries[0].id
+
+
+async def _usage_counts(session: AsyncSession, reader: User, admin: User, day: date) -> tuple[int, int, int]:
+    usage = AiUsageService()
+    _, person_count = await usage.list_entries(session, reader, provider="testlab", date_from=day, date_to=day)
+    _, admin_count = await usage.list_entries(session, admin, provider="testlab", date_from=day, date_to=day)
+    report = await AiSpendReportService().report(
+        session,
+        admin,
+        project=None,
+        date_from=day,
+        date_to=day,
+        filters=ReportFilters(provider="testlab"),
+        include_seat_cost=False,
+        with_agent_time=False,
+    )
+    return person_count, admin_count, report.totals.entries
+
+
 async def _reader_token(client: AsyncClient, session: AsyncSession, project_id: int | None, name: str) -> str:
     user = UserFactory.build(login=f"purge_reader_{name}")
     session.add(user)
     await session.flush()
     if project_id is not None:
-        role = Role(name=f"Purge reader {name}", permissions=["view_issues"], builtin=0)
+        role = Role(name=f"Purge reader {name}", permissions=["view_issues", "view_wiki"], builtin=0)
         member = Member(project_id=project_id, user_id=user.id)
         session.add_all((role, member))
         await session.flush()
@@ -128,6 +233,10 @@ async def test_hidden_from_readers_and_keyword_search_before_worker_runs(
         subject=subject,
     )
     db_session.add_all((other, issue))
+    page, _ = await WikiService().create_page(
+        db_session, target_id, "Lighthouse procedure", "Procedure for the watch", admin_client.state.user
+    )
+    wiki_url = f"/api/v1/projects/{data['key']}/wiki/{page.slug}/"
     await db_session.commit()
     tokens = [
         await _reader_token(admin_client, db_session, target_id, "member"),
@@ -139,11 +248,17 @@ async def test_hidden_from_readers_and_keyword_search_before_worker_runs(
     params = {"q": issue.display_key, "mode": "keyword"}
     before = await admin_client.get("/api/v1/search/", params=params)
     assert subject in before.text
+    assert (await admin_client.get(wiki_url)).status_code == 200
+    assert page.title in await _read_wiki(db_session, admin_client.state.user, data["key"], page.slug)
     assert (await admin_client.delete(url)).status_code == 204
 
+    async with AsyncSession(await db_session.connection()) as mcp_session:
+        with pytest.raises(NotFoundError):
+            await _read_wiki(mcp_session, admin_client.state.user, data["key"], page.slug)
     for token in tokens:
         headers = {"Authorization": f"Bearer {token}"}
         assert (await admin_client.get(url, headers=headers)).status_code == 404
+        assert (await admin_client.get(wiki_url, headers=headers)).status_code == 404
         assert (await admin_client.get(f"/api/v1/issues/{issue.display_key}/", headers=headers)).status_code == 404
         search = await admin_client.get("/api/v1/search/", params=params, headers=headers)
         assert search.status_code == 200
@@ -203,11 +318,23 @@ async def _children(session: AsyncSession, project: Project) -> tuple[int, int, 
     )
 
 
+async def _cascade_counts(session: AsyncSession, project_id: int) -> dict[str, int]:
+    plan = await project_purge.core_plan(session)
+    return {
+        table: int(
+            await session.scalar(
+                text(f'SELECT count(*) FROM "{table}" AS r WHERE {plan.predicate(table)}'), {"project_id": project_id}
+            )
+            or 0
+        )
+        for table in plan.order
+    }
+
+
 async def test_purge_commits_batches_and_resumes_after_interruption(
     db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
-    monkeypatch.setattr(project_purge, "get_session_factory", lambda: factory)
     monkeypatch.setattr(project_purge, "publish", lambda _: None)
     target = neighbour = actor = None
     mail_id = None
@@ -217,6 +344,8 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
     def record(_conn, cursor, statement, _params, _context, _executemany):
         if statement.startswith("WITH picked AS") and " DELETE FROM " in statement:
             writes[statement.split(" DELETE FROM ")[1].split(" AS r")[0]] += max(cursor.rowcount, 0)
+            transactions[-1] += max(cursor.rowcount, 0)
+        elif statement.startswith("DELETE FROM issues "):
             transactions[-1] += max(cursor.rowcount, 0)
 
     def start(_conn):
@@ -248,6 +377,7 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
             session.add_all((mail, link))
             await session.flush()
             mail_id, link_id = mail.id, link.id
+            neighbour_counts = await _cascade_counts(session, neighbour.id)
         async with factory.begin() as session:
             project = await session.get_one(Project, target.id)
             await project_purge.request_purge(session, project, actor, None)
@@ -255,18 +385,18 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
         event.listen(db_engine.sync_engine, "after_cursor_execute", record)
         monkeypatch.setattr(project_purge, "soft_limit_reached", stopped)
 
-        await project_purge.ProjectPurger(target.id, project_purge.BATCH_SIZE).run()
+        await project_purge.ProjectPurger(factory, target.id, project_purge.BATCH_SIZE).run()
         async with factory() as session:
             assert await _children(session, target) == (20000, 20000, 18000)
             assert await _children(session, neighbour) == (3, 3, 3)
 
         monkeypatch.setattr(project_purge, "soft_limit_reached", lambda: False)
-        await project_purge.ProjectPurger(target.id, project_purge.BATCH_SIZE).run()
-        await project_purge.ProjectPurger(target.id, project_purge.BATCH_SIZE).run()
+        await project_purge.ProjectPurger(factory, target.id, project_purge.BATCH_SIZE).run()
+        await project_purge.ProjectPurger(factory, target.id, project_purge.BATCH_SIZE).run()
         async with factory() as session:
             assert await session.get(Project, target.id) is None
             assert await _children(session, target) == (0, 0, 0)
-            assert await _children(session, neighbour) == (3, 3, 3)
+            assert await _cascade_counts(session, neighbour.id) == neighbour_counts
             assert await session.get(MirroredIssue, link_id) is None
             mail = await session.get_one(InboundMessage, mail_id)
             assert mail.project_id is None and mail.issue_id is None
@@ -294,6 +424,84 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
                 await session.execute(delete(InboundMessage).where(InboundMessage.id == mail_id))
             for project in (target, neighbour):
                 if project is not None and (row := await session.get(Project, project.id)) is not None:
-                    await ProjectService().delete(session, row)
+                    await session.delete(row)
             if actor is not None:
                 await session.execute(delete(User).where(User.id == actor.id))
+
+
+@pytest.mark.serial
+async def test_reparent_waits_and_refuses_a_project_now_deleting(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    parent = ProjectFactory.build()
+    child = ProjectFactory.build()
+    actor = UserFactory.build(is_admin=True)
+    async with factory.begin() as setup:
+        setup.add_all((parent, child, actor))
+    try:
+        async with factory() as deleting, factory() as moving:
+            pid = await moving.scalar(text("SELECT pg_backend_pid()"))
+            assert pid is not None
+            source = await moving.get_one(Project, child.id)
+            await project_purge.request_purge(deleting, parent, actor, None)
+            move = asyncio.create_task(ProjectService()._reparent(moving, source, parent.id))
+            try:
+                await wait_on_lock(db_engine, pid)
+                await deleting.commit()
+                with pytest.raises(NotFoundError):
+                    await asyncio.wait_for(move, timeout=5)
+            finally:
+                if not move.done():
+                    move.cancel()
+                    await asyncio.gather(move, return_exceptions=True)
+        await project_purge.purge(db_engine, parent.id)
+        async with factory() as check:
+            assert await check.get(Project, parent.id) is None
+            assert (await check.get_one(Project, child.id)).parent_id is None
+    finally:
+        async with factory.begin() as cleanup:
+            await cleanup.execute(delete(Project).where(Project.id.in_([child.id, parent.id])))
+            await cleanup.execute(delete(User).where(User.id == actor.id))
+
+
+@pytest.mark.serial
+async def test_only_one_worker_attempts_purge_and_errors_are_recorded(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    target = ProjectFactory.build()
+    target.deleting_at = utcnow()
+    async with factory.begin() as setup:
+        setup.add(target)
+
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def failing_run(_self: project_purge.ProjectPurger) -> None:
+        entered.set()
+        await finish.wait()
+        raise RuntimeError("Private row content")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(project_purge.ProjectPurger, "run", failing_run)
+            first = asyncio.create_task(project_purge.purge(db_engine, target.id))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                await asyncio.wait_for(project_purge.purge(db_engine, target.id), timeout=5)
+            finally:
+                finish.set()
+                with pytest.raises(RuntimeError, match="Private row content"):
+                    await asyncio.wait_for(first, timeout=5)
+        async with factory() as check:
+            project = await check.get_one(Project, target.id)
+            assert project.purge_attempts == 1
+            assert project.purge_attempted_at is not None
+            assert project.purge_last_error == "RuntimeError"
+        await project_purge.purge(db_engine, target.id)
+        async with factory() as check:
+            assert await check.get(Project, target.id) is None
+    finally:
+        async with factory.begin() as cleanup:
+            await cleanup.execute(delete(Project).where(Project.id == target.id))
