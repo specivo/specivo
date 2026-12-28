@@ -9,6 +9,7 @@ from specivo.conversations.models.conversation import (
 )
 from specivo.conversations.models.erasure import ErasureBlock, ErasureConversation, ErasureRequest
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
+from specivo.conversations.models.history_import import HistoryImport, HistoryImportFile
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
 from specivo.conversations.models.message import PassageAttachment, PassageReaction
 from specivo.conversations.models.notice import NoticeText
@@ -33,6 +34,8 @@ __all__ = [
     "ErasureRequest",
     "Excerpt",
     "ExcerptPart",
+    "HistoryImport",
+    "HistoryImportFile",
     "IdentityMemory",
     "IngestBatch",
     "LinkCode",

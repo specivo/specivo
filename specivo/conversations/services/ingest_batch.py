@@ -68,6 +68,7 @@ class Key:
     number: int | None
     version: int
     state: str
+    imported: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +127,8 @@ class Known(NamedTuple):
     retired: dict[str, Retired]
     threads: dict[str, int]
     seen: dict[str, Seen]
+    #: How many messages were changed, removed and deleted.
+    done: tuple[int, int, int]
 
 
 @dataclass(slots=True)
@@ -157,6 +160,10 @@ class Batch:
     unrecorded: dict[str, str]
     #: The threads the batch names, by their id at the source.
     threads: dict[str, int]
+    #: Read from an export file, which only adds messages (``ingest.store_history``).
+    imported: bool = False
+    #: For an import: since when an account that was not recorded once is recorded again.
+    recorded_since: dict[str, datetime] = field(default_factory=dict)
     #: The accounts that did something in the batch.
     seen: dict[str, Seen] = field(default_factory=dict)
     stored: list[IngestedMessage] = field(default_factory=list)
@@ -164,6 +171,8 @@ class Batch:
     #: Those of ``updated`` whose words, sender or thread changed, and those hidden because the source deleted them.
     changed: list[IngestedMessage] = field(default_factory=list)
     removed: list[IngestedMessage] = field(default_factory=list)
+    #: The numbers of the messages only a file had brought, which the source has now sent too.
+    claimed: list[int] = field(default_factory=list)
     reactions: list[Reaction] = field(default_factory=list)
     #: The numbers of the messages deleted at the source.
     deleted: list[int] = field(default_factory=list)
@@ -180,10 +189,12 @@ class Batch:
 
     def known(self) -> Known:
         """A copy of what an event may add before it fails."""
-        return Known(dict(self.speakers), dict(self.retired), dict(self.threads), dict(self.seen))
+        done = len(self.changed), len(self.removed), len(self.deleted)
+        return Known(dict(self.speakers), dict(self.retired), dict(self.threads), dict(self.seen), done)
 
     def restore(self, known: Known) -> None:
-        self.speakers, self.retired, self.threads, self.seen = known
+        self.speakers, self.retired, self.threads, self.seen, (changed, removed, deleted) = known
+        del self.changed[changed:], self.removed[removed:], self.deleted[deleted:]
 
 
 def dropped(out: EventOut, reason: str) -> EventOut:
@@ -209,13 +220,18 @@ async def known_keys(session: AsyncSession, conversation_id: int, events: Sequen
     """The stored messages among *events*."""
     rows = await session.execute(
         select(
-            MessageKey.external_id, MessageKey.passage_id, MessageKey.number, MessageKey.version, MessageKey.state
+            MessageKey.external_id,
+            MessageKey.passage_id,
+            MessageKey.number,
+            MessageKey.version,
+            MessageKey.state,
+            MessageKey.imported,
         ).where(
             MessageKey.conversation_id == conversation_id,
             MessageKey.external_id.in_({e.external_id for e in events if not isinstance(e, MemberEvent | NoticeEvent)}),
         )
     )
-    return {r.external_id: Key(r.passage_id, r.number, r.version, r.state) for r in rows}
+    return {r.external_id: Key(r.passage_id, r.number, r.version, r.state, r.imported) for r in rows}
 
 
 async def add_key(batch: Batch, external_id: str, key: Key) -> None:
@@ -233,6 +249,7 @@ async def add_key(batch: Batch, external_id: str, key: Key) -> None:
             number=key.number,
             version=key.version,
             state=key.state,
+            imported=key.imported,
         )
     )
 

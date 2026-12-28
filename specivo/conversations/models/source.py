@@ -10,9 +10,10 @@
     source's default), who made it, when it expires, when it was used and for
     which conversation.
 ``ingest_batches``
-    One row per accepted call: the conversation, the API key, the agent
+    One row per accepted call, or per batch of an import: the conversation, the API key, the agent
     session, the person acted for or ``autonomous``, the mode, and how many
-    events ended how. A passage names the batch that stored it. Partitioned
+    events ended how; for a batch from an export file (``origin`` ``import``)
+    also who imported it. A passage names the batch that stored it. Partitioned
     by month of ``received_at`` (:mod:`~specivo.conversations.services.partitions`).
     A record of the past, like an audit row: its core ids stay when the key
     or the person is deleted.
@@ -52,6 +53,11 @@ SOURCE_STATUSES: tuple[str, ...] = (SOURCE_ACTIVE, SOURCE_PAUSED)
 MODE_LIVE = "live"
 MODE_BACKFILL = "backfill"
 INGEST_MODES: tuple[str, ...] = (MODE_LIVE, MODE_BACKFILL)
+
+ORIGIN_SOURCE = "source"
+#: Somebody read the messages from an export file (``history_import``).
+ORIGIN_IMPORT = "import"
+BATCH_ORIGINS: tuple[str, ...] = (ORIGIN_SOURCE, ORIGIN_IMPORT)
 
 
 class Source(Base, TimestampMixin, LockVersionMixin):
@@ -122,6 +128,7 @@ class IngestBatch(Base):
     __tablename__ = "ingest_batches"
     __table_args__ = (
         CheckConstraint(in_list("mode", INGEST_MODES), name="ck_ingest_batches_mode"),
+        CheckConstraint(in_list("origin", BATCH_ORIGINS), name="ck_ingest_batches_origin"),
         Index("ix_ingest_batches_conversation_received", "conversation_id", "received_at"),
         {"schema": SCHEMA, "postgresql_partition_by": "RANGE (received_at)"},
     )
@@ -132,6 +139,11 @@ class IngestBatch(Base):
         BigInteger, ForeignKey(f"{SCHEMA}.conversations.id", ondelete="CASCADE"), nullable=False
     )
     mode: Mapped[str] = mapped_column(String(8), nullable=False)
+    origin: Mapped[str] = mapped_column(
+        String(8), nullable=False, default=ORIGIN_SOURCE, server_default=text(f"'{ORIGIN_SOURCE}'")
+    )
+    #: Who imported the file; a source sends as its own account.
+    imported_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     api_key_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     agent_session_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     on_behalf_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

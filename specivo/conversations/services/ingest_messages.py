@@ -7,6 +7,13 @@ new text, the source's version and the account that sent it; a change of the
 attachments is only noted there (``details.attachments``), not kept. Another
 sender gives a ``change_speaker`` row.
 
+An export file edits nothing. A message known only from a file is what
+somebody brought, so the first word of the source about it counts, whatever
+the versions say (:func:`_claim`): it updates the message, or, when the
+sender or the time is another, it is another message, and the one from the
+file goes. Without that, a file could keep messages from being recorded that
+nobody has written yet. What somebody deleted or hid here stays so.
+
 A message with a redaction, of a span or of all of it, takes no edit: it
 could bring the hidden words back. It is ``dropped``, and audited.
 """
@@ -21,12 +28,15 @@ from sqlalchemy import update
 
 from specivo.conversations.ids import id_lower_bound, timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import MessageKey
-from specivo.conversations.models.passage import STATE_LIVE, Passage
+from specivo.conversations.models.passage import STATE_DELETED, STATE_LIVE, Passage, Speaker
 from specivo.conversations.schemas.ingest import EventOut, MessageEvent
 from specivo.conversations.services import (
+    chat_notice,
     chat_text,
     conversation_service,
+    ingest_changes,
     message_attachments,
+    message_deletion,
     passage_hooks,
     passage_revisions,
 )
@@ -52,6 +62,8 @@ from specivo.conversations.services.ingest_hooks import IngestedMessage
 
 #: How much earlier than the message it answers an answer may claim to be.
 REPLY_SKEW = timedelta(days=1)
+#: A file has whole seconds.
+_SAME_TIME = timedelta(seconds=1)
 
 
 async def store(batch: Batch, out: EventOut, event: MessageEvent) -> EventOut:
@@ -61,23 +73,90 @@ async def store(batch: Batch, out: EventOut, event: MessageEvent) -> EventOut:
     if key is None:
         return await _new(batch, out, event)
     out.number = key.number
+    if key.imported and not batch.imported:
+        return await _claim(batch, out, event, key)
     if key.state != STATE_LIVE:
         return dropped(out, REASON_DELETED)
+    if batch.imported:  # the chat's own account of a message counts, not a file's
+        out.result = DUPLICATE
+        return out
     if event.version <= key.version:
         out.result = DUPLICATE if event.version == key.version else STALE
         return out
     return await _update(batch, out, event, key)
 
 
-async def _new(batch: Batch, out: EventOut, event: MessageEvent) -> EventOut:
+async def _claim(batch: Batch, out: EventOut, event: MessageEvent, key: Key) -> EventOut:
+    """The source's first word about a message that a file brought; see the module docstring."""
+    if key.state != STATE_LIVE:
+        await set_key(batch, event.external_id, imported=False)
+        batch.keys[event.external_id] = replace(key, imported=False)
+        return dropped(out, REASON_DELETED)
+    if key.number in batch.redacted:
+        return await _update(batch, out, event, key)  # which it does not take
+    passage = await passage_of(batch, key)
+    if await _is_same(batch, key, passage, event):
+        out = await _update(batch, out, event, key)
+        if passage is not None:
+            batch.claimed.append(passage.number)
+        return out
+    if passage is not None:
+        await _set_aside(batch, passage, event)
+    if chat_notice.is_untold(batch, event.occurred_at):
+        await message_deletion.close_key(batch.session, batch.conversation, event.external_id)
+        await set_key(batch, event.external_id, imported=False)
+        batch.keys[event.external_id] = replace(key, state=STATE_DELETED, imported=False)
+        return dropped(out, chat_notice.REASON_BEFORE_NOTICE)
+    return await _new(batch, out, event, replaces=True)
+
+
+async def _is_same(batch: Batch, key: Key, passage: Passage | None, event: MessageEvent) -> bool:
+    """Whether the message from the file has the time and the sender of *event*, as far as both are known."""
+    if passage is None:  # its month is gone, but the key knows the time
+        return key.passage_id is None or abs(timestamp_of(key.passage_id) - event.occurred_at) < _SAME_TIME
+    if abs(passage.occurred_at - event.occurred_at) >= _SAME_TIME:
+        return False
+    speaker = await batch.session.get(Speaker, passage.speaker_id) if passage.speaker_id is not None else None
+    if event.sender is None or speaker is None or speaker.external_user_id is None:
+        return True
+    return event.sender.external_user_id == speaker.external_user_id
+
+
+async def _set_aside(batch: Batch, passage: Passage, event: MessageEvent) -> None:
+    """Take out the message from the file. It keeps a closed key of its own, and its answers go to the real one."""
+    chat = batch.conversation
+    await ingest_changes.take_out(batch, passage)
+    passage.external_id = f"file:{passage.number}"
+    await batch.session.flush()
+    await add_key(batch, passage.external_id, Key(passage.id, passage.number, 0, STATE_DELETED))
+    since = min(passage.occurred_at, event.occurred_at) - REPLY_SKEW
+    await batch.session.execute(
+        update(Passage)
+        .where(
+            Passage.kind == chat.kind,
+            Passage.id >= id_lower_bound(since),
+            Passage.conversation_id == chat.id,
+            Passage.reply_to_external_id == event.external_id,
+        )
+        .values(reply_to_number=None, updated_at=Passage.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def _new(batch: Batch, out: EventOut, event: MessageEvent, *, replaces: bool = False) -> EventOut:
+    """Store the message; *replaces*: its id is known, of a message that was taken out."""
     session, chat = batch.session, batch.conversation
     number = await conversation_service.take_numbers(session, chat, 1)
     speaker_id = await _speaker(batch, event)
     thread_id = await thread_of(batch, event.thread)
     text, truncated = chat_text.clean_and_cut(event.text)
     passage_id = uuid7_at(event.occurred_at)
-    key = Key(passage_id, number, event.version, STATE_LIVE)
-    await add_key(batch, event.external_id, key)
+    key = Key(passage_id, number, event.version, STATE_LIVE, batch.imported)
+    if replaces:
+        values = {"passage_id": passage_id, "number": number, "version": event.version, "state": STATE_LIVE}
+        await set_key(batch, event.external_id, **values, imported=False)
+    else:
+        await add_key(batch, event.external_id, key)
     passage = Passage(
         id=passage_id,
         kind=chat.kind,
@@ -127,7 +206,7 @@ async def _update(batch: Batch, out: EventOut, event: MessageEvent, key: Key) ->
     if passage.reply_to_external_id != event.reply_to_external_id:
         passage.reply_to_external_id, passage.reply_to_number = event.reply_to_external_id, None
     await session.flush()
-    await set_key(batch, event.external_id, version=event.version)
+    await set_key(batch, event.external_id, version=event.version, imported=False)
     reworded = passage.text != old_text or files_changed
     if reworded:
         await _record_edit(batch, passage, old_text, files_changed=files_changed)
@@ -135,7 +214,7 @@ async def _update(batch: Batch, out: EventOut, event: MessageEvent, key: Key) ->
         batch.changed.append(IngestedMessage.of(passage))
     if passage.speaker_id != old_speaker_id:
         await _record_sender(batch, passage, old_speaker_id)
-    batch.keys[event.external_id] = replace(key, version=event.version)
+    batch.keys[event.external_id] = replace(key, version=event.version, imported=False)
     batch.updated.append(IngestedMessage.of(passage))
     if event.reply_to_external_id is not None:
         batch.reply_ids.add(event.reply_to_external_id)

@@ -17,7 +17,7 @@ from dataclasses import replace
 
 from sqlalchemy import or_, update
 
-from specivo.conversations.models.passage import STATE_DELETED, STATE_LIVE, Speaker
+from specivo.conversations.models.passage import STATE_DELETED, STATE_LIVE, Passage, Speaker
 from specivo.conversations.policy import policy_for
 from specivo.conversations.schemas.ingest import DeleteEvent, EventOut, MemberEvent, ReactionEvent
 from specivo.conversations.services import message_deletion, message_reactions
@@ -35,6 +35,7 @@ from specivo.conversations.services.ingest_batch import (
     add_key,
     dropped,
     passage_of,
+    set_key,
     speaker_of,
 )
 from specivo.conversations.services.ingest_hooks import IngestedMessage
@@ -51,13 +52,26 @@ async def delete(batch: Batch, out: EventOut, event: DeleteEvent) -> EventOut:
         out.result = STORED
         return out
     out.number = key.number
+    if key.imported:  # the source knows the message, so it is the one the file had
+        await set_key(batch, event.external_id, imported=False)
+        key = batch.keys[event.external_id] = replace(key, imported=False)
     if key.state != STATE_LIVE:
         out.result = DUPLICATE
         return out
     passage = await passage_of(batch, key)
     if passage is None:
         await message_deletion.close_key(session, chat, event.external_id)
-    elif message_deletion.at_source(chat, settings_of(batch.source).on_source_delete) == message_deletion.HIDE:
+    else:
+        await take_out(batch, passage)
+    batch.keys[event.external_id] = replace(key, state=STATE_DELETED)
+    out.result = UPDATED
+    return out
+
+
+async def take_out(batch: Batch, passage: Passage) -> None:
+    """Purge or hide a message because of what the source said, as the source's setting and a legal hold want it."""
+    session, chat = batch.session, batch.conversation
+    if message_deletion.at_source(chat, settings_of(batch.source).on_source_delete) == message_deletion.HIDE:
         owner = await policy_for(chat.kind).owner(session, chat)
         await message_deletion.hide(session, chat, owner, passage, batch.actor)
         batch.changed.append(IngestedMessage.of(passage))
@@ -66,9 +80,6 @@ async def delete(batch: Batch, out: EventOut, event: DeleteEvent) -> EventOut:
         await message_deletion.purge(session, chat, passage, batch.actor, message_deletion.BY_SOURCE)
         batch.removed.append(IngestedMessage.of(passage))
         batch.deleted.append(passage.number)
-    batch.keys[event.external_id] = replace(key, state=STATE_DELETED)
-    out.result = UPDATED
-    return out
 
 
 async def react(batch: Batch, out: EventOut, event: ReactionEvent) -> EventOut:

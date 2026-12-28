@@ -9,7 +9,9 @@ mapped later changes no request there is.
 
 - Messages of bots, system messages and deleted ones are left out.
 - ``backfill`` brings old history: a message that would be overdue by now
-  neither opens nor extends a request.
+  neither opens nor extends a request. An export file opens and answers
+  none, whatever its times say: whoever brings it can have written it. A
+  message counts once its source has sent it too.
 - A project that wants requests marked by hand gets none here; those marked
   are still extended and answered.
 - A deleted message leaves its request. When it was the last one, the request
@@ -54,10 +56,11 @@ async def rules_of(session: AsyncSession, project_id: int) -> RequestRules:
 async def follow_batch(batch: Batch, mode: str) -> bool:
     """Requests after a batch; whether any changed."""
     session, chat = batch.session, batch.conversation
-    if not (batch.stored or batch.reactions or batch.deleted):
+    if not (batch.stored or batch.claimed or batch.reactions or batch.deleted):
         return False
+    said_now = [*(m.number for m in batch.stored), *batch.claimed]
     rules = await rules_of(session, chat.project_id)
-    changed = await _follow_messages(session, chat, [m.number for m in batch.stored], rules, mode)
+    changed = await _follow_messages(session, chat, said_now, rules, mode)
     if rules.reaction_answers and batch.reactions:
         changed = await _follow_reactions(session, chat, batch.reactions, rules) or changed
     return await follow_deleted(session, chat, batch.deleted) or changed

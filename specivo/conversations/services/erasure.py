@@ -23,14 +23,17 @@ one somebody gave to another speaker (``given_away``): that is how a wrong
 speaker is corrected, so the words are taken for the other one's.
 
 Locks, in this order: a meeting, its conversation, the request's row for it.
-:func:`confirm` and :func:`finish` lock the sources first, against ingest.
+:func:`confirm` and :func:`finish` lock the sources first, against ingest and
+imports of older history. An import that is open then may hold the person's
+messages in its file, so it ends there and the file goes
+(:func:`~specivo.conversations.services.history_import_rows.cancel`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, delete, exists, func, or_, select, update
@@ -63,6 +66,7 @@ from specivo.conversations.policy import policy_for
 from specivo.conversations.services import (
     erasure_blocks,
     erasure_subject,
+    history_import_rows,
     passage_hooks,
     purge,
     request_tracking,
@@ -156,6 +160,7 @@ async def confirm(
     if held:
         return held
     await _block(session, request, subject)
+    await _end_imports(session, subject, chats)
     await _add_parts(session, request, chats)
     left = await erasure_subject.connected(session, subject)
     request.counts = {
@@ -186,6 +191,21 @@ async def _lock_sources(session: AsyncSession, subject: Subject) -> None:
         .order_by(Source.id)
         .with_for_update(key_share=True)
     )
+
+
+async def _end_imports(session: AsyncSession, subject: Subject, chats: Sequence[Conversation]) -> None:
+    """No file read before now is imported any more. The sources and *chats* are locked."""
+    sources = {account.source_id for account in subject.accounts}
+    await history_import_rows.cancel(session, sources, [chat.id for chat in chats])
+
+
+async def finished_since(session: AsyncSession, moment: datetime) -> bool:
+    """Whether an erasure ended after *moment*: what somebody read before may hold the person, unblocked by now.
+
+    A minute more, for the clocks of two hosts and the time from ``finished_at`` to the commit.
+    """
+    since = moment - timedelta(minutes=1)
+    return bool(await session.scalar(select(exists().where(ErasureRequest.finished_at >= since))))
 
 
 async def _block(session: AsyncSession, request: ErasureRequest, subject: Subject) -> None:
@@ -474,6 +494,7 @@ async def finish(session: AsyncSession, request: ErasureRequest, listed: Collect
     held = [chat for chat in chats if chat.legal_hold]
     if held:
         return held
+    await _end_imports(session, subject, chats)
     if chats:
         await _add_parts(session, request, chats)
         return []
@@ -558,6 +579,7 @@ async def forget_unseen_accounts(session: AsyncSession, before: datetime, source
             ChatIdentity.source_id == source_id,
             ChatIdentity.user_id.is_(None),
             ChatIdentity.do_not_record.is_(False),
+            ChatIdentity.recorded_since.is_(None),  # an import must still know it
             ChatIdentity.last_seen_at < before,
             ~named,
             ~asked,

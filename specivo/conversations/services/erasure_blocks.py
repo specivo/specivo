@@ -1,7 +1,9 @@
 """The accounts whose events are not stored: those who asked for it, and those whose data was erased.
 
 - ``identities.do_not_record``: set by an administrator, or by the person
-  through the bot (:func:`set_by_bot`). What was stored before stays.
+  through the bot (:func:`set_by_bot`). What was stored before stays. Once
+  they are recorded again, an import of older history leaves out what they
+  wrote before that (:func:`recorded_since`).
 - ``conv.erasure_blocks``: accounts of an erased person, by a keyed hash of
   the source and the account's id, since the id itself is erased. They hold
   while the erasure runs, and for good (``kept``) when the request says so or
@@ -22,6 +24,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Collection
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import exists, select
@@ -66,6 +69,18 @@ async def unrecorded(session: AsyncSession, source_id: int, accounts: Collection
     keys = {account_key(source_id, account): account for account in accounts}
     blocked = await session.scalars(select(ErasureBlock.key_hash).where(values_in(ErasureBlock.key_hash, keys)))
     return found | {keys[key]: REASON_ERASED for key in blocked.all()}
+
+
+async def recorded_since(session: AsyncSession, source_id: int, accounts: Collection[str]) -> dict[str, datetime]:
+    """Of those *accounts* that were not recorded once: since when they are recorded again."""
+    rows = await session.execute(
+        select(ChatIdentity.external_user_id, ChatIdentity.recorded_since).where(
+            ChatIdentity.source_id == source_id,
+            ChatIdentity.recorded_since.is_not(None),
+            values_in(ChatIdentity.external_user_id, accounts),
+        )
+    )
+    return {account: since for account, since in rows.tuples() if since is not None}
 
 
 async def is_blocked(session: AsyncSession, source_id: int, external_user_id: str) -> bool:
@@ -115,6 +130,8 @@ async def set_preference(session: AsyncSession, identity: ChatIdentity, value: b
     if identity.do_not_record == value:
         return
     identity.do_not_record = value
+    if not value:
+        identity.recorded_since = datetime.now(UTC)
     await session.flush()
     await _audit(session, identity.source_id, actor, {"identity_id": identity.id, "do_not_record": value, "by": by})
 

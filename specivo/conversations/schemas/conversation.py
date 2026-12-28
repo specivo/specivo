@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from specivo.conversations.schemas.history_import import HistoryImportOut
 from specivo.conversations.schemas.notice import ChatNoticeOut
 from specivo.conversations.schemas.people import ClientRefOut, ParticipantUserOut
 from specivo.core.constants import CONVERSATION_RETENTION_MAX_DAYS
@@ -137,6 +138,9 @@ class ConversationListItem(BaseModel):
 class ConversationOut(ConversationListItem):
     conversation_retention_days: int | None = Field(description="Days this chat keeps its messages; null: no own days")
     legal_hold: bool | None = Field(description="Whether retention deletes nothing of it; null unless you may set it")
+    history_import: HistoryImportOut | None = Field(
+        description="The last import of older history from a file; null without one, or unless you may start one"
+    )
     members: list[MemberOut]
 
 

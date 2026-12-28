@@ -64,12 +64,15 @@ def is_missing(chat: Conversation, *, required: bool) -> bool:
 
 def came_before(batch: Batch, event: AnyEvent) -> bool:
     """Whether *event* is something new from before anybody was told; see the module docstring."""
-    told = batch.conversation.first_notice_at
-    if not batch.notice_required or told is None:
-        return False
     if isinstance(event, MessageEvent):
-        return event.external_id not in batch.keys and event.occurred_at < told
-    return isinstance(event, MemberEvent | ReactionEvent) and event.occurred_at < told
+        return event.external_id not in batch.keys and is_untold(batch, event.occurred_at)
+    return isinstance(event, MemberEvent | ReactionEvent) and is_untold(batch, event.occurred_at)
+
+
+def is_untold(batch: Batch, at: datetime) -> bool:
+    """Whether the people of the chat had to be told, and were not yet *at* that time."""
+    told = batch.conversation.first_notice_at
+    return batch.notice_required and told is not None and at < told
 
 
 async def _problem(batch: Batch, event: NoticeEvent) -> FieldProblem | None:

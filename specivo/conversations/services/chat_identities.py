@@ -4,7 +4,8 @@ Runs once per batch, after its events, with a number of statements that does
 not depend on how many accounts there are:
 
 1. **The accounts** (``conv.identities``) get the names sent last, by the
-   events' own times, so batches may come in any order. A speaker whose name
+   events' own times, so batches may come in any order; an export file only names
+   accounts that have no name yet. A speaker whose name
    changed gets the new one. Names are shown and never decide who somebody is.
 2. **The speakers nobody mapped yet** are mapped (``auto``): to the user of a
    verified link, else to the external participant the project remembers
@@ -23,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, false, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from specivo.conversations import ports
@@ -53,6 +54,8 @@ async def settle(batch: Batch) -> None:
         policy = policy_for(batch.conversation.kind)
         owner = await policy.owner(batch.session, batch.conversation)
         await policy.announce_speakers(batch.session, owner, batch.actor)
+    if batch.imported:  # what a file says about who wrote must not let anybody into the chat
+        return
     writers = {uid for account, seen in batch.seen.items() if seen.wrote and (uid := known[account].user_id) in alive}
     if writers:
         active = await ports.people().listable_user_ids(batch.session, (), {uid for uid in writers if uid is not None})
@@ -77,7 +80,9 @@ async def _store_accounts(batch: Batch) -> dict[str, _Known]:
             for account, seen in sorted(batch.seen.items())
         ]
     )
-    sent, newer = stmt.excluded, stmt.excluded.last_seen_at >= ChatIdentity.last_seen_at
+    sent = stmt.excluded
+    # The accounts are those of every chat of the source: a file somebody brought to one of them renames nobody.
+    newer = false() if batch.imported else sent.last_seen_at >= ChatIdentity.last_seen_at
     names = {
         name: case(
             (newer, func.coalesce(sent[name], getattr(ChatIdentity, name))),

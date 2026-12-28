@@ -238,6 +238,9 @@ class AuditEvent(StrEnum):
     # ``totals``, the same counts since the chat was connected. At most one row a minute per source and
     # chat (``suppressed``: the calls left out before it), so two rows' totals tell what came between.
     CONVERSATION_INGESTED = "conversation_ingested"
+    # An import of a chat's older history from an export file ended: ``import_id``, ``state`` (``done``, ``failed``
+    # or ``cancelled``), ``error`` (a code), ``counts`` and the range of the file (``first_at``, ``last_at``).
+    CONVERSATION_HISTORY_IMPORTED = "conversation_history_imported"
     # A call for a source was refused: ``source_id``, ``code`` (why) and, when it named a known chat, its
     # ``number``. Throttled alike.
     CONVERSATION_INGEST_REFUSED = "conversation_ingest_refused"
@@ -1011,6 +1014,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_SOURCE_PAUSED,
             AuditEvent.CONVERSATION_CONNECT_CODE_CREATED,
             AuditEvent.CONVERSATION_INGESTED,
+            AuditEvent.CONVERSATION_HISTORY_IMPORTED,
             AuditEvent.CONVERSATION_INGEST_REFUSED,
             AuditEvent.CONVERSATION_NOTICE_CHANGED,
             AuditEvent.CONVERSATION_NOTICE_POSTED,
