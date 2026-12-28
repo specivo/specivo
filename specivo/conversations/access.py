@@ -300,17 +300,19 @@ async def recheck_under_lock(
 
     Every write calls this before it reads or changes anything: a member
     removed, an access change or a delete that committed since the route
-    found the conversation refuses the write with the route's 404, and a
-    role that lost *permission* meanwhile with a 403. A write
+    found the conversation refuses the write with the route's 404. The
+    account is checked again for the authentication channel. Losing only
+    the write permission returns 403. A write
     that stores user ids locks the users first (``People.lock_users``): a
     user's delete takes its row, then its rows here.
     """
     locked = await lock(session, conversation)
-    ports.access().forget_cached(session)
+    core = ports.access()
+    actor = await core.refresh_write_actor(session, actor)
     await _require_opens(session, actor, permission, locked)
-    if not await ports.access().has_permission(session, actor, locked.project_id, permission):
+    if not await core.has_permission(session, actor, locked.project_id, permission):
         raise PermissionDeniedError(_("You no longer have permission to change this conversation"))
-    await ports.access().require_write(session, actor, locked.project_id, permission)
+    await core.require_write(session, actor, locked.project_id, permission)
     return locked
 
 

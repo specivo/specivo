@@ -55,6 +55,7 @@ from specivo.services import (
     acting_principal,
     client_access,
     conversation_notice,
+    meeting_access,
     meeting_participants,
     nameable_users,
 )
@@ -185,6 +186,9 @@ class CoreProjectAccess:
 
     def person_refusal(self) -> Exception:
         return acting_principal.refusal_error(acting_principal.CODE_NOT_PERMITTED)
+
+    async def refresh_write_actor(self, session: AsyncSession, actor: User) -> User:
+        return await meeting_access.refresh_write_actor(session, actor, conversations.conversation_not_found)
 
     def forget_cached(self, session: AsyncSession) -> None:
         clear_role_cache(session)

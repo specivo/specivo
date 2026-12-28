@@ -233,6 +233,10 @@ class ProjectAccess(Protocol):
         """The 403 an agent gets for a write its person may not make."""
         ...
 
+    async def refresh_write_actor(self, session: AsyncSession, actor: User) -> User:
+        """Reload *actor* under the conversation's lock, validate its channel and discard cached grants."""
+        ...
+
     def forget_cached(self, session: AsyncSession) -> None:
         """Drop the roles and module answers kept with *session*, so a check under a lock reads them afresh."""
         ...
