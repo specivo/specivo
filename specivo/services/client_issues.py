@@ -17,6 +17,8 @@ request loses it when that link goes, so requests need no branch of their own.
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, false, select, true
@@ -48,9 +50,37 @@ async def issues_of(session: AsyncSession, client: Client, project: Project, rea
     links = dict(rows.tuples().all())
     if project.id not in links:
         return false()
-    seen = await IssueService().visible_issues_clause(session, reader)
     theirs = true() if links[project.id] else await _linked_from_conversations(session, client.id, set(links), reader)
-    return and_(Issue.project_id == project.id, theirs, *([seen] if seen is not None else []))
+    return and_(await seen_in(session, project, reader), theirs)
+
+
+async def seen_in(session: AsyncSession, project: Project, reader: User) -> ColumnElement[bool]:
+    """The issues of *project* that *reader* may see."""
+    seen = await IssueService().visible_issues_clause(session, reader)
+    return and_(Issue.project_id == project.id, *([seen] if seen is not None else []))
+
+
+async def linked_issues(
+    session: AsyncSession, project: Project, open_ids: Mapping[int, Collection[int]], reader: User
+) -> dict[int, set[int]]:
+    """:func:`issues_of` for many clients at once, but for a dedicated project: the issue ids, by client id.
+
+    *open_ids*: of each client the conversations in its projects that *reader* may open.
+    """
+    client_of = {conversation_id: client_id for client_id, ids in open_ids.items() for conversation_id in ids}
+    if not client_of:
+        return {}
+    rows = await session.execute(
+        select(PassageLink.conversation_id, PassageLink.target_issue_id)
+        .join(Issue, Issue.id == PassageLink.target_issue_id)
+        .where(_links_of(client_of), await seen_in(session, project, reader))
+        .distinct()
+    )
+    found: dict[int, set[int]] = defaultdict(set)
+    for conversation_id, issue_id in rows:
+        if issue_id is not None:
+            found[client_of[conversation_id]].add(issue_id)
+    return found
 
 
 async def _linked_from_conversations(
@@ -59,10 +89,12 @@ async def _linked_from_conversations(
     """The issues linked from a passage of the client's conversations in *project_ids* that *reader* may open."""
     # Two statements: the conversations are in schema ``conv``, which core does not join.
     open_ids = await conversations.visible_ids_of_client(session, reader, client_id, project_ids)
-    return Issue.id.in_(
-        select(PassageLink.target_issue_id).where(
-            id_in(PassageLink.conversation_id, open_ids),
-            PassageLink.target_issue_id.is_not(None),
-            PassageLink.rejected_at.is_(None),
-        )
+    return Issue.id.in_(select(PassageLink.target_issue_id).where(_links_of(open_ids)))
+
+
+def _links_of(conversation_ids: Collection[int]) -> ColumnElement[bool]:
+    return and_(
+        id_in(PassageLink.conversation_id, conversation_ids),
+        PassageLink.target_issue_id.is_not(None),
+        PassageLink.rejected_at.is_(None),
     )

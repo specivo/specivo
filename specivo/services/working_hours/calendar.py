@@ -37,6 +37,9 @@ class WorkCalendar:
     def add(self, start: datetime, amount: timedelta) -> datetime:
         return add_working_hours(start, amount, self)
 
+    def between(self, start: datetime, end: datetime) -> timedelta:
+        return working_hours_between(start, end, self)
+
 
 def add_working_hours(start: datetime, hours: timedelta, calendar: WorkCalendar) -> datetime:
     """When *hours* of working time have passed after *start*, in UTC.

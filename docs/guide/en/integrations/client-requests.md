@@ -162,3 +162,48 @@ and Specivo lists it: see [Issues that hold a copy](chat-sources.md#issues-that-
 This needs **Manage conversations**, and the right to edit the issue or the wiki page. A link to an
 issue makes the request of these messages `linked`. When you remove the last one, the request is
 `answered` if it was, otherwise `open` again.
+
+## Reports
+
+Two reports tell how the work with clients goes. You need **View conversations** and **View issues** in
+the project. They count only chats you may open and issues and comments you may see, so your colleagues
+may get other numbers.
+
+| Call | Purpose |
+|---|---|
+| `GET /api/v1/projects/ACME/reports/conversation-requests/?from=2026-12-01&to=2026-12-31` | How requests are handled. Without dates: the last 30 days. At most 366 days |
+| `GET /api/v1/projects/ACME/reports/client-activity/?days=14` | Clients whose issues change while their chats are silent. `days` is 1 to 180, 14 by default |
+
+### How requests are handled
+
+The report has a total, a row for each client and a row for each person requests are assigned to. The
+rows with the most overdue requests come first. `null` stands for chats without a client of
+this project and for requests nobody is assigned to. People you may not see are together in one row,
+**Someone**.
+
+| Field | Meaning |
+|---|---|
+| `open`, `overdue` | What waits now, however old. An answered request without an issue is overdue too, where the project wants one |
+| `oldest_open_hours` | How long the oldest open request has waited, in [working hours](#working-hours) |
+| `answered`, `linked`, `dismissed` | The status now of the requests that began in the period |
+| `median_answer_hours` | The median time to the first answer for the requests that began in the period, in working hours. For a request that was reopened, the time since then |
+
+The days of the period are in the time zone of the project's working hours.
+
+### Clients whose chats are silent
+
+For each client of the project that is not archived, the report counts what changed in the client's
+issues (new issues, status changes and comments) and what clients and staff wrote in its chats. The
+issues are those linked to its chats, or every issue of a project that works for this client alone. The
+chats are those in all projects of the client.
+
+| Field | Meaning |
+|---|---|
+| `new_issues`, `status_changes`, `comments` | What changed in the client's issues |
+| `client_messages`, `staff_messages` | What people wrote. Staff are the members of the project. Messages of bots and deleted messages do not count |
+| `last_message_at` | The time of the latest message in the chats, a bot's too, also when it is older than `days` |
+
+- `silent`: the issues changed, but nobody wrote in the chats you may open. The work went on, so perhaps
+  you talked on the phone or somewhere else that Specivo does not record.
+- `no_recorded_chat`: no chat in the client's projects has this client. Such a client can be `silent` too.
+- A client is missing from the report when it has chats and you may open none of them.

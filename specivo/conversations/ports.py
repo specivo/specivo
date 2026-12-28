@@ -109,6 +109,10 @@ class Calendar(Protocol):
         """When *amount* of working time has passed after *start*."""
         ...
 
+    def between(self, start: datetime, end: datetime) -> timedelta:
+        """The working time from *start* to *end*; none when *end* comes first."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class RequestRules:
@@ -128,6 +132,9 @@ class RequestRules:
 
     def after(self, start: datetime, gap: timedelta) -> datetime:
         return start + gap if self.calendar is None else self.calendar.add(start, gap)
+
+    def between(self, start: datetime, end: datetime) -> timedelta:
+        return max(end - start, timedelta(0)) if self.calendar is None else self.calendar.between(start, end)
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,6 +329,12 @@ class People(Protocol):
 
     async def project_members(self, session: AsyncSession, project_id: int, user_ids: Iterable[int]) -> set[int]:
         """Of *user_ids*: active, real people who are members of the project, also through a group."""
+        ...
+
+    async def memberships(
+        self, session: AsyncSession, project_ids: Iterable[int], user_ids: Iterable[int]
+    ) -> set[tuple[int, int]]:
+        """``(project id, user id)`` wherever :meth:`project_members` of the project would name the user."""
         ...
 
     async def user_candidates(
