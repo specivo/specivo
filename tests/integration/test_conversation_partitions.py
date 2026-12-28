@@ -20,6 +20,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 
 import pytest
@@ -35,8 +36,10 @@ from specivo.core.partitioning import PartitionBlockedError, PartitionsBusyError
 from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import conversation_partitions
+from specivo.tasks import _async, cleanup
 from specivo.tasks.partition_management import ensure_partitions, known_partitioned_tables
 from specivo.testing.conftest_base import only_own_audit_rows
+from tests.factories.project import ProjectFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
@@ -342,6 +345,64 @@ async def test_a_lock_timeout_skips_that_month_and_creates_the_others(
     assert not await _exists(session, "conv.passages_chat_2031_06")  # the month's siblings go together
 
     assert any("_2031_06" in name for name in (await ensure_conversation_partitions(session, today=TODAY))["chat"])
+
+
+@pytest.fixture
+def periodic_run(session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
+    """Run the periodic job on the test connection so all its DDL rolls back."""
+
+    @asynccontextmanager
+    async def task_session():
+        yield session
+
+    monkeypatch.setattr(_async, "task_session", task_session)
+    monkeypatch.setattr(partitioning, "_current_month", lambda: TODAY.replace(day=1))
+    return cleanup._drop_partition_exclusions_async
+
+
+async def test_the_periodic_run_retries_the_first_partitions_of_a_kind_in_use(
+    session: AsyncSession,
+    db_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    periodic_run,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(partitions_module, "LOCK_TIMEOUT", "150ms")
+    chat = await _conversation(session)
+    assert not await _exists(session, "conv.passages_chat")
+    async with db_engine.connect() as blocker, blocker.begin():
+        await blocker.execute(text("LOCK TABLE ONLY conv.passages IN SHARE UPDATE EXCLUSIVE MODE"))
+        assert await partitioning.ensure(session, _chat_group(), [TODAY.replace(day=1)]) == []
+    assert "55P03" in caplog.text
+    assert not await _exists(session, "conv.passages_chat")
+    assert await conversation_partitions.status(session, today=TODAY) == "missing"
+
+    await periodic_run()
+
+    for table in TABLES:
+        assert await _exists(session, f"conv.{table}_chat_default")
+        assert await _exists(session, f"conv.{table}_chat_2031_05")
+        assert await _exists(session, f"conv.{table}_chat_2031_06")
+    passage = await _passage(session, chat, datetime(2031, 5, 15, 11, tzinfo=UTC))
+    assert await _home(session, "passages", "id", passage) == "conv.passages_chat_2031_05"
+    assert not await _exists(session, "conv.passages_email")
+    await conversation_partitions.record_blocked(session)
+    assert await conversation_partitions.status(session, today=TODAY) == "ok"
+
+
+async def test_the_periodic_run_prepares_an_enabled_module_and_skips_an_idle_kind(
+    session: AsyncSession,
+    periodic_run,
+) -> None:
+    session.add(ProjectFactory.build(modules=("conversations",)))
+    await session.flush()
+    await partitioning.ensure(session, partitions_module.group("email"), [])  # empty defaults from a daily run
+
+    assert await conversation_partitions.status(session, today=TODAY) == "missing"
+    await periodic_run()
+
+    assert await _exists(session, "conv.passages_chat_2031_05")
+    assert await _children(session, "email") == sorted(f"conv.{table}_email_default" for table in TABLES)
 
 
 async def test_two_concurrent_runs_create_each_partition_once(db_engine: AsyncEngine) -> None:

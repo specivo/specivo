@@ -33,6 +33,7 @@ import time
 import weakref
 from datetime import date
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -40,6 +41,8 @@ from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.error_text import describe_error
 from specivo.core.lock_timeout import local_lock_timeout
 from specivo.core.redis import CACHE_READ_ERRORS, REDIS_ERRORS, get_redis
+from specivo.models.meeting import MODULE_MEETINGS
+from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 #: How long the dashboard waits for a partition a change has locked (the sizes need a lock on each).
@@ -135,6 +138,24 @@ async def recorded_blocked() -> tuple[float, dict[str, list[str]]] | None:
     return at, months
 
 
+async def kinds_to_maintain(session: AsyncSession) -> list[str]:
+    """Kinds with data, a chat source, or a module ready to create its first conversation."""
+    by_module = {MODULE_MEETINGS: conversations.KIND_MEETING, conversations.MODULE: conversations.KIND_CHAT}
+    modules = await session.scalars(
+        select(EnabledModule.name)
+        .join(Project, Project.id == EnabledModule.project_id)
+        .where(
+            EnabledModule.name.in_(by_module),
+            Project.status == PROJECT_STATUS_ACTIVE,
+            Project.deleting_at.is_(None),
+        )
+        .distinct()
+    )
+    needed = set(await conversations.partition_kinds_in_use(session))
+    needed.update(by_module[module] for module in modules)
+    return sorted(needed)
+
+
 async def status(session: AsyncSession, *, today: date | None = None) -> str:
     """The partitions' state for ``/health/``.
 
@@ -143,7 +164,7 @@ async def status(session: AsyncSession, *, today: date | None = None) -> str:
     daily run kept (:func:`record_blocked`), ``blocked`` when it names a
     month, ``ok`` when it names none, ``unknown`` without a recent one.
     """
-    used = await conversations.partition_kinds_in_use(session)
+    used = await kinds_to_maintain(session)
     if await conversations.missing_partitions_next_month(session, today=today, used=used):
         return STATUS_MISSING
     reading = await recorded_blocked()

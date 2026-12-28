@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 
@@ -142,6 +143,16 @@ async def _warn_on_default_usage(session: AsyncSession, day: date) -> None:
 def registry() -> list[SiblingGroup]:
     """Every sibling group whose months are managed: audit, AI usage, each conversation kind, the ingest batches."""
     return [AUDIT_LOG, AI_USAGE, *conversations.partition_groups(), conversations.ingest_batch_group()]
+
+
+async def catch_up_group(session: AsyncSession, group: SiblingGroup, kinds_in_use: Collection[str]) -> list[str]:
+    """Keep the current month and, for active conversation kinds, the month checked by health."""
+    level = group.tables[0].level
+    if level is None:
+        return await partitioning.catch_up(session, group, commit=True)
+    if level.value not in kinds_in_use:
+        return []
+    return await partitioning.catch_up(session, group, months_ahead=1, commit=True)
 
 
 def partitioned_tables_owned_elsewhere() -> dict[str, tuple[str, ...]]:
