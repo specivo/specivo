@@ -109,6 +109,10 @@ from specivo.conversations.models.conversation import (
 from specivo.conversations.models.excerpt import MAX_PARTS as EXCERPT_MAX_PARTS
 from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER
+from specivo.conversations.models.request import ANSWERED as REQUEST_ANSWERED
+from specivo.conversations.models.request import OPEN as REQUEST_OPEN
+from specivo.conversations.models.request import Request as ChatRequest
+from specivo.conversations.models.source import Source as ChatSource
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
     EVENT_TRANSCRIPT_IMPORT_REFUSED,
@@ -374,6 +378,10 @@ __all__ = [
     "store_embeddings",
     "unindexed_conversations",
     "chat_reminders",
+    "ChatRequest",
+    "ChatSource",
+    "REQUEST_ANSWERED",
+    "REQUEST_OPEN",
     "conversations_by_ids",
     "visible_conversations",
     "ACCESS_MEMBERS",

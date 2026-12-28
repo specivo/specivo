@@ -33,6 +33,7 @@ FEED_VERSIONS = "versions"
 FEED_SPRINTS = "sprints"
 FEED_RECURRING = "recurring"
 FEED_MEETINGS = "meetings"
+FEED_REQUESTS = "requests"
 
 #: How an issue is shown: on its due date, or from its start to its due date.
 SPAN_DUE = "due"

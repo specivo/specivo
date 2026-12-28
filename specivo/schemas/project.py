@@ -173,6 +173,9 @@ class ProjectUpdate(BaseModel):
     request_requires_issue: bool | None = Field(
         default=None, description="An answered request still needs an issue. Off when never set."
     )
+    requests_on_calendar: bool | None = Field(
+        default=None, description="Show request deadlines to the people responsible. On when never set."
+    )
     staff_reaction_answers: bool | None = Field(
         default=None, description="A staff reaction to a client's message counts as an answer. Off when never set."
     )
@@ -472,6 +475,7 @@ class ProjectOut(BaseModel):
     # Detail only: the rules for requests in chats, in effect.
     conversation_request_rule: str | None = None
     request_requires_issue: bool | None = None
+    requests_on_calendar: bool | None = None
     staff_reaction_answers: bool | None = None
     request_gap_hours: float | None = None
     request_issue_gap_hours: float | None = None

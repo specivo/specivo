@@ -42,8 +42,8 @@ async def specivo_agenda(
         Field(
             description=(
                 "me (default: your assigned issues, versions and sprints of their projects, recurring tasks "
-                "assigned to you, meetings you take part in), project:KEY (everything of the project you may "
-                "see) or user:<login> (as me for another person, limited to what you may see)."
+                "assigned to you, meetings you take part in, requests you are responsible for), "
+                "project:KEY (items you may see) or user:<login> (another person, limited to what you may see)."
             ),
             max_length=MAX_SCOPE_CHARS,
         ),
@@ -56,8 +56,8 @@ async def specivo_agenda(
             description=(
                 "Only these kinds (default: all but issue_span): issue_due, issue_start, issue_span (an issue "
                 "from start to due as one item), version, sprint, recurring (occurrences not generated yet), "
-                "meeting (meetings and meeting series occurrences, with times). A list, or one comma-separated "
-                f"text; at most {MAX_KINDS}."
+                "meeting (meetings and meeting series occurrences), request (chat reply deadlines). A list or "
+                f"comma-separated text; at most {MAX_KINDS}."
             ),
         ),
     ] = None,
@@ -75,13 +75,13 @@ async def specivo_agenda(
     ``Overdue (N): ACME-17 (due 2026-11-28), ...``: open issues due before the
     window. JSON has every item with ``ref`` (ACME-12, meeting:ACME/12,
     version:ACME/1.4.0, sprint:ACME/Sprint 12, pattern:ACME/3 for a recurring
-    task; pass it to specivo_resolve_refs or specivo_get_links), ``url``,
+    task, or chat:ACME/3#p7 for a request's first message), ``url``,
     ``date``, ``start``/``end`` (ISO texts) and the same typed in
     ``start_date``/``end_date`` (all-day) or ``start_at``/``end_at`` (timed),
     ``status``, ``at_risk`` and ``markers``, plus ``overdue`` and
     ``truncated``.
 
-    Markers: ``overdue`` (open, due before today in your time zone),
+    Markers: ``overdue`` (an open issue due before today or a request past its due time),
     ``due_after_version`` and ``due_after_sprint`` (due after the target
     version's date or the sprint's end), ``starts_before_predecessor_ends``
     (a broken precedes relation; fix it with specivo_reschedule),

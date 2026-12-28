@@ -17,6 +17,7 @@
 {%- elif kind == 'sprint' -%}{% trans %}Sprint{% endtrans %}
 {%- elif kind == 'recurring' -%}{% trans %}Recurring{% endtrans %}
 {%- elif kind == 'meeting' -%}{% trans %}Meeting{% endtrans %}
+{%- elif kind == 'request' -%}{% trans %}Request{% endtrans %}
 {%- else -%}{{ kind | replace('_', ' ') | capitalize }}
 {%- endif -%}
 {%- endmacro %}
@@ -28,6 +29,7 @@
 {%- elif kind == 'sprint' -%}{% trans %}Sprints{% endtrans %}
 {%- elif kind == 'recurring' -%}{% trans %}Recurring tasks{% endtrans %}
 {%- elif kind == 'meeting' -%}{% trans %}Meetings{% endtrans %}
+{%- elif kind == 'request' -%}{% trans %}Requests{% endtrans %}
 {%- else -%}{{ kind_label(kind) }}
 {%- endif -%}
 {%- endmacro %}
@@ -72,6 +74,9 @@
   {%- elif item.status == 'locked' -%}{% trans %}Locked{% endtrans %}
   {%- elif item.status == 'active' -%}{% trans %}Active{% endtrans %}
   {%- elif item.status == 'planned' -%}{% trans %}Planned{% endtrans %}
+  {%- else -%}{% trans %}Open{% endtrans %}{%- endif -%}
+{%- elif item.kind == 'request' -%}
+  {%- if item.status == 'answered' -%}{% trans %}Answered{% endtrans %}
   {%- else -%}{% trans %}Open{% endtrans %}{%- endif -%}
 {%- else -%}{{ item.status or '' }}{%- endif -%}
 {%- endmacro %}

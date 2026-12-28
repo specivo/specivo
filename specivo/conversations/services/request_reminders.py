@@ -29,13 +29,14 @@ That holds while the request is theirs and still needs something.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import (
@@ -161,7 +162,7 @@ async def chats_due(session: AsyncSession, now: datetime) -> list[int]:
         select(Request.conversation_id, Request.remind_at)
         .join(Conversation, Conversation.id == Request.conversation_id)
         .outerjoin(Source, Source.id == Conversation.source_id)
-        .where(Request.remind_at <= now, *_records())
+        .where(Request.remind_at <= now, *recording_clauses())
         .order_by(Request.remind_at, Request.id)
     )
     return list(dict.fromkeys(conversation_id for conversation_id, _at in rows))
@@ -175,7 +176,7 @@ async def take(session: AsyncSession, conversation_id: int, now: datetime) -> Re
     chat = await session.scalar(
         select(Conversation)
         .outerjoin(Source, Source.id == Conversation.source_id)
-        .where(Conversation.id == conversation_id, *_records())
+        .where(Conversation.id == conversation_id, *recording_clauses())
         .with_for_update(of=Conversation, skip_locked=True)
         .execution_options(populate_existing=True)
     )
@@ -199,7 +200,7 @@ async def take(session: AsyncSession, conversation_id: int, now: datetime) -> Re
     for request in requests:
         level, following = request_bursts.after_reminder(request, now, rules)
         levels[request.id] = level
-        for user_id in people.managers if level == ESCALATED else people.responsible_for(request):
+        for user_id in people.managers if level == ESCALATED else people.responsible.responsible_for(request):
             told[user_id].request_ids.append(request.id)
             told[user_id].escalated |= level == ESCALATED
         # Not through the row's version: a reminder must not refuse the change somebody is about to send.
@@ -212,7 +213,7 @@ async def take(session: AsyncSession, conversation_id: int, now: datetime) -> Re
     return Reminders(chat.id, chat.project_id, dict(told), levels)
 
 
-def _records() -> tuple[Any, ...]:
+def recording_clauses() -> tuple[Any, ...]:
     """Messages are recorded there now: the chat is active, and so is what feeds it."""
     return Conversation.status == STATUS_ACTIVE, or_(Source.id.is_(None), Source.status == SOURCE_ACTIVE)
 
@@ -227,18 +228,31 @@ async def _is_open(session: AsyncSession, chat: Conversation) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
-class _People:
-    """Who may be told of a chat."""
+class Responsibility:
+    """Who can receive a chat's first reminder, before choosing a request's assignee."""
 
     readers: frozenset[int]
     owners: frozenset[int]
     members: frozenset[int]
-    managers: frozenset[int]
 
     def responsible_for(self, request: Request) -> frozenset[int]:
         if request.assignee_id is not None and request.assignee_id in self.readers:
             return frozenset({request.assignee_id})
         return self.owners or self.members
+
+
+def _responsibility(readers: frozenset[int], roles: dict[int, str]) -> Responsibility:
+    return Responsibility(
+        readers=readers,
+        owners=frozenset(user_id for user_id in readers if roles.get(user_id) == ROLE_OWNER),
+        members=readers & roles.keys(),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _People:
+    responsible: Responsibility
+    managers: frozenset[int]
 
 
 async def _people_of(session: AsyncSession, chat: Conversation) -> _People:
@@ -251,11 +265,47 @@ async def _people_of(session: AsyncSession, chat: Conversation) -> _People:
     persons = await ports.people().persons_of(session, accounts)
     opening = _with_person(accounts, persons, accounts)
     return _People(
-        readers=opening,
-        owners=frozenset(user_id for user_id in opening if roles.get(user_id) == ROLE_OWNER),
-        members=opening & roles.keys(),
-        managers=opening & managing.holders & _with_person(accounts, persons, managing.admins | managing.holders),
+        _responsibility(opening, roles),
+        opening & managing.holders & _with_person(accounts, persons, managing.admins | managing.holders),
     )
+
+
+def possible_level_one_recipients(user_ids: frozenset[int]) -> ColumnElement[bool]:
+    """The assignee or a member who could receive the fallback, as a predicate over request rows."""
+    return or_(
+        Request.assignee_id.in_(sorted(user_ids)),
+        exists(
+            select(ConversationMember.id).where(
+                ConversationMember.conversation_id == Request.conversation_id,
+                ConversationMember.user_id.in_(sorted(user_ids)),
+            )
+        ),
+    )
+
+
+async def level_one_audiences(
+    session: AsyncSession, chats: Sequence[Conversation], projects: dict[tuple[int, str], ports.Audience]
+) -> dict[int, Responsibility]:
+    """Load first-reminder audiences for a batch, reusing project grants within one calendar read."""
+    rows = await session.execute(
+        select(ConversationMember.conversation_id, ConversationMember.user_id, ConversationMember.role).where(
+            ConversationMember.conversation_id.in_([chat.id for chat in chats])
+        )
+    )
+    roles: dict[int, dict[int, str]] = defaultdict(dict)
+    for chat_id, user_id, role in rows:
+        roles[chat_id][user_id] = role
+    accounts: dict[int, set[int]] = {}
+    for chat in chats:
+        key = chat.project_id, chat.kind
+        if key not in projects:
+            projects[key] = await ports.access().audience(session, *key)
+        accounts[chat.id] = access.audience_readers(chat, projects[key], set(roles[chat.id]))
+    persons = await ports.people().persons_of(session, set().union(*accounts.values()))
+    return {
+        chat_id: _responsibility(_with_person(readers, persons, readers), roles[chat_id])
+        for chat_id, readers in accounts.items()
+    }
 
 
 # ---------------------------------------------------------------------------

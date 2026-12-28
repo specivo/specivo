@@ -86,6 +86,7 @@ from specivo.services.calendar_model import (
     ISSUE_DUE,
     ISSUE_SPAN,
     ISSUE_START,
+    REQUEST,
     SPRINT,
     VERSION,
     CalendarItem,
@@ -96,6 +97,7 @@ from specivo.services.ics_events import (
     FEED_ISSUES,
     FEED_MEETINGS,
     FEED_RECURRING,
+    FEED_REQUESTS,
     FEED_SPRINTS,
     FEED_VERSIONS,
     ISSUE_SPANS,
@@ -121,6 +123,7 @@ __all__ = [
     "DAYS_BACK",
     "FEED_ISSUES",
     "FEED_MEETINGS",
+    "FEED_REQUESTS",
     "FEED_RECURRING",
     "FEED_SPRINTS",
     "FEED_VERSIONS",
@@ -306,3 +309,4 @@ async def _assignee_names(session: AsyncSession, items: list[CalendarItem]) -> d
 register_feed_kind(FeedKind(FEED_ISSUES, frozenset({ISSUE_DUE})))
 register_feed_kind(FeedKind(FEED_VERSIONS, frozenset({VERSION})))
 register_feed_kind(FeedKind(FEED_SPRINTS, frozenset({SPRINT})))
+register_feed_kind(FeedKind(FEED_REQUESTS, frozenset({REQUEST})))

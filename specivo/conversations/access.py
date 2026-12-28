@@ -217,14 +217,20 @@ async def reader_ids(session: AsyncSession, conversation: Conversation) -> set[i
     """
     audience = await ports.access().audience(session, conversation.project_id, conversation.kind)
     if conversation.access == ACCESS_PROJECT:
-        return set(audience.admins | audience.holders)
-    people = set(
+        return audience_readers(conversation, audience, set())
+    members = set(
         await session.scalars(
             select(ConversationMember.user_id).where(ConversationMember.conversation_id == conversation.id)
         )
     )
-    if conversation.author_id is not None:
-        people.add(conversation.author_id)
+    return audience_readers(conversation, audience, members)
+
+
+def audience_readers(conversation: Conversation, audience: ports.Audience, members: set[int]) -> set[int]:
+    """The project's audience narrowed to who may open this chat, using already loaded members."""
+    if conversation.access == ACCESS_PROJECT:
+        return set(audience.admins | audience.holders)
+    people = members if conversation.author_id is None else members | {conversation.author_id}
     return set(audience.admins) | (audience.holders & people)
 
 
