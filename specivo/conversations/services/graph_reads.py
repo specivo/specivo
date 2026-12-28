@@ -22,6 +22,7 @@ from specivo.conversations.models.excerpt import ExcerptPart
 from specivo.conversations.models.passage import Passage, Speaker
 from specivo.conversations.models.request import Request
 from specivo.conversations.services.excerpt_reads import Quote, QuotePart, QuotePassage, cut_quote
+from specivo.conversations.services.file_messages import only_in_file
 from specivo.conversations.services.request_tracking import still_said
 from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
@@ -158,6 +159,7 @@ async def message_quotes(
             Passage.speaker_id,
             Passage.occurred_at,
             func.left(Passage.text, max_chars + 1).label("piece"),
+            only_in_file().label("imported"),
         )
         .join(
             Passage,
@@ -182,7 +184,7 @@ async def message_quotes(
         words, cut = cut_quote(row.piece, budget)
         quote.truncated = quote.truncated or cut
         left[key] = budget - len(words)
-        said = QuotePassage(row.number, row.speaker_id, None, words, row.occurred_at)
+        said = QuotePassage(row.number, row.speaker_id, None, words, row.occurred_at, imported=row.imported)
         quote.parts.append(QuotePart(number=row.number, end_number=None, passages=[said]))
     return out
 
@@ -216,7 +218,8 @@ async def writers(
 ) -> list[Writer]:
     """Who wrote in the chats *conversation_ids*, or where the users *user_ids* wrote, inside *window*.
 
-    Only speakers known to be users count, and only messages that are still there; no bots.
+    Only speakers known to be users count, and only messages that are still there; no bots, and nothing that
+    only an export file says.
     """
     given = [
         id_in(column, ids)
@@ -237,6 +240,7 @@ async def writers(
             Speaker.is_bot.is_(False),
             window.clause(Passage.occurred_at),
             *still_said(),
+            ~only_in_file(),  # a file does not prove that a user wrote
             *given,
         )
         .group_by(Speaker.conversation_id, Speaker.user_id)

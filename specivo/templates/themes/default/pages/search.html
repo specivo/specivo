@@ -322,6 +322,7 @@
       <span>{{ _('Meeting') if r.kind == 'meeting' else _('Chat') }}</span>
       {% if r.speaker %}<span>{{ r.speaker }}</span>{% endif %}
       <span>{{ r.occurred_at | localdt(user.timezone) }}</span>
+      {% if r.imported %}<span title="{{ _('Somebody imported it; the chat itself has not confirmed it') }}">{{ _('From an imported file') }}</span>{% endif %}
     </div>
 
     {# --- Fallback for unknown result types --- #}

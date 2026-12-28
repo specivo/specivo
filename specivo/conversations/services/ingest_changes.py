@@ -52,9 +52,8 @@ async def delete(batch: Batch, out: EventOut, event: DeleteEvent) -> EventOut:
         out.result = STORED
         return out
     out.number = key.number
-    if key.imported:  # the source knows the message, so it is the one the file had
-        await set_key(batch, event.external_id, imported=False)
-        key = batch.keys[event.external_id] = replace(key, imported=False)
+    if key.imported:
+        return await _delete_imported(batch, out, event, key)
     if key.state != STATE_LIVE:
         out.result = DUPLICATE
         return out
@@ -68,10 +67,41 @@ async def delete(batch: Batch, out: EventOut, event: DeleteEvent) -> EventOut:
     return out
 
 
-async def take_out(batch: Batch, passage: Passage) -> None:
-    """Purge or hide a message because of what the source said, as the source's setting and a legal hold want it."""
+async def _delete_imported(batch: Batch, out: EventOut, event: DeleteEvent, key: Key) -> EventOut:
+    """The source deleted a message that it never sent: what the file says of it goes, and it does not come back."""
+    out.result = UPDATED if key.state == STATE_LIVE else DUPLICATE
+    passage = await passage_of(batch, key)
+    if passage is not None:
+        if key.state == STATE_LIVE:
+            await take_out(batch, passage)
+        await put_aside(batch, passage)
+    await close_for_good(batch, event.external_id)
+    return out
+
+
+async def put_aside(batch: Batch, passage: Passage) -> None:
+    """Give a message from a file, which is hidden or deleted, a closed key of its own.
+
+    Its id at the source is free then, and it stays marked as what only a file said.
+    """
+    passage.external_id = f"file:{passage.number}"
+    await batch.session.flush()
+    await add_key(batch, passage.external_id, Key(passage.id, passage.number, 0, STATE_DELETED, imported=True))
+
+
+async def close_for_good(batch: Batch, external_id: str) -> None:
+    """No message with this id is taken any more, and none that is stored has it."""
+    await set_key(batch, external_id, passage_id=None, number=None, version=0, state=STATE_DELETED, imported=False)
+    batch.keys[external_id] = Key(None, None, 0, STATE_DELETED)
+
+
+async def take_out(batch: Batch, passage: Passage, *, keep: bool = False) -> None:
+    """Purge or hide a message because of what the source said, as the source's setting and a legal hold want it.
+
+    *keep*: only hide it, whatever the setting.
+    """
     session, chat = batch.session, batch.conversation
-    if message_deletion.at_source(chat, settings_of(batch.source).on_source_delete) == message_deletion.HIDE:
+    if keep or message_deletion.at_source(chat, settings_of(batch.source).on_source_delete) == message_deletion.HIDE:
         owner = await policy_for(chat.kind).owner(session, chat)
         await message_deletion.hide(session, chat, owner, passage, batch.actor)
         batch.changed.append(IngestedMessage.of(passage))

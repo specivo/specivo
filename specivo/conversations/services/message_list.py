@@ -190,17 +190,18 @@ async def _out(session: AsyncSession, reader: User, kind: str, rows: list[tuple]
 async def _importers(
     session: AsyncSession, reader: User, messages: list[Passage]
 ) -> dict[int | None, ParticipantUserOut]:
-    """Who imported each of *messages*, by its batch."""
+    """Who imported each of *messages*, of one conversation, by its batch."""
     batches = {p.ingest_batch_id for p in messages if p.ingest_batch_id is not None}
     if not batches:
         return {}
+    project_id = messages[0].project_id
     rows = await session.execute(
         select(IngestBatch.id, IngestBatch.imported_by_id).where(
             IngestBatch.id.in_(batches), IngestBatch.imported_by_id.is_not(None)
         )
     )
     by_batch = {batch_id: user_id for batch_id, user_id in rows.tuples() if user_id is not None}
-    people = await ports.people().people_out(session, reader, set(by_batch.values()))
+    people = await ports.people().actors_out(session, reader, project_id, set(by_batch.values()))
     return {batch_id: people[user_id] for batch_id, user_id in by_batch.items()}
 
 

@@ -29,7 +29,8 @@ What a link gives
     does this at once only in the projects the bot may send to now
     (:func:`~specivo.conversations.services.ingest_access.may_ingest`), an
     administrator's link in all of them. The rest, and later chats: at ingest
-    (:mod:`~specivo.conversations.services.chat_identities`).
+    (:mod:`~specivo.conversations.services.chat_identities`). Messages that only
+    an export file has count for neither: whoever imported it chose the sender.
 What removing it takes back
     The memberships it gave, except where another account of the user in the
     same source writes too.
@@ -43,7 +44,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from sqlalchemy import Select, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -74,6 +75,7 @@ from specivo.conversations.services import (
     link_codes,
 )
 from specivo.conversations.services.conversation_service import lock_many
+from specivo.conversations.services.file_messages import wrote_themselves
 from specivo.core.constants import TRANSCRIPT_MAX_SPEAKER_CHARS
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -96,6 +98,16 @@ class _Link:
     user_id: int
     actor: User
     by: str
+
+
+class _Present(NamedTuple):
+    """The speaker of an account's present period in one chat."""
+
+    speaker: Speaker
+    #: Whether the source has sent a message of theirs.
+    wrote: bool
+    #: Whether all their messages are known only from an export file.
+    of_file: bool
 
 
 # ---------------------------------------------------------------------------
@@ -352,12 +364,12 @@ async def _give(session: AsyncSession, link: _Link) -> None:
     chats = await lock_many(session, await _chats_of(session, identity))
     speakers = await _speakers(session, identity, [chat.id for chat in chats])
     if changed:
-        others = {s.id for s, _wrote in speakers.values() if not (first and _may_adopt(s, link.user_id))}
-        await _end_period(session, link, [c for c in chats if speakers[c.id][0].id in others], now)
-        chats = [c for c in chats if speakers[c.id][0].id not in others]
+        others = {s.speaker.id for s in speakers.values() if not (first and _may_adopt(s.speaker, link.user_id))}
+        await _end_period(session, link, [c for c in chats if speakers[c.id].speaker.id in others], now)
+        chats = [c for c in chats if speakers[c.id].speaker.id not in others]
     for chat in await _reached(session, link, chats):
-        speaker, wrote = speakers[chat.id]
-        if speaker.mapped_by is None:
+        speaker, wrote, of_file = speakers[chat.id]
+        if speaker.mapped_by is None and not of_file:
             speaker.user_id, speaker.mapped_by = link.user_id, MAPPED_AUTO
             await session.flush()
             await _announce(session, chat, link.actor)
@@ -430,7 +442,7 @@ async def _written_by_others_of(
             ChatIdentity.user_id == user_id,
             Speaker.conversation_id.in_(sorted(conversation_ids)),
             Speaker.retired_at.is_(None),
-            _has_messages(),
+            wrote_themselves(),
         )
     )
     return set(rows)
@@ -457,10 +469,10 @@ async def _chats_of(session: AsyncSession, identity: ChatIdentity) -> set[int]:
 
 async def _speakers(
     session: AsyncSession, identity: ChatIdentity, conversation_ids: Sequence[int]
-) -> dict[int, tuple[Speaker, bool]]:
-    """By conversation: the account's present speaker, and whether it wrote something."""
+) -> dict[int, _Present]:
+    """By conversation: the account's present speaker."""
     rows = await session.execute(
-        select(Speaker, _has_messages())
+        select(Speaker, wrote_themselves(), _has_messages())
         .where(
             Speaker.conversation_id.in_(conversation_ids),
             Speaker.external_user_id == identity.external_user_id,
@@ -468,7 +480,10 @@ async def _speakers(
         )
         .execution_options(populate_existing=True)
     )
-    return {speaker.conversation_id: (speaker, bool(wrote)) for speaker, wrote in rows}
+    return {
+        speaker.conversation_id: _Present(speaker, bool(wrote), of_file=bool(named) and not wrote)
+        for speaker, wrote, named in rows
+    }
 
 
 async def _audit(session: AsyncSession, link: _Link, event: str) -> None:

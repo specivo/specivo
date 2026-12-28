@@ -5,7 +5,9 @@ follows it: text, attachments, thread, answered message, sender. When its
 words changed, the history gets one ``edit_text`` row with the old and the
 new text, the source's version and the account that sent it; a change of the
 attachments is only noted there (``details.attachments``), not kept. Another
-sender gives a ``change_speaker`` row.
+sender gives a ``change_speaker`` row. When the source sends a message that
+only a file had, one row says so, without what the file said: nobody in the
+chat wrote that.
 
 An export file edits nothing. A message known only from a file is what
 somebody brought, so the first word of the source about it counts, whatever
@@ -30,7 +32,7 @@ from sqlalchemy import update
 
 from specivo.conversations.ids import id_lower_bound, timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import MessageKey
-from specivo.conversations.models.passage import STATE_DELETED, STATE_LIVE, Passage, Speaker
+from specivo.conversations.models.passage import STATE_LIVE, Passage, Speaker
 from specivo.conversations.schemas.ingest import EventOut, MessageEvent
 from specivo.conversations.services import (
     chat_notice,
@@ -38,7 +40,6 @@ from specivo.conversations.services import (
     conversation_service,
     ingest_changes,
     message_attachments,
-    message_deletion,
     passage_hooks,
     passage_revisions,
 )
@@ -98,25 +99,30 @@ async def _claim(batch: Batch, out: EventOut, event: MessageEvent, key: Key) -> 
         if key.state != STATE_LIVE:
             return await _keep_deleted(batch, out, event, key)
         out = await _update(batch, out, event, key)
-        if passage is not None and event.version == 0:  # an edit, as ever, changes no request
+        if passage is not None and out.result == UPDATED:
             batch.claimed.append(passage.number)
+            if event.version > 0:
+                batch.claimed_by_edit.add(passage.number)
         return out
     if passage is not None:
         await _set_aside(batch, passage, event, live=key.state == STATE_LIVE)
     if chat_notice.is_untold(batch, event.occurred_at):
-        await message_deletion.close_key(batch.session, batch.conversation, event.external_id)
-        await set_key(batch, event.external_id, imported=False)
-        batch.keys[event.external_id] = replace(key, state=STATE_DELETED, imported=False)
+        await ingest_changes.close_for_good(batch, event.external_id)
         return dropped(out, chat_notice.REASON_BEFORE_NOTICE)
-    return await _new(batch, out, event, replaces=True)
+    out = await _new(batch, out, event, replaces=True)
+    if closed and key.number is not None and out.number is not None:
+        batch.replaced[key.number] = out.number
+    return out
 
 
 async def _keep_deleted(batch: Batch, out: EventOut, event: MessageEvent, key: Key) -> EventOut:
     """Somebody deleted the message here before the source sent it: it does not come back."""
     if key.number is not None:
         batch.kept_deleted.add(key.number)
-    await set_key(batch, event.external_id, imported=False)
-    batch.keys[event.external_id] = replace(key, imported=False)
+    passage = await passage_of(batch, key)
+    if passage is not None:
+        await ingest_changes.put_aside(batch, passage)
+    await ingest_changes.close_for_good(batch, event.external_id)
     return dropped(out, REASON_DELETED)
 
 
@@ -146,10 +152,9 @@ async def _set_aside(batch: Batch, passage: Passage, event: MessageEvent, *, liv
     """
     chat = batch.conversation
     if live:
-        await ingest_changes.take_out(batch, passage)
-    passage.external_id = f"file:{passage.number}"
-    await batch.session.flush()
-    await add_key(batch, passage.external_id, Key(passage.id, passage.number, 0, STATE_DELETED, imported=True))
+        # What a person hid stays readable for those who may read hidden words, whatever the source's setting.
+        await ingest_changes.take_out(batch, passage, keep=passage.number in batch.redacted)
+    await ingest_changes.put_aside(batch, passage)
     since = min(passage.occurred_at, event.occurred_at) - REPLY_SKEW
     await batch.session.execute(
         update(Passage)
@@ -231,12 +236,13 @@ async def _update(batch: Batch, out: EventOut, event: MessageEvent, key: Key) ->
     await session.flush()
     await set_key(batch, event.external_id, version=event.version, imported=False)
     reworded = passage.text != old_text or files_changed
-    if reworded:
-        await _record_edit(batch, passage, old_text, files_changed=files_changed)
+    if key.imported:
+        if reworded or passage.speaker_id != old_speaker_id:
+            await _record_claim(batch, passage, old_text)
+    else:
+        await _record_change(batch, passage, old_text, old_speaker_id, files_changed=files_changed)
     if reworded or (passage.speaker_id, passage.thread_id) != (old_speaker_id, old_thread_id):
         batch.changed.append(IngestedMessage.of(passage))
-    if passage.speaker_id != old_speaker_id:
-        await _record_sender(batch, passage, old_speaker_id)
     batch.keys[event.external_id] = replace(key, version=event.version, imported=False)
     batch.updated.append(IngestedMessage.of(passage))
     if event.reply_to_external_id is not None:
@@ -253,6 +259,15 @@ async def _speaker(batch: Batch, event: MessageEvent, edited: Passage | None = N
         if any(edited.speaker_id == former.speaker_id for former in retired):
             return edited.speaker_id  # written before the account's link changed, and still by that person
     return await speaker_of(batch, event.sender, event.occurred_at, wrote=True)
+
+
+async def _record_change(
+    batch: Batch, passage: Passage, old_text: str, old_speaker_id: int | None, *, files_changed: bool
+) -> None:
+    if passage.text != old_text or files_changed:
+        await _record_edit(batch, passage, old_text, files_changed=files_changed)
+    if passage.speaker_id != old_speaker_id:
+        await _record_sender(batch, passage, old_speaker_id)
 
 
 async def _record_edit(batch: Batch, passage: Passage, old_text: str, *, files_changed: bool) -> None:
@@ -275,6 +290,21 @@ async def _record_edit(batch: Batch, passage: Passage, old_text: str, *, files_c
     await session.flush()
     if edited:
         await passage_hooks.on_edit(session, passage.id, old_text, passage.text)
+
+
+async def _record_claim(batch: Batch, passage: Passage, old_text: str) -> None:
+    passage_revisions.record(
+        batch.session,
+        batch.conversation,
+        batch.actor,
+        "edit_text",
+        at=timestamp_of(passage.id),
+        passage_number=passage.number,
+        details={"origin": "source", "source_version": passage.source_version, "replaced_import": True},
+    )
+    await batch.session.flush()
+    if passage.text != old_text:
+        await passage_hooks.on_edit(batch.session, passage.id, old_text, passage.text)
 
 
 async def _record_sender(batch: Batch, passage: Passage, old_speaker_id: int | None) -> None:

@@ -158,7 +158,9 @@ def _list_line(item: ConversationListItem, zone: str) -> str:
     facts = [item.status, "open to the project" if item.access == "project" else "members only"]
     if item.client is not None:
         facts.append(f"client {name_in_line(item.client.name)} ({one_line(item.client.key)})")
-    facts.append(f"last message {local(item.last_message_at, zone)}" if item.last_message_at else "no messages")
+    facts.append(
+        f"last message {local(item.last_message_at, zone)}" if item.last_message_at else "no messages yet"
+    )
     return f'{item.ref} "{name_in_line(item.title)}" [{"; ".join(facts)}]'
 
 
@@ -312,6 +314,8 @@ def _person_line(item: ChatPersonOut) -> str:
         facts.append(f'account "{name_in_line(item.external_user_id)}"')
     if item.verified:
         facts.append("verified")
+    if item.imported:
+        facts.append("all messages from a file")
     if item.ended_at is not None:
         facts.append("earlier entry of this account")
     if item.suggestions:

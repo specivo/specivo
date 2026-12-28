@@ -210,7 +210,7 @@ chats are those in all projects of the client.
 |---|---|
 | `new_issues`, `status_changes`, `comments` | What changed in the client's issues |
 | `client_messages`, `staff_messages` | What people wrote. Staff are the members of the project. Messages of bots and deleted messages do not count |
-| `last_message_at` | The time of the latest message in the chats, a bot's too, also when it is older than `days` |
+| `last_message_at` | The time of the latest message in the chats, a bot's too, also when it is older than `days`. Messages that only [an imported file](chat-sources.md#import-older-history) has do not count |
 
 - `silent`: the issues changed, but nobody wrote in the chats you may open. The work went on, so perhaps
   you talked on the phone or somewhere else that Specivo does not record.

@@ -76,7 +76,8 @@ async def _store_accounts(batch: Batch) -> dict[str, _Known]:
                 "display_name": seen.display_name,
                 "username": seen.username,
                 "first_seen_at": seen.first,
-                "last_seen_at": seen.last,
+                # The source has not seen it yet: a name it sends replaces the file's, also with an older message.
+                "last_seen_at": batch.oldest if batch.imported else seen.last,
             }
             for account, seen in sorted(batch.seen.items())
         ]
@@ -107,12 +108,12 @@ async def _store_accounts(batch: Batch) -> dict[str, _Known]:
 
 
 async def _update_speakers(batch: Batch, known: dict[str, _Known], alive: set[int]) -> bool:
-    """Rename and map the speakers of the batch's accounts; whether anything changed."""
+    """Rename and map the speakers of the batch's accounts, and mark the bots; whether a name or mapping changed."""
     speakers = [batch.speakers[account] for account in known]
     stale = [
         s.speaker_id
-        for s, account in zip(speakers, known.values(), strict=True)
-        if not s.mapped or account.name not in (None, s.label)
+        for s, account, sent in zip(speakers, known.values(), (batch.seen[name] for name in known), strict=True)
+        if not s.mapped or account.name not in (None, s.label) or (sent.is_bot and not s.is_bot)
     ]
     if not stale:
         return False
@@ -127,6 +128,8 @@ async def _update_speakers(batch: Batch, known: dict[str, _Known], alive: set[in
         )
     )
     renamed = _rename(rows, known)
+    for speaker in rows:  # an export file does not say who is a bot
+        speaker.is_bot = speaker.is_bot or batch.seen[speaker.external_user_id or ""].is_bot
     mapped = await _map(batch, [s for s in rows if s.mapped_by is None], known, alive)
     await batch.session.flush()
     return renamed or mapped

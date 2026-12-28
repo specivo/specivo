@@ -328,6 +328,7 @@ def cite(edge: _RawEdge, quote: conversations.ExcerptQuote | None, ref_of: Calla
     edge.anchor = ref_of(quote.parts[0].passages[0].number)
     edge.excerpt = parts_label(quote)
     edge.quote = quote_text(quote) + (" …" if quote.truncated else "")
+    edge.imported = any(p.imported for part in quote.parts for p in part.passages)
     return True
 
 

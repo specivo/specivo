@@ -166,8 +166,11 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   what stays out holds for it. Whoever brings the file can have written it, so it only adds messages: it
   changes no message, account name, member or request. Until the source has sent such a message too
   (`message_keys.imported`), it decides nothing: requests leave it out (`request_tracking.said`) unless a
-  person marked it, readers are told (`MessageOut.imported`), and a speaker is not mapped to a verified user.
-  What the source says about it replaces it.
+  person marked it, it counts for no statistics, and it neither maps its speaker to a user nor makes the user a
+  member. What the source says about it replaces it, and the history keeps nothing of what the file said.
+  The one condition is in `services/file_messages.py`. **Code that reads who wrote** decides with it, and
+  **code that shows the words of a message** passes `imported` on to the reader: the message list, quotes
+  (`QuotePassage`), graph edges, search hits, the context pack and a copy in an issue do.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.

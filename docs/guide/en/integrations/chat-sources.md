@@ -499,17 +499,25 @@ Good to know:
 - Formatting is left out. A link keeps its words, not its address. Of files, only the name, type and size are kept.
 - Senders are the same accounts as those the bot reports. A file never renames an account that Specivo knows. It does
   not say who is a bot, so messages of bots look like those of people. A file alone does not connect an account to the
-  user who [linked it](#link-your-own-chat-account) either: that happens when the bot reports the account in this chat.
+  user who [linked it](#link-your-own-chat-account) either, whether they linked it before the import or after it: that
+  happens when the bot reports the account in this chat. Until then the list of people has `imported` for it.
 - Specivo takes the file as it is, and whoever imports it could have changed it. So each message that only a file brought
   says so: `imported` is `true` in `GET .../chat/7/passages/`, and `imported_by` is the person or agent who imported it.
-  AI agents read `from a file imported by …` next to the sender. The mark goes when the bot sends the message too.
+  AI agents read `from a file imported by …` next to the sender. Search results, quotes on issues and wiki pages, the
+  link graph and the context pack say so too, and a quote that is copied into a new issue begins with a note. The note
+  is part of the issue's text and stays. The mark goes when the bot sends the message too.
+- Such messages do not count in the [client activity report](client-requests.md#clients-whose-chats-are-silent), nor as somebody having written in the
+  chat in the link graph, nor for the time of the chat's last message.
 - **What the bot sends counts more** than a file. When the bot sends a message that only a file brought so far, its text
   and its sender replace those from the file, whatever the versions are. If the bot names no sender, the message has
   none. If the sender or the time differs, the message from the file is deleted (or hidden, as `on_source_delete` says)
-  and the bot's is stored as a new one.
+  and the bot's is stored as a new one. The history says that a message from a file was replaced
+  (`replaced_import`), but not what the file had said: nobody in the chat wrote that.
 - What somebody deleted or hid in Specivo stays so when the bot sends it too, and the
   [audit log](../install/audit-log.md) notes it. This is only for the same message: if the time or the sender differs,
-  the bot's message is stored.
+  the bot's message is stored, and the audit log has both numbers.
+- When the bot reports that a message was deleted which only a file has, that message goes too. Hidden instead of
+  deleted, it keeps its mark: the bot confirmed that there was a message, not what it said.
 - A file adds nobody to the members of a chat, also not somebody who
   [linked their account](#link-your-own-chat-account). The next message they write there does.
 - A [legal hold](../install/configuration.md#legal-hold) keeps what is in the chat. It does not let a file bring in messages

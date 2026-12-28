@@ -134,6 +134,9 @@ up to 50 project keys per search and return a validation error for longer lists.
 
 A result from a transcript or a chat shows who said it, when, and the words. Consecutive passages
 of one speaker count as one result; in a chat, a pause of more than five minutes starts a new one.
+**From an imported file** next to the time means that somebody
+[imported](../integrations/chat-sources.md#import-older-history) at least a part of it and the chat
+itself has not confirmed it.
 A meeting result opens the transcript at that passage. Chats have no page of their own yet, so
 their results are not links.
 

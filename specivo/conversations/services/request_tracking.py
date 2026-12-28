@@ -37,6 +37,7 @@ from specivo.conversations.models.request import DISMISSED, LINKED, MESSAGE_REMO
 from specivo.conversations.models.source import MODE_BACKFILL
 from specivo.conversations.ports import RequestRules
 from specivo.conversations.services import request_bursts, request_reminders
+from specivo.conversations.services.file_messages import only_in_file
 from specivo.conversations.services.ingest_batch import Batch, Reaction
 from specivo.conversations.services.request_bursts import Message
 from specivo.conversations.services.speaker_roles import speaker_roles
@@ -60,7 +61,9 @@ async def follow_batch(batch: Batch, mode: str) -> bool:
         return False
     said_now = [*(m.number for m in batch.stored), *batch.claimed]
     rules = await rules_of(session, chat.project_id)
-    changed = await _follow_messages(session, chat, said_now, rules, mode)
+    # An edit can confirm a message of long ago, as a backfill can bring one.
+    late = set(said_now) if mode == MODE_BACKFILL else batch.claimed_by_edit
+    changed = await _follow_messages(session, chat, said_now, rules, late)
     if rules.reaction_answers and batch.reactions:
         changed = await _follow_reactions(session, chat, batch.reactions, rules) or changed
     return await follow_deleted(session, chat, batch.deleted) or changed
@@ -97,12 +100,12 @@ async def drop_deleted(session: AsyncSession, chat: Conversation, request: Reque
 
 
 async def _follow_messages(
-    session: AsyncSession, chat: Conversation, numbers: Sequence[int], rules: RequestRules, mode: str
+    session: AsyncSession, chat: Conversation, numbers: Sequence[int], rules: RequestRules, late: Collection[int]
 ) -> bool:
+    """*late*: those that open or join a request only while it would not be overdue already."""
     clients, staff = await said(session, chat, Passage.number.in_(numbers)) if numbers else ([], [])
-    if mode == MODE_BACKFILL:
-        now = datetime.now(UTC)
-        clients = [m for m in clients if rules.after(m.occurred_at, rules.gap) >= now]
+    now = datetime.now(UTC)
+    clients = [m for m in clients if m.number not in late or rules.after(m.occurred_at, rules.gap) >= now]
     if not clients and not staff:
         return False
     answers = await _answers_since(session, chat, clients) if clients else []
@@ -163,17 +166,6 @@ def still_said() -> tuple[ColumnElement[bool], ...]:
     return Passage.text_origin != ORIGIN_SYSTEM, Passage.state == STATE_LIVE, ~deleted
 
 
-def _of_file() -> ColumnElement[bool]:
-    """Over passages: known only from an export file, which anybody could have changed."""
-    return exists(
-        select(MessageKey.external_id).where(
-            MessageKey.conversation_id == Passage.conversation_id,
-            MessageKey.external_id == Passage.external_id,
-            MessageKey.imported,
-        )
-    )
-
-
 def _made_request() -> ColumnElement[bool]:
     """Over passages: a request begins or ends with it. One of a file is there only if a person marked it."""
     return exists(
@@ -202,7 +194,7 @@ async def said(
                     Passage.conversation_id == chat.id,
                     *((Passage.text_origin != ORIGIN_SYSTEM,) if with_deleted else still_said()),
                     Speaker.is_bot.is_(False),
-                    *(() if of_files else (or_(~_of_file(), _made_request()),)),
+                    *(() if of_files else (or_(~only_in_file(), _made_request()),)),
                     *where,
                 )
                 .order_by(Passage.occurred_at, Passage.number)
@@ -278,7 +270,7 @@ async def _answers_since(session: AsyncSession, chat: Conversation, clients: Seq
         Passage.id >= id_lower_bound(since),
         Passage.occurred_at >= since,
         Speaker.user_id.is_not(None),
-        ~_of_file(),
+        ~only_in_file(),
         or_(*here),
     )
     return staff

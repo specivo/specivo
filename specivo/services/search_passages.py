@@ -339,6 +339,7 @@ def _row(hit: conversations.SearchHitDetails, title: str, project_key: str) -> S
         occurred_at=hit.occurred_at,
         start_ms=hit.start_ms,
         thread=hit.thread_id,
+        imported=hit.imported,
     )
 
 

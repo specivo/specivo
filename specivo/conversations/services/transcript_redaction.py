@@ -181,7 +181,7 @@ from specivo.conversations.policy import (
     policy_for,
 )
 from specivo.conversations.schemas.transcript_review import HiddenAttachment, PassageRedactionOut
-from specivo.conversations.services import message_attachments, passage_hooks, passage_revisions
+from specivo.conversations.services import file_messages, message_attachments, passage_hooks, passage_revisions
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 
@@ -680,6 +680,9 @@ async def list_for_reader(
         session, reader, conversation.project_id, {i for i in user_ids if i is not None}
     )
     items = [_redaction_out(red, rev, people, privileged=privileged) for red, rev in rows]
+    of_file = await file_messages.numbers_of(session, conversation, {item.passage_number for item in items})
+    for item in items:
+        item.imported = item.passage_number in of_file
     return items, total
 
 

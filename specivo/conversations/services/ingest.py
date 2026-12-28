@@ -289,9 +289,13 @@ async def _finish(batch: Batch, row: IngestBatch, results: Sequence[EventOut]) -
     values: dict[str, Any] = {"updated_at": Conversation.updated_at}
     if not batch.imported:  # the totals of what the source sent
         values["ingest_totals"] = {n: int(chat.ingest_totals.get(n, 0)) + count for n, count in counts.items()}
+    # A file does not say when somebody last wrote; the source does, also about a message the file had.
+    confirmed = [] if batch.imported else [*batch.stored, *(m for m in batch.updated if m.number in batch.claimed)]
+    if confirmed:
+        latest = max(m.occurred_at for m in confirmed)
+        values["last_message_at"] = func.greatest(Conversation.last_message_at, latest)
     if batch.stored:
         times = [m.occurred_at for m in batch.stored]
-        values["last_message_at"] = func.greatest(Conversation.last_message_at, max(times))
         values["history_starts_at"] = func.least(Conversation.history_starts_at, min(times))
     await session.execute(
         update(Conversation)
@@ -306,15 +310,26 @@ async def _audit(batch: Batch, mode: str, counts: dict[str, int]) -> None:
     """The call (throttled), the messages it deleted, and those whose edits were not taken (throttled)."""
     session, chat, source_id = batch.session, batch.conversation, batch.source.id
     journal = ports.journal()
-    if batch.deleted:
+    if deleted := [number for number in batch.deleted if number not in batch.replaced]:
         await message_deletion.audit(
             session,
             chat,
             batch.actor,
-            batch.deleted,
+            deleted,
             mode=message_deletion.at_source(chat, settings_of(batch.source).on_source_delete),
             origin=message_deletion.BY_SOURCE,
             source_id=source_id,
+        )
+    if batch.replaced:  # somebody hid or deleted them, and another message has their id now
+        old = sorted(batch.replaced)
+        await message_deletion.audit(
+            session,
+            chat,
+            batch.actor,
+            old,
+            origin=message_deletion.BY_SOURCE,
+            source_id=source_id,
+            replaced_by=[batch.replaced[number] for number in old],
         )
     if batch.suppressed or batch.kept_deleted:
         kept_out: dict[str, Any] = {"numbers": sorted(batch.suppressed | batch.kept_deleted)}

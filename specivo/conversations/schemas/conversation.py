@@ -129,7 +129,9 @@ class ConversationListItem(BaseModel):
     notice: ChatNoticeOut
     author: ParticipantUserOut | None
     member_count: int
-    last_message_at: datetime | None
+    last_message_at: datetime | None = Field(
+        description="The latest message the source sent; one that only an imported export file has does not count"
+    )
     lock_version: int
     created_at: datetime
     updated_at: datetime

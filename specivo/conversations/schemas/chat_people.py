@@ -44,6 +44,10 @@ class ChatPersonOut(SpeakerOut):
     verified: bool = Field(description="Whether the mapped user proved that the account is theirs")
     is_bot: bool
     last_passage_number: int | None
+    imported: bool = Field(
+        description="Whether all their messages are known only from an export file: the chat itself has not confirmed "
+        "that this account wrote"
+    )
     ended_at: datetime | None = Field(
         description="When the account was linked or unlinked: its later messages belong to another entry of the list"
     )
