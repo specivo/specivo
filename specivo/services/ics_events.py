@@ -208,13 +208,12 @@ def zoned_start(event: Event, start: datetime, end: datetime | None = None) -> E
     return event
 
 
-def describe(url: str | None, *, status: str | None = None, assignee: str | None = None) -> str:
+def describe(url: str, *, status: str | None = None, assignee: str | None = None) -> str:
     """The description: status, assignee and link only."""
     lines = []
     if status:
         lines.append(_("Status: %(status)s") % {"status": clean_text(status, single_line=True)})
     if assignee:
         lines.append(_("Assignee: %(name)s") % {"name": clean_text(assignee, single_line=True)})
-    if url:
-        lines.append(url)
+    lines.append(url)
     return "\n".join(lines)
