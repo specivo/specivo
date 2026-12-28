@@ -57,7 +57,7 @@ from specivo.models.notification import Notification
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
-from specivo.services import acting_principal, attachment_service, meeting_media_probe
+from specivo.services import acting_principal, attachment_service, calendar_service, meeting_media_probe
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService
@@ -250,10 +250,16 @@ class LeakSource:
     canaries: dict[str, str]
 
 
+#: The calendar's fixed "now": two days after the restricted meeting.
+CALENDAR_NOW = datetime(2026, 12, 2, 18, 0, tzinfo=UTC)
+
+
 def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RuleRuns:
     """What the build needs from the test: rule runs it can drive, and an upload folder of its own."""
     monkeypatch.setattr(attachment_service, "_upload_dir", tmp_path / "attachments")
     monkeypatch.setattr(meeting_media_probe, "queue_probes", lambda items: len(items))
+    # A calendar feed looks back 30 days from today; by the real clock it loses the meeting of 30 Nov 2026.
+    monkeypatch.setattr(calendar_service, "utc_now", lambda: CALENDAR_NOW)
     return RuleRuns(monkeypatch)
 
 
