@@ -365,6 +365,29 @@ def test_the_edit_dialog_and_the_panel_know_of_each_other(
     assert api_client.get(path).json()["scope"] == "project_and_subprojects"
 
 
+def test_edit_repository_returns_to_save_if_the_conflict_retry_fails(
+    admin_page: Page, api_client: httpx.Client, connected: dict
+) -> None:
+    _open_panel(admin_page, connected["project"]["key"])
+    admin_page.get_by_test_id("repository-row").get_by_role("button", name="Edit", exact=True).click()
+    path = _path(connected)
+    assert api_client.patch(path, json={"scope": "project_and_subprojects"}).is_success
+    save = admin_page.get_by_test_id("repository-save")
+    save.click()
+    expect(admin_page.get_by_test_id("repository-conflict")).to_be_focused()
+
+    def fail_retry(route: Route) -> None:
+        if route.request.method == "PATCH":
+            route.fulfill(status=400, json={"errors": [{"message": "Repository settings could not be saved."}]})
+        else:
+            route.continue_()
+
+    admin_page.route(f"**{path}", fail_retry)
+    admin_page.get_by_test_id("repository-conflict-use-mine").click()
+    expect(admin_page.get_by_text("Repository settings could not be saved.")).to_be_visible()
+    expect(save).to_be_focused()
+
+
 def test_a_half_filled_rule_is_shown_when_mirroring_is_turned_off(
     admin_page: Page, api_client: httpx.Client, connected: dict
 ) -> None:
