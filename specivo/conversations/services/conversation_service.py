@@ -9,7 +9,7 @@ already decided that, in the same transaction.
   kind (``project_counters``, for kinds without a core row).
 - :func:`lock` takes the conversation's row lock and reloads it: every writer
   of its passages holds it, after the owner's row lock.
-- :func:`delete` and :func:`purge_project` remove conversations; everything
+- :func:`delete_conversation` and :func:`project_purge_batches` remove conversations; everything
   in ``conv`` that belongs to them goes by cascade inside the schema.
 - :func:`replace_members` makes the members with one origin exactly the
   given set (an idempotent full replace) and sets ``access``.
@@ -40,6 +40,7 @@ from specivo.conversations.models.identity import IdentityMemory
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.models.source import ConnectCode
 from specivo.conversations.services import index
+from specivo.core.delete_batches import Batch, Cascade
 from specivo.core.exceptions import NotFoundError
 
 
@@ -179,6 +180,43 @@ async def ids_of_project(session: AsyncSession, project_id: int) -> list[int]:
     return list(await session.scalars(select(Conversation.id).where(Conversation.project_id == project_id)))
 
 
+async def project_conversation_ids(session: AsyncSession, project_id: int, *, after: int, limit: int) -> list[int]:
+    """One page of ids for purging soft references held by the caller."""
+    return list(
+        await session.scalars(
+            select(Conversation.id)
+            .where(Conversation.project_id == project_id, Conversation.id > after)
+            .order_by(Conversation.id)
+            .limit(limit)
+        )
+    )
+
+
+async def project_purge_batches(session: AsyncSession) -> tuple[Batch, ...]:
+    """Bounded deletion plan for everything the conversations package owns for a project."""
+    plan = await Cascade.load(session, "conv", "conversations", "project_id")
+    if plan.blocking_foreign_keys():
+        raise ValueError("A conversation purge needs an explicit rule for a blocking foreign key")
+    if plan.self_cascades():
+        raise ValueError("A conversation purge needs an explicit rule for a self cascade")
+    batches = [batch for table in plan.order for batch in (*plan.cleanup(table), plan.delete(table))]
+    batches.extend(
+        Batch("conv", model.__tablename__, "r.project_id = :project_id")
+        for model in (ProjectCounter, ConnectCode, IdentityMemory)
+    )
+    return tuple(batches)
+
+
+async def project_purge_blocker(session: AsyncSession, project_id: int) -> str | None:
+    """Name one table with project-owned data that still needs a purge pass."""
+    from sqlalchemy import exists
+
+    for model in (Conversation, ProjectCounter, ConnectCode, IdentityMemory):
+        if await session.scalar(select(exists().where(model.project_id == project_id))):
+            return f"conv.{model.__tablename__}"
+    return None
+
+
 async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
     """Row-lock every conversation of *project_id*, in id order (no deadlock with another locker); their ids."""
     return list(
@@ -189,18 +227,6 @@ async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
             .with_for_update()
         )
     )
-
-
-async def purge_project(session: AsyncSession, project_id: int) -> int:
-    """Delete every conversation of *project_id*, its counters, connect codes and memory; how many went."""
-    result = await session.execute(
-        delete(Conversation).where(Conversation.project_id == project_id).returning(Conversation.id)
-    )
-    gone = len(result.all())
-    await session.execute(delete(ProjectCounter).where(ProjectCounter.project_id == project_id))
-    await session.execute(delete(ConnectCode).where(ConnectCode.project_id == project_id))
-    await session.execute(delete(IdentityMemory).where(IdentityMemory.project_id == project_id))
-    return gone
 
 
 async def replace_members(

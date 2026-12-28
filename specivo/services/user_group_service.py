@@ -191,7 +191,8 @@ class UserGroupService:
         project_count = (
             select(func.count())
             .select_from(Member)
-            .where(Member.group_id == UserGroup.id)
+            .join(Project, Project.id == Member.project_id)
+            .where(Member.group_id == UserGroup.id, Project.deleting_at.is_(None))
             .correlate(UserGroup)
             .scalar_subquery()
         )
@@ -308,7 +309,7 @@ class UserGroupService:
             .join(Member, Member.project_id == Project.id)
             .outerjoin(MemberRole, MemberRole.member_id == Member.id)
             .outerjoin(Role, Role.id == MemberRole.role_id)
-            .where(Member.group_id == group_id)
+            .where(Member.group_id == group_id, Project.deleting_at.is_(None))
             .order_by(Project.key, Role.name)
         )
         rows = (await session.execute(stmt)).all()

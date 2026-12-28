@@ -260,7 +260,7 @@ async def list_projects_with_anonymous_permissions(session: AsyncSession) -> lis
     """
     stmt = (
         select(Project)
-        .where(Project.anonymous_permissions.op("<>")(text("'[]'::jsonb")))
+        .where(Project.deleting_at.is_(None), Project.anonymous_permissions.op("<>")(text("'[]'::jsonb")))
         .order_by(Project.name, Project.id)
     )
     return list((await session.execute(stmt)).scalars().all())

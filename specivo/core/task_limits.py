@@ -87,6 +87,8 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}link_suggestions.compute_similar_links": TaskFamily.INDEXING,
     f"{_T}concepts.extract_concepts": TaskFamily.INDEXING,
     # Maintenance: corpus-wide, resumable or idempotent.
+    f"{_T}project_purge.purge_project": TaskFamily.MAINTENANCE,
+    f"{_T}project_purge.dispatch_project_purges": TaskFamily.CLEANUP,
     f"{_T}embeddings.backfill_model_embeddings": TaskFamily.MAINTENANCE,
     f"{_T}embeddings.embed_missing_conversation_chunks": TaskFamily.MAINTENANCE,
     f"{_T}conversations.index_conversations": TaskFamily.MAINTENANCE,

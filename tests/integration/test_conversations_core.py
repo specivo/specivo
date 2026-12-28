@@ -24,16 +24,17 @@ from collections.abc import Iterator
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.ids import month_of
 from specivo.conversations.models.conversation import Conversation, ConversationMember
 from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
-from specivo.services.project_service import ProjectService
+from specivo.models.search import EmbeddingModel
 from tests.integration.conversation_helpers import SECRET, full_transcript, import_transcript
 from tests.integration.meeting_world import World, build_world, call, create_meeting
+from tests.integration.project_purge_helpers import request_and_purge
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -355,10 +356,12 @@ async def test_deleting_a_meeting_removes_its_conversation_and_every_row_of_it(
 async def test_deleting_a_project_removes_its_conversations(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
+    # This fixture also runs on a test stack with the default model seeded.
+    await db_session.execute(update(EmbeddingModel).where(EmbeddingModel.is_default).values(is_default=False))
     meeting = await full_transcript(client, world, db_session)
     conversation_id = meeting.conversation_id
     project = world.project
-    await ProjectService().delete(db_session, project)
+    await request_and_purge(db_session, project, world.user("admin"))
     await db_session.flush()
     assert all(count == 0 for count in (await _rows_of(db_session, conversation_id)).values())
     left = await db_session.scalar(

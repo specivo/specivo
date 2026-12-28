@@ -6,6 +6,7 @@ The files of such rows are left to the nightly file sweep
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from sqlalchemy import and_, exists, or_, select
@@ -25,21 +26,34 @@ _CONTAINER_IDS = {"Issue": Issue.id, "Journal": Journal.id, "WikiPage": WikiPage
 _attachments = AttachmentService()
 
 
-async def collect_project_attachment_ids(session: AsyncSession, project_id: int) -> list[int]:
-    """Find attachments whose parents a project deletion may remove."""
+def _project_attachments(project_id: int) -> ColumnElement[bool]:
     issues = select(Issue.id).where(Issue.project_id == project_id)
     pages = select(WikiPage.id).join(Wiki, Wiki.id == WikiPage.wiki_id).where(Wiki.project_id == project_id)
     comments = select(Journal.id).where(
         or_(Journal.project_id == project_id, Journal.issue_id.in_(issues), Journal.wiki_page_id.in_(pages))
     )
     meetings = select(Meeting.id).where(Meeting.project_id == project_id)
-    belongs = or_(
+    return or_(
         and_(Attachment.container_type == "Issue", Attachment.container_id.in_(issues)),
         and_(Attachment.container_type == "WikiPage", Attachment.container_id.in_(pages)),
         and_(Attachment.container_type == "Journal", Attachment.container_id.in_(comments)),
         and_(Attachment.container_type == MEETING_CONTAINER, Attachment.container_id.in_(meetings)),
     )
-    return list(await session.scalars(select(Attachment.id).where(belongs)))
+
+
+async def remove_project_attachment_batch(session: AsyncSession, project_id: int, limit: int) -> int:
+    """Remove one batch before its containers go, including their files after commit."""
+    rows = (
+        await session.scalars(
+            select(Attachment)
+            .where(_project_attachments(project_id))
+            .order_by(Attachment.id)
+            .limit(min(limit, _BATCH_SIZE))
+            .with_for_update()
+        )
+    ).all()
+    await _delete_rows(session, rows, unlink_files=True)
+    return len(rows)
 
 
 async def remove_orphan_attachment_rows(session: AsyncSession, *, only_ids: list[int] | None = None) -> int:
@@ -79,11 +93,15 @@ async def _remove_rows(session: AsyncSession, predicate: ColumnElement[bool], *,
         if not rows:
             return count
         after = rows[-1].id
-        paths: list[Path] = []
-        for attachment in rows:
-            paths.extend(_attachments.stored_paths(attachment))
-            await session.delete(attachment)
-        await session.flush()  # ORM flush listeners remove any search index entries.
-        if unlink_files:
-            unlink_after_commit(session, paths)
+        await _delete_rows(session, rows, unlink_files=unlink_files)
         count += len(rows)
+
+
+async def _delete_rows(session: AsyncSession, rows: Sequence[Attachment], *, unlink_files: bool) -> None:
+    paths: list[Path] = []
+    for attachment in rows:
+        paths.extend(_attachments.stored_paths(attachment))
+        await session.delete(attachment)
+    await session.flush()  # ORM flush listeners remove any search index entries.
+    if unlink_files:
+        unlink_after_commit(session, paths)

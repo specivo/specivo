@@ -66,6 +66,7 @@ class AuditEvent(StrEnum):
     ATTACHMENT_DELETED = "attachment_deleted"
     ATTACHMENT_UPDATED = "attachment_description_updated"
     PROJECT_KEY_RENAMED = "project_key_renamed"
+    PROJECT_DELETE_STARTED = "project_delete_started"
     PROJECT_DELETED = "project_deleted"
     # A connected repository moved to another forge: new hook URL, new secret.
     REPOSITORY_PROVIDER_CHANGED = "repository_provider_changed"
@@ -1022,6 +1023,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
     **dict.fromkeys(
         [
             AuditEvent.PROJECT_KEY_RENAMED,
+            AuditEvent.PROJECT_DELETE_STARTED,
             AuditEvent.PROJECT_DELETED,
             AuditEvent.REPOSITORY_PROVIDER_CHANGED,
             AuditEvent.ISSUE_MIRROR_ENABLED,

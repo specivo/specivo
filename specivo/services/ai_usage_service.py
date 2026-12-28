@@ -245,6 +245,12 @@ _STORED_SCALE = Decimal("0.00000001")
 RECOMPUTE_BATCH = 500
 
 
+def live_usage_projects() -> ColumnElement[bool]:
+    """Keep unassigned usage and hide usage attached to a project being purged."""
+    deleting = select(Project.id).where(Project.deleting_at.is_not(None))
+    return or_(AiUsageEntry.project_id.is_(None), AiUsageEntry.project_id.not_in(deleting))
+
+
 def _invalid(message: str, field_name: str, code: str = "ai_usage_invalid") -> AppError:
     return AppError(code=code, message=message, status_code=422, field=field_name)
 
@@ -560,7 +566,7 @@ class AiUsageService:
         """
         from specivo.services import issue_read_rule
 
-        if user.is_anonymous or not project_in_scope(project.id):
+        if project.deleting_at is not None or user.is_anonymous or not project_in_scope(project.id):
             return false()
 
         async def rule(reader: User) -> ColumnElement[bool] | None:
@@ -629,7 +635,9 @@ class AiUsageService:
         async def rule(reader: User) -> ColumnElement[bool] | None:
             return await self._entries_clause_any(session, reader, issue_read_rule.own_ids(reader, user))
 
-        clause = await issue_read_rule.for_both(session, user, rule)
+        visible = await issue_read_rule.for_both(session, user, rule)
+        live = live_usage_projects()
+        clause = live if visible is None else and_(visible, live)
         if not is_limited_key():
             return clause
         key_id = limited_key_id()
@@ -640,7 +648,7 @@ class AiUsageService:
             else false()
         )
         limit = or_(in_scope if in_scope is not None else false(), unassigned_by_key)
-        return limit if clause is None else and_(clause, limit)
+        return and_(clause, limit)
 
     async def get_visible(self, session: AsyncSession, entry_id: int, user: User) -> AiUsageEntry:
         """Return entry *entry_id* if *user* may read it; otherwise 404, so ids cannot be probed."""
@@ -2277,7 +2285,9 @@ class AiUsageService:
             rows = (await session.execute(select(User).where(id_in(User.id, user_ids)))).scalars().all()
             refs.users = {u.id: u for u in rows}
         if project_ids:
-            rows_p = await session.execute(select(Project.id, Project.key).where(id_in(Project.id, project_ids)))
+            rows_p = await session.execute(
+                select(Project.id, Project.key).where(id_in(Project.id, project_ids), Project.deleting_at.is_(None))
+            )
             refs.project_keys = {pid: key for pid, key in rows_p.all()}
         if issue_ids:
             stmt = select(Issue.id, Issue.project_key, Issue.sequence_number).where(id_in(Issue.id, issue_ids))

@@ -227,7 +227,7 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
     from specivo.services import acting_principal, issue_read_rule
     from specivo.services.journal_service import JournalService
 
-    if not await issue_read_rule.module_on(session, project.id):
+    if project.deleting_at is not None or not await issue_read_rule.module_on(session, project.id):
         return None
     is_admin = await acting_principal.account_holds_admin(session, user)
     person_id: int | None = None

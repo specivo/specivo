@@ -14,9 +14,9 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services import project_purge
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
-from specivo.services.project_service import ProjectService
 from specivo.testing.no_ai import AiGuard
 from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory
@@ -33,6 +33,7 @@ from tests.integration.client_world import (
     of,
 )
 from tests.integration.meeting_world import World, call, forget_audit_throttle, join
+from tests.integration.project_purge_helpers import request_and_purge
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -500,7 +501,7 @@ async def test_a_deleted_home_leaves_the_client_in_use_and_to_administrators(
     number = (await create_chat(client, world))["number"]
     await _set_client(client, world, number, made["id"])
     await make_client(client, world, "Orchard Foods")
-    await ProjectService().delete(db_session, world.other)
+    await request_and_purge(db_session, world.other, world.user("admin"))
     await db_session.commit()
     path = f"{CLIENTS}{made['key']}/"
     for who in ("author", "manager"):
@@ -674,11 +675,16 @@ async def test_an_external_participant_belongs_to_a_client_of_the_project(
     assert cleared.json()["client"] is None
 
 
+@pytest.mark.parametrize("pending", [True, False])
 async def test_a_deleted_project_leaves_the_client_to_administrators(
-    client: AsyncClient, db_session: AsyncSession, world: World
+    client: AsyncClient, db_session: AsyncSession, world: World, pending: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     made = await make_client(client, world, "Harbour Lines", who="other_member", projects=[{"key": world.other.key}])
-    await ProjectService().delete(db_session, world.other)
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    if pending:
+        await project_purge.request_purge(db_session, world.other, world.user("admin"), None)
+    else:
+        await request_and_purge(db_session, world.other, world.user("admin"))
     await db_session.commit()
     assert await names(client, world, "other_member", CLIENTS) == []
     assert await names(client, world, "scoped", CLIENTS) == []
@@ -688,3 +694,9 @@ async def test_a_deleted_project_leaves_the_client_to_administrators(
     assert done.status_code == 200, done.text
     assert await names(client, world, "author", CLIENTS) == ["Harbour Lines"]
     assert await db_session.scalar(select(Client.id).where(Client.id == made["id"])) is not None
+    given = await change(client, world, "admin", made, home_project=world.project.key)
+    assert given["home_project"] == world.project.key
+    assert (await _links(db_session, made["id"])) == {
+        world.project.id: False,
+        **({world.other.id: False} if pending else {}),
+    }

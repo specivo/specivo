@@ -365,7 +365,9 @@ async def _settings_general(db: AsyncSession, project: Project) -> dict[str, Any
         select(Role).where(Role.builtin == 0, Role.assignable.is_(True)).order_by(Role.position)
     )
     roles = [{"id": r.id, "name": r.name} for r in roles_result.scalars().all()]
-    all_projects_result = await db.execute(select(Project).where(Project.status == 1).order_by(Project.name))
+    all_projects_result = await db.execute(
+        select(Project).where(Project.status == 1, Project.deleting_at.is_(None)).order_by(Project.name)
+    )
     own_path = project.path
     available_parents = [
         {"id": p.id, "key": p.key, "name": p.name}

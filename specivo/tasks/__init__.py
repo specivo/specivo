@@ -113,6 +113,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.conversations.ensure_conversation_partitions",
                 "schedule": 86400,  # daily
             },
+            "dispatch-project-purges": {
+                "task": "specivo.tasks.project_purge.dispatch_project_purges",
+                "schedule": 60,
+                "options": {"expires": 55},
+            },
             # The search index of meetings and chats, then the embeddings a lost task left out
             # (also queued at worker start).
             "index-conversations": {
@@ -441,6 +446,7 @@ from specivo.tasks import (  # noqa: E402, F401
     media,
     meetings,
     notifications,
+    project_purge,
     recurring,
     repositories,
     search,

@@ -71,6 +71,8 @@ class JobRow:
 
 
 def _filtered[*Ts](query: Select[*Ts], wanted: JobFilter) -> Select[*Ts]:
+    hidden = select(Project.id).where(Project.deleting_at.is_not(None))
+    query = query.where((SpeechJob.project_id.is_(None)) | SpeechJob.project_id.not_in(hidden))
     if wanted.status is not None:
         query = query.where(SpeechJob.status == wanted.status)
     if wanted.project_id is not None:

@@ -106,7 +106,10 @@ async def _lock_projects(session: AsyncSession, project_ids: Iterable[int], fiel
     """
     wanted = set(project_ids)
     found = await session.scalars(
-        select(Project.id).where(id_in(Project.id, wanted)).order_by(Project.id).with_for_update(key_share=True)
+        select(Project.id)
+        .where(id_in(Project.id, wanted), Project.deleting_at.is_(None))
+        .order_by(Project.id)
+        .with_for_update(key_share=True)
     )
     if set(found) != wanted:
         raise ValidationError(_("One of the projects does not exist any more"), field=field)
@@ -178,7 +181,7 @@ class ClientService:
         rows = await session.execute(
             select(ClientProject, Project)
             .join(Project, Project.id == ClientProject.project_id)
-            .where(id_in(ClientProject.client_id, [c.id for c in clients]))
+            .where(id_in(ClientProject.client_id, [c.id for c in clients]), Project.deleting_at.is_(None))
             .order_by(Project.key)
         )
         links = list(rows.tuples())

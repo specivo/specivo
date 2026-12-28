@@ -8,23 +8,26 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.request import Request
 from specivo.models.client import Client, ClientProject
 from specivo.models.issue import Issue
 from specivo.models.passage_link import PassageLink
 from specivo.models.passage_quote_copy import PassageQuoteCopy
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services import client_issues
+from specivo.services import client_issues, project_purge
 from specivo.services.issue_service import IssueService
 from specivo.testing.no_ai import AiGuard
 from tests.integration.browser_session import browser_headers
 from tests.integration.ingest_world import conversation_of, sent, stored
-from tests.integration.meeting_world import World, call, forget_audit_throttle, join
+from tests.integration.meeting_world import World, add_issue, call, forget_audit_throttle, join
+from tests.integration.project_purge_helpers import request_and_purge
 from tests.integration.request_world import (
     act,
     build_request_world,
     client_says,
     in_chat,
+    link_to,
     listed,
     one_request,
     with_staff,
@@ -130,6 +133,33 @@ async def test_an_issue_of_another_project_gets_no_words_by_default(
     made = await act(client, world, "author", request, "issue", **_new(world, project_key=world.other.key))
     assert (made.status_code, made.json()["quote_copied"]) == (201, False)
     assert made.json()["issue_ref"].startswith(f"{world.other.key}-")
+
+
+async def test_purging_the_project_of_a_linked_issue_keeps_the_other_issue(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    await _open_to_project(db_session, source)
+    editor = await db_session.scalar(select(Role).where(Role.name == "CRI Editor"))
+    assert editor is not None
+    await join(db_session, world.user("author"), world.other, editor)
+    await db_session.commit()
+    request = await one_request(client, world, source, FIRST)
+    made = await act(client, world, "author", request, "issue", **_new(world, project_key=world.other.key))
+    assert made.status_code == 201, made.text
+    original = made.json()["issue_id"]
+    alternate = await add_issue(db_session, world, "Alternative issue")
+    await db_session.commit()
+    linked = await link_to(client, db_session, world, source, request["first_number"], alternate.display_key)
+    assert linked.status_code in {200, 201}, linked.text
+    req_id = request["id"]
+    assert await db_session.scalar(select(Request.issue_id).where(Request.id == req_id)) == original
+
+    await request_and_purge(db_session, world.other, world.user("admin"))
+
+    assert await db_session.scalar(select(Request.issue_id).where(Request.id == req_id)) == alternate.id
+    assert await db_session.scalar(select(Issue.id).where(Issue.id == original)) is None
+    assert await db_session.scalar(select(PassageLink.id).where(PassageLink.target_issue_id == original)) is None
 
 
 async def test_nothing_is_copied_once_words_of_the_chat_are_hidden(

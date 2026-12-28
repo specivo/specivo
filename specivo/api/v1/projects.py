@@ -48,11 +48,12 @@ from specivo.services.link_suggestion_service import similarity_threshold
 from specivo.services.mail_reply_settings import project_reply_by_email
 from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
+from specivo.services.project_purge import request_purge
 from specivo.services.project_service import Principal, ProjectService
 from specivo.services.provenance import agent_confirm_allowed
 from specivo.services.search_impressions import project_allows as search_impressions_allowed
 from specivo.services.search_impressions import project_setting as search_impressions_setting
-from specivo.services.security_audit_service import AuditEvent, MemberAction, SecurityAuditService
+from specivo.services.security_audit_service import MemberAction, SecurityAuditService
 from specivo.services.similar_issues import project_setting_enabled
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -343,26 +344,9 @@ async def delete_project(
     current_user: Annotated[User, Depends(require_admin_api)],
     db: AsyncSession = DB_SESSION,
 ) -> None:
-    """Delete a project with all its issues, wiki pages and time entries. Instance admins only.
-
-    Irreversible, so it is not a project manager's call (archiving, the
-    reversible way, is admin-only too). A project with subprojects is refused
-    with 409. The deletion is audited.
-    """
+    """Hide a project immediately and queue permanent deletion. Instance admins only."""
     project = await _service.get_by_key(db, key.upper())
-    details = {"project_key": project.key, "name": project.name, "identifier": project.identifier}
-    project_id = project.id
-    await _service.delete(db, project)
-    await _audit.log_event(
-        session=db,
-        event_type=AuditEvent.PROJECT_DELETED,
-        user_id=current_user.id,
-        project_id=project_id,
-        resource_type="project",
-        resource_id=project_id,
-        details=details,
-        request=request,
-    )
+    await request_purge(db, project, current_user, request)
 
 
 # ---------------------------------------------------------------------------

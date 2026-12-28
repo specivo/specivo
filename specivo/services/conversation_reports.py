@@ -35,6 +35,7 @@ from specivo.core.sql_ids import id_in
 from specivo.models.client import Client, ClientProject
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
+from specivo.models.project import Project
 from specivo.schemas.conversation_report import ClientActivity, ClientActivityReport, ConversationRequestReport
 from specivo.services import client_access, client_issues
 from specivo.services.conversation_lookup import find_project
@@ -45,7 +46,6 @@ if TYPE_CHECKING:
     from fastapi import Request
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from specivo.models.project import Project
     from specivo.models.user import User
 
 DEFAULT_PERIOD_DAYS = 30
@@ -185,7 +185,9 @@ async def _projects_of(session: AsyncSession, clients: Iterable[Client]) -> dict
     """The projects each client is linked to, by its id."""
     projects: dict[int, set[int]] = {client.id: set() for client in clients}
     rows = await session.execute(
-        select(ClientProject.client_id, ClientProject.project_id).where(id_in(ClientProject.client_id, projects))
+        select(ClientProject.client_id, ClientProject.project_id)
+        .join(Project, Project.id == ClientProject.project_id)
+        .where(id_in(ClientProject.client_id, projects), Project.deleting_at.is_(None))
     )
     for client_id, project_id in rows:
         projects[client_id].add(project_id)

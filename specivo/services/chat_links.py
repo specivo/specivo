@@ -41,6 +41,9 @@ from specivo.services.permission_service import check_module_permission
 from specivo.services.provenance import stamp
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
+    from sqlalchemy.sql.elements import ColumnElement
+
     from specivo.models.user import User
 
 type Item = tuple[str, int]
@@ -151,18 +154,46 @@ async def links_out(session: AsyncSession, links: Collection[PassageLink], reade
 
 async def forget_issue(session: AsyncSession, issue_id: int, actor: User | None) -> None:
     """The issue is about to be deleted: its links from chats go, and their requests follow what is left."""
-    linked = select(PassageLink.conversation_id).where(PassageLink.target_issue_id == issue_id).distinct()
-    for conversation_id in sorted(await session.scalars(linked)):
-        chat = await conversations.get(session, conversation_id)
-        if chat.kind != conversations.KIND_CHAT:
+    await _forget_links(session, PassageLink.target_issue_id == issue_id, actor)
+
+
+async def forget_purged_links(session: AsyncSession, link_ids: list[int]) -> int:
+    """Remove a bounded set of links, settling requests in any chat that lost one."""
+    return await _forget_links(session, PassageLink.id.in_(link_ids), None, include_other=True)
+
+
+async def _forget_links(
+    session: AsyncSession, predicate: ColumnElement[bool], actor: User | None, *, include_other: bool = False
+) -> int:
+    linked = select(PassageLink.conversation_id).where(predicate).distinct().order_by(PassageLink.conversation_id)
+    removed = 0
+    for conversation_id in await session.scalars(linked):
+        try:
+            chat = await conversations.get(session, conversation_id)
+            if chat.kind != conversations.KIND_CHAT:
+                continue
+            chat = await conversations.lock(session, chat)
+        except NotFoundError:
+            # The conversation and its links may have been deleted while waiting.
             continue
-        chat = await conversations.lock(session, chat)
-        rows = [row for row in await _links(session, chat) if row.target_issue_id == issue_id]
-        numbers = await _numbers(session, [row.excerpt_id for row in rows])
-        for row in rows:
-            await session.delete(row)
-        await session.flush()
-        await settle(session, chat, {n for of_link in numbers.values() for n in of_link}, actor)
+        removed += await _forget_chat_links(session, chat, predicate, actor)
+    if include_other:
+        # A meeting link never affects a request.
+        result = await session.execute(delete(PassageLink).where(predicate))
+        removed += cast("CursorResult", result).rowcount
+    return removed
+
+
+async def _forget_chat_links(
+    session: AsyncSession, chat: conversations.Conversation, predicate: ColumnElement[bool], actor: User | None
+) -> int:
+    rows = list(await session.scalars(select(PassageLink).where(PassageLink.conversation_id == chat.id, predicate)))
+    if not rows:
+        return 0
+    numbers = await _numbers(session, [row.excerpt_id for row in rows])
+    await session.execute(delete(PassageLink).where(PassageLink.id.in_([row.id for row in rows])))
+    await settle(session, chat, {n for of_link in numbers.values() for n in of_link}, actor)
+    return len(rows)
 
 
 async def forget_chat(session: AsyncSession, conversation_id: int) -> None:

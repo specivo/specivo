@@ -303,3 +303,16 @@ From here you typically branch out to:
 - [Sprints](sprints.md) — plan and run time-boxed iterations.
 - [Recurring tasks](recurring-tasks.md) — patterns that generate issues automatically on a schedule.
 - [Time tracking](time-tracking.md) — log hours and read reports.
+
+
+## Deleting a project
+
+Instance administrators can permanently delete a project through
+`DELETE /api/v1/projects/<key>/`. Move or delete its subprojects first.
+The project disappears from its pages, lists and search when the request
+succeeds. The worker removes its data in batches and releases the key when
+the purge finishes. In **Admin → Projects**, **Projects being deleted**
+shows when deletion was requested, the last attempt, how many attempts
+ran, how many rows the worker removed and the last error. The worker retries
+unfinished purges, starting with projects it has never tried or tried
+least recently. The audit log records who started the purge and the final counts.

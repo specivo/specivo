@@ -192,7 +192,9 @@ class CoreProjectAccess:
 
     async def lock_project(self, session: AsyncSession, project_id: int) -> bool:
         found = await session.scalar(
-            select(Project.id).where(Project.id == project_id).with_for_update(read=True, key_share=True)
+            select(Project.id)
+            .where(Project.id == project_id, Project.deleting_at.is_(None))
+            .with_for_update(read=True, key_share=True)
         )
         return found is not None
 

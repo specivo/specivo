@@ -303,7 +303,9 @@ async def test_project_deletion_is_audited(
     rows = (
         (
             await db_session.execute(
-                only_own_audit_rows(select(SecurityAuditLog)).where(SecurityAuditLog.event_type == "project_deleted")
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == "project_delete_started"
+                )
             )
         )
         .scalars()

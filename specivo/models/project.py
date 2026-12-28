@@ -53,6 +53,7 @@ class Project(Base, TimestampMixin):
         # GiST index using ltree_ops so PostgreSQL can use ltree operators
         Index("ix_projects_path_gist", "path", postgresql_using="gist"),
         Index("ix_projects_parent_id", "parent_id"),
+        Index("ix_projects_deleting_at", "deleting_at", postgresql_where=text("deleting_at IS NOT NULL")),
         Index("ix_projects_reporting_currency_code", "reporting_currency_code"),
         CheckConstraint(
             "key ~ '^[A-Z][A-Z0-9]{1,127}$'",
@@ -116,6 +117,13 @@ class Project(Base, TimestampMixin):
 
     # 1=active, 5=closed, 9=archived
     status: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+    # The key remains reserved while the hidden project is being purged.
+    deleting_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    purge_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    purge_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    purge_last_error: Mapped[str | None] = mapped_column(Text)
+    purge_progress: Mapped[dict[str, int] | None] = mapped_column(JSONB)
 
     # Atomic counter for PROJECT-NNN issue numbers
     issue_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

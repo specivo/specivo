@@ -50,11 +50,8 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.constants import TRANSCRIPT_MAX_MEETING_PASSAGES
-from specivo.core.sql_ids import id_in
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, VISIBILITY_PROJECT, Meeting, MeetingParticipant
-from specivo.models.meeting_series import MeetingSeries
 from specivo.models.passage_link import PassageLink
-from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import (
     audit_throttle,
@@ -141,38 +138,6 @@ async def delete_transcript(session: AsyncSession, conversation_id: int) -> None
     )
     await quote_copies.delete_for_conversations(session, [conversation_id])
     await conversations.delete_conversation(session, conversation_id)
-
-
-async def delete_project_transcripts(session: AsyncSession, project_id: int) -> None:
-    """Before a project is deleted: lock its series and meetings, then delete their passage links and conversations.
-
-    The series first (``FOR NO KEY UPDATE``, as ``meeting_series_access.lock_series``), then the meetings: the
-    order of ``materialise`` and of a speaker mapping, so the project's cascade to its series waits for neither.
-    """
-    await session.execute(
-        select(MeetingSeries.id)
-        .where(MeetingSeries.project_id == project_id)
-        .order_by(MeetingSeries.id)
-        .with_for_update(key_share=True)
-    )
-    await session.execute(
-        select(Meeting.id).where(Meeting.project_id == project_id).order_by(Meeting.id).with_for_update()
-    )
-    from specivo.services import quote_copies
-
-    ids = await conversations.lock_project(session, project_id)
-    if ids:
-        await session.execute(
-            delete(PassageLink)
-            .where(id_in(PassageLink.conversation_id, ids))
-            .execution_options(synchronize_session=False)
-        )
-        # Issues of other projects may hold copies of these meetings' words; with the transcripts gone, so are they.
-        await quote_copies.delete_for_conversations(session, ids)
-    # A chat has no core row a foreign key guards: its writer locks the project (``ProjectAccess.lock_project``).
-    # Locked here too, last, a chat created meanwhile is either committed and purged below, or refused.
-    await session.execute(select(Project.id).where(Project.id == project_id).with_for_update())
-    await conversations.purge_project(session, project_id)
 
 
 class MeetingPolicy:

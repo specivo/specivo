@@ -22,9 +22,8 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.client import ClientCreate, ClientProjectIn, ClientProjectsReplace, ClientUpdate
-from specivo.services import client_service
+from specivo.services import client_service, project_purge
 from specivo.services.client_service import ClientService
-from specivo.services.project_service import ProjectService
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 from tests.integration.meeting_world import join
@@ -91,7 +90,8 @@ async def _as(session: AsyncSession, user_id: int, act: Callable[[User], Awaitab
 
 
 @pytest_asyncio.fixture
-async def cast(db_engine: AsyncEngine) -> AsyncIterator[Cast]:
+async def cast(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Cast]:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
     tag = uuid.uuid4().hex[:6]
     async with AsyncSession(db_engine, expire_on_commit=False) as session:
         projects = [
@@ -167,18 +167,20 @@ async def test_a_home_project_deleted_while_the_links_change(cast: Cast, delete_
     """Both write the client: the delete clears its home. They take the project first, so neither deadlocks."""
     made = await cast.make("Harbour Lines")
 
-    async def remove(session: AsyncSession, _admin: User) -> Any:
+    async def remove(session: AsyncSession, admin: User) -> Any:
         project = await session.scalar(select(Project).where(Project.key == cast.keys[0]))
         assert project is not None
-        await ProjectService().delete(session, project)
-        return "deleted"
+        await project_purge.request_purge(session, project, admin, None)
+        return project.id
 
     def link(session: AsyncSession, admin: User) -> Awaitable[Client]:
         data = ClientProjectsReplace(projects=cast.projects(0, 1), lock_version=made.lock_version)
         return _clients.replace_projects(session, made.key, data, admin)
 
     ends = await cast.together(*((remove, link) if delete_first else (link, remove)))
-    assert ends[1] == ("validation_error" if delete_first else "deleted")
+    if delete_first:
+        assert ends[1] == "validation_error"
+    await project_purge.purge(cast.engine, ends[0 if delete_first else 1])
     async with AsyncSession(cast.engine) as session:
         assert await session.scalar(select(Client.home_project_id).where(Client.id == made.id)) is None
 
@@ -191,18 +193,31 @@ async def test_a_home_that_moves_while_the_old_or_the_new_one_is_deleted(cast: C
         made = await _clients.create(session, data, admin)
         await session.commit()
 
-    async def remove(session: AsyncSession, _admin: User) -> Any:
+    async def remove(session: AsyncSession, admin: User) -> Any:
         project = await session.scalar(select(Project).where(Project.key == cast.keys[deleted]))
         assert project is not None
-        await ProjectService().delete(session, project)
-        return "deleted"
+        await project_purge.request_purge(session, project, admin, None)
+        return project.id
 
     def move(session: AsyncSession, admin: User) -> Awaitable[Client]:
         data = ClientUpdate(home_project=cast.keys[1], lock_version=made.lock_version)
         return _clients.update(session, made.key, data, admin)
 
-    ends = await cast.together(move, remove)  # the delete waits, for the client or for its new home
-    assert ends[1] == "deleted"
+    if deleted == 1:
+        # The request waits for the project that is becoming the home.
+        _, removed = await cast.together(move, remove)
+    else:
+        # The request can hide the old home while the move still holds the client lock.
+        async with (
+            AsyncSession(cast.engine) as moving,
+            AsyncSession(cast.engine) as deleting,
+        ):
+            await move(moving, await moving.get_one(User, cast.admin_id))
+            admin = await deleting.get_one(User, cast.admin_id)
+            removed = await asyncio.wait_for(remove(deleting, admin), TIMEOUT)
+            await deleting.commit()
+            await moving.commit()
+    await project_purge.purge(cast.engine, removed)
     async with AsyncSession(cast.engine) as session:
         home = await session.scalar(
             select(Project.key).join(Client, Client.home_project_id == Project.id).where(Client.id == made.id)
@@ -218,11 +233,11 @@ async def test_a_new_home_deleted_before_the_client_moves_there(cast: Cast) -> N
         await session.commit()
     fields: list[str | None] = []
 
-    async def remove(session: AsyncSession, _admin: User) -> Any:
+    async def remove(session: AsyncSession, admin: User) -> Any:
         project = await session.scalar(select(Project).where(Project.key == cast.keys[1]))
         assert project is not None
-        await ProjectService().delete(session, project)
-        return "deleted"
+        await project_purge.request_purge(session, project, admin, None)
+        return project.id
 
     async def move(session: AsyncSession, admin: User) -> Client:
         data = ClientUpdate(home_project=cast.keys[1], lock_version=made.lock_version)
@@ -232,7 +247,8 @@ async def test_a_new_home_deleted_before_the_client_moves_there(cast: Cast) -> N
             fields.append(exc.field)
             raise
 
-    assert await cast.together(remove, move) == ["deleted", "validation_error"]
+    removed, second = await cast.together(remove, move)
+    assert isinstance(removed, int) and second == "validation_error"
     assert fields == ["home_project"]
 
 

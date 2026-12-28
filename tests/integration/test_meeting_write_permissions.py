@@ -11,7 +11,6 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from specivo.conversations import api as conversations
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.models.meeting import Meeting
 from specivo.models.member import Member, MemberRole
@@ -26,6 +25,7 @@ from specivo.testing.factories.meeting import add_meeting
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
 from tests.integration.meeting_world import World, build_world, call, create_meeting, forget_audit_throttle, join
+from tests.integration.project_purge_helpers import clean_conversations
 
 pytestmark = pytest.mark.integration
 _WRITE = (Permission.MANAGE_MEETINGS, Permission.DELETE_MEETINGS)
@@ -55,7 +55,7 @@ async def committed_meeting(db_engine: AsyncEngine) -> AsyncIterator[tuple[Proje
     finally:
         async with factory.begin() as session:
             await session.execute(delete(Project).where(Project.id == project.id))
-            await conversations.purge_project(session, project.id)
+            await clean_conversations(session, project.id)
             await session.execute(delete(User).where(User.id == user.id))
             await session.execute(delete(Role).where(Role.id == role.id))
 

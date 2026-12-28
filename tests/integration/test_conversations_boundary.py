@@ -16,7 +16,7 @@
   so raw SQL counts like ORM statements. A new join of ``conv.passages`` and
   ``issues`` is caught.
 - **Deletes through the facade**: a project's delete removes its
-  conversations in the same transaction.
+  conversations in background batches.
 
 Detection by recorded statements (not a static scan of the code): SQL is
 built in many places from composable parts (a visibility clause from one
@@ -43,11 +43,11 @@ from specivo.services import acting_principal
 from specivo.services.conversation_orphans import sweep_and_audit
 from specivo.services.meeting_media_checks import transcript_ends
 from specivo.services.passage_link_rules import link_conversation
-from specivo.services.project_service import ProjectService
 from specivo.testing.cross_schema import tables_in, tags_in, violation
 from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
 from tests.integration.passage_link_helpers import import_transcript, issue_quotes_path, link, session_headers
+from tests.integration.project_purge_helpers import request_and_purge
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -253,10 +253,9 @@ async def test_a_new_join_of_passages_and_issues_is_caught(db_session: AsyncSess
 # ---------------------------------------------------------------------------
 
 
-# Deleting the project drops its vector partitions, which waits for the tables a
-# vector_storage test on another worker holds: queue with those tests instead.
+# Run with the other tests that lock the conversation storage tables.
 @pytest.mark.vector_storage
-async def test_deleting_a_project_removes_its_conversations_in_the_same_transaction(
+async def test_project_purge_removes_its_conversations_through_the_facade(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     number = int((await create_meeting(client, world))["number"])
@@ -274,8 +273,7 @@ async def test_deleting_a_project_removes_its_conversations_in_the_same_transact
 
     assert await counts() == (1, len(CUES))
     with recorded_statements(db_session) as statements:
-        await ProjectService().delete(db_session, world.project)
-        # Not committed yet: the conversations went in the project's own transaction.
+        await request_and_purge(db_session, world.project, world.user("admin"))
         assert await counts() == (0, 0)
-    assert any(s.lstrip().upper().startswith("DELETE FROM CONV.CONVERSATIONS") for s in statements)
+    assert any('DELETE FROM "conv"."conversations"' in s for s in statements)
     assert all(violation(s, CORE_TABLES) is None for s in statements)

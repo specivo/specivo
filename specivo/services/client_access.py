@@ -60,7 +60,7 @@ async def projects_with_clients(session: AsyncSession, client_id: int | None = N
     links = select(ClientProject.project_id).where(ClientProject.project_id == Project.id)
     if client_id is not None:
         links = links.where(ClientProject.client_id == client_id)
-    return list(await session.scalars(select(Project).where(exists(links))))
+    return list(await session.scalars(select(Project).where(Project.deleting_at.is_(None), exists(links))))
 
 
 async def viewable(session: AsyncSession, reader: User, projects: Iterable[Project]) -> set[int]:

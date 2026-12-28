@@ -5,8 +5,38 @@
 .sp-table { width: 100%; border-collapse: collapse; }
 .sp-table th { text-align: left; padding: var(--sp-space-sm) var(--sp-space-lg); font-size: var(--sp-font-size-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sp-text-muted); border-bottom: 1px solid var(--sp-border); white-space: nowrap; }
 .sp-table td { padding: var(--sp-space-md) var(--sp-space-lg); font-size: var(--sp-font-size-sm); border-bottom: 1px solid var(--sp-border); vertical-align: middle; }
-.sp-table tr:last-child td { border-bottom: none; }
+.sp-table tr:last-child td,
+.sp-table tbody tr:last-child th { border-bottom: none; }
 .sp-table tr:hover { background: var(--sp-bg-input); }
+
+@media (max-width: 640px) {
+  .sp-project-purge-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .sp-project-purge-table,
+  .sp-project-purge-table tbody,
+  .sp-project-purge-table tr,
+  .sp-project-purge-table th[scope="row"] { display: block; }
+  .sp-project-purge-table tbody tr + tr { border-top: 1px solid var(--sp-border); }
+  .sp-project-purge-table th[scope="row"] { padding-inline: 0; border: 0; }
+  .sp-project-purge-table td {
+    display: grid;
+    grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr);
+    gap: var(--sp-space-sm);
+    padding: var(--sp-space-xs) 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .sp-project-purge-table td::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    color: var(--sp-text-muted);
+  }
+}
 
 .issue-table { width: 100%; border-collapse: collapse; }
 .issue-table th { text-align: left; padding: var(--sp-space-sm) var(--sp-space-lg); font-size: var(--sp-font-size-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sp-text-muted); border-bottom: 1px solid var(--sp-border); cursor: pointer; user-select: none; white-space: nowrap; }

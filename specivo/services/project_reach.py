@@ -106,6 +106,8 @@ async def reaches_quietly(session: AsyncSession, project: Project, user: User) -
     For a page that only decides what to show (a project's lineage), where a
     refusal is not something the agent asked for.
     """
+    if project.deleting_at is not None:
+        return False
     if user.is_anonymous:
         return await anonymous_role(session, project) is not None
     if not await reaches(session, project, user):
@@ -118,6 +120,8 @@ async def reaches_quietly(session: AsyncSession, project: Project, user: User) -
 
 async def require_own_reach(session: AsyncSession, project: Project, user: User) -> None:
     """Raise unless *user* reaches *project* by their own rule (no agent binding, no key limit)."""
+    if project.deleting_at is not None:
+        raise not_found(project)
     if user.is_anonymous:
         if await anonymous_role(session, project) is None:
             raise AnonymousAccessDeniedError()
@@ -128,6 +132,8 @@ async def require_own_reach(session: AsyncSession, project: Project, user: User)
 
 async def reaches(session: AsyncSession, project: Project, user: User) -> bool:
     """Whether the signed-in *user* reaches *project* by their own rule."""
+    if project.deleting_at is not None:
+        return False
     if acts_as_admin(user) or project.is_public:
         return True
     # The membership rows the permission checks resolve (and cache for the
@@ -141,7 +147,9 @@ async def reach_clause(session: AsyncSession, user: User) -> ColumnElement[bool]
     async def rule(reader: User) -> ColumnElement[bool] | None:
         return await own_reach_clause(session, reader)
 
-    return await for_both(session, user, rule)
+    admitted = await for_both(session, user, rule)
+    active = Project.deleting_at.is_(None)
+    return active if admitted is None else and_(active, admitted)
 
 
 async def own_reach_clause(session: AsyncSession, user: User) -> ColumnElement[bool] | None:
