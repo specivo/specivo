@@ -5,8 +5,9 @@ wrote until staff answer, the messages are linked to an issue, or somebody says 
 It uses the order and the times of the messages only: no AI is needed for it. If you like, an AI can
 [suggest](#suggestions-of-an-ai) what looks like a request, and a person decides.
 
-Requests work in every chat that a [chat source](chat-sources.md) sends. For now you work with them
-through the REST API.
+Requests work in every chat that a [chat source](chat-sources.md) sends. You can mark a
+message as a request on [the page of the chat](chats.md#what-you-can-do-with-a-message). Everything else
+goes through the REST API for now.
 
 ## What becomes a request
 
