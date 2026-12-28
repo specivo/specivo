@@ -287,6 +287,7 @@ class CalendarFeedService:
         active = await session.scalar(
             select(func.count())
             .select_from(CalendarFeed)
+            .outerjoin(Project, Project.id == CalendarFeed.project_id)
             .where(CalendarFeed.user_id == owner.id, CalendarFeed.revoked_at.is_(None), Project.deleting_at.is_(None))
         )
         if int(active or 0) >= MAX_ACTIVE_FEEDS:
