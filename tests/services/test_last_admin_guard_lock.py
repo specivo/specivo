@@ -91,6 +91,7 @@ async def test_second_transaction_waits_for_the_guard(db_session: AsyncSession, 
     assert taken is False
 
 
+@pytest.mark.serial  # The lock is global to the database: a test on another worker may hold it.
 async def test_guard_lock_free_once_released(db_engine: AsyncEngine) -> None:
     """The lock is transaction-scoped: nothing holds it outside a guard check."""
     async with db_engine.connect() as other:
