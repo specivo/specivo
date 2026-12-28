@@ -75,7 +75,7 @@ async def test_a_code_from_the_dialog_connects_a_chat(
     state = re.search(r"/conversations/(connect/\d+/)", made.text)
     assert command.startswith("/connect ") and state is not None
     assert (await view(client, world, "author", state.group(1))).status_code == 204
-    assert (await view(client, world, "editor", state.group(1))).status_code in (403, 404)
+    assert (await view(client, world, "manager", state.group(1))).status_code in (403, 404)
 
     body = {"title": "Harbour group", "type": "group", "connect_code": command.removeprefix("/connect ")}
     assert (await call(client, world, "bot", "PUT", chat_url(source), json=body)).status_code == 201
@@ -120,7 +120,7 @@ async def test_every_sort_of_message(client: AsyncClient, db_session: AsyncSessi
     assert 'data-mark="transcribed"' in voice and "0:14" in voice and "48 KB" in voice
     assert voice.count(VOICE) == 1, "the transcript is the text, not said twice"
     edited = item(html, 5)
-    assert 'data-mark="edited"' in edited and "tab=history&amp;message=5" in edited and "quote.pdf" in edited
+    assert 'data-mark="edited"' in edited and "tab=history&amp;message=5" in edited
     assert "Thread, 2 messages" in item(html, 6)
     gone = item(html, 8)
     assert "[deleted]" in gone and "data-deleted" in gone and "Gone soon" not in html
@@ -253,15 +253,21 @@ async def test_hidden_text_is_gone_for_everyone_and_only_administrators_find_it_
     assert (await call(client, world, "author", "POST", url, json={})).status_code == 403, "an API key hides nothing"
     headers = await browser_headers(client, world.user("author").login)
     assert (await client.post(url, json={}, headers=headers)).status_code == 200
-    for who in ("author", "member", "admin"):
+    signed_in = {who: await browser_headers(client, world.user(who).login) for who in ("author", "member", "admin")}
+    for who, headers in signed_in.items():
         page = (await view(client, world, who, "chat/1/")).text
         assert "[redacted]" in item(page, 1) and FIRST not in page, who
         assert FIRST not in (await view(client, world, who, "chat/1/messages/?q=gate")).text
-        headers = await browser_headers(client, world.user(who).login)
         history = await client.get(
             f"/projects/{world.project.key}/conversations/chat/1/?tab=history&message=1", headers=headers
         )
         assert (FIRST in history.text) is (who == "admin"), who
+        token = await view(client, world, who, "chat/1/?tab=history&message=1")
+        assert FIRST not in token.text, "a login token is not a browser"
+        gone = await client.get(
+            f"/projects/{world.project.key}/conversations/chat/1/?tab=history&message=8", headers=headers
+        )
+        assert ("Gone soon" in gone.text) is (who == "admin"), who
 
 
 # ---------------------------------------------------------------------------

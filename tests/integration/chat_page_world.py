@@ -32,10 +32,17 @@ async def view(client: AsyncClient, world: World, who: str, tail: str = "", **kw
 
 
 async def submit(
-    client: AsyncClient, world: World, who: str, tail: str, *, htmx: bool = False, **fields: Any
+    client: AsyncClient,
+    world: World,
+    who: str,
+    tail: str,
+    *,
+    htmx: bool = False,
+    session: dict[str, str] | None = None,
+    **fields: Any,
 ) -> Response:
-    """A form posted from a real browser session."""
-    headers = await browser_headers(client, world.user(who).login)
+    """A form posted from a real browser session: a new sign-in, or *session* (sign-ins are rate limited)."""
+    headers = dict(session or await browser_headers(client, world.user(who).login))
     if htmx:
         headers["HX-Request"] = "true"
     return await client.post(pages(world, tail), data=fields, headers=headers, follow_redirects=False)

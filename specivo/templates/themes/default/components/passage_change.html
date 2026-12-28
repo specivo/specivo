@@ -15,6 +15,7 @@
   {%- if rev.action == "split" %}<span class="sp-history-label">{% trans %}Second part:{% endtrans %}</span> {{ rev.extra_text }}
   {%- elif rev.action == "merge" %}<span class="sp-history-label">{% trans %}Now reads:{% endtrans %}</span> {{ rev.extra_text }}
   {%- elif rev.action == "unredact" %}<span class="sp-history-label">{% trans %}Not put back in the passage:{% endtrans %}</span> {{ rev.extra_text }}
+  {%- elif rev.action == "redact" %}<span class="sp-history-label">{% trans %}Hidden text:{% endtrans %}</span> {{ rev.extra_text }}
   {%- else %}<del class="sp-history-del"><span class="sp-visually-hidden">{% trans %}removed:{% endtrans %} </span>{{ rev.extra_text }}</del>{% endif -%}
 </p>
 {% endif %}

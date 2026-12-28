@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.testing.no_ai import AiGuard
 from tests.factories.user import UserFactory
+from tests.integration.browser_session import browser_headers
 from tests.integration.chat_page_world import FIRST, busy_chat, submit, view
 from tests.integration.chat_world import TITLE, chat_row, create_chat
 from tests.integration.ingest_world import create_source
@@ -86,13 +87,14 @@ async def test_a_members_chat_is_on_no_page_of_anybody_else(
         assert listed.status_code == (200 if who in ("member", "manager", "chats_only") else 404), who
         for secret in (GROUP, FIRST, CLIENT_NAME):
             assert secret not in listed.text, (who, secret)
+        session = await browser_headers(client, world.user(who).login)
         for tail, fields in (
             ("chat/1/people/1/", {"target": "none"}),
             ("chat/1/members/", {"op": "add", "user_id": "1", "lock_version": "1"}),
             ("chat/1/settings/", {"title": "Mine", "lock_version": "1"}),
             ("chat/1/legal-hold/", {"held": "1"}),
         ):
-            assert (await submit(client, world, who, tail, **fields)).status_code == 404, (who, tail)
+            assert (await submit(client, world, who, tail, session=session, **fields)).status_code == 404, (who, tail)
     inside = await view(client, world, "author", "chat/1/")
     assert GROUP in inside.text and FIRST in inside.text and CLIENT_NAME in inside.text
 
@@ -108,7 +110,7 @@ async def test_the_filter_names_no_client_the_reader_may_not_see(
     async def filtered(who: str, client_id: int) -> str:
         page = await view(client, world, who, f"?client={client_id}")
         assert page.status_code == 200
-        return page.text.replace(str(client_id), "ID")
+        return page.text.replace(f"client={client_id}", "client=ID").replace(f'value="{client_id}"', 'value="ID"')
 
     def without_tokens(html: str) -> list[str]:
         return [line for line in html.splitlines() if "csrf" not in line and "nonce" not in line]

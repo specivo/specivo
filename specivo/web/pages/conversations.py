@@ -23,6 +23,7 @@ total. A write without its permission is 403.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast, get_args
 from urllib.parse import urlencode
 
@@ -171,7 +172,12 @@ async def _history(page: OpenChat, message: int | None, paging: Paging) -> dict[
         limit=paging.limit,
         newest_first=True,
     )
-    return {"revisions": history_rows(revisions, _("Someone")), "revisions_total": total, "history_message": message}
+    hidden = await conversations.chat_facts.hidden_words(page.db, page.chat, page.user, {r.id for r in revisions})
+    rows = [
+        replace(row, extra_text=hidden.get(revision.id, row.extra_text))
+        for row, revision in zip(history_rows(revisions, _("Someone")), revisions, strict=True)
+    ]
+    return {"revisions": rows, "revisions_total": total, "history_message": message}
 
 
 async def _settings(
