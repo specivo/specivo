@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError
@@ -22,14 +22,16 @@ from specivo.realtime.topics import Grant, audience_allows, authorise, parse_top
 from specivo.services import acting_principal, decision_items, decision_service
 from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.entity_link_service import EntityLinkService
+from specivo.services.knowledge_health_access import reader_access
 from specivo.services.knowledge_health_report import report
 from specivo.services.notification_render import render_notifications
 from specivo.services.notification_store import NotificationStore
+from specivo.services.private_note_access import NoteGrant
 from specivo.services.ref_resolution import resolve_refs
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
-from tests.factories.user import ServiceAccountFactory, UserFactory
+from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
 
 pytestmark = pytest.mark.integration
 
@@ -105,6 +107,16 @@ async def world(db_session: AsyncSession) -> World:
     return World(project, issue, agent, public, private)
 
 
+async def test_comments_stay_readable_to_the_report_without_issue_tracking(db_session, world):
+    """The comments of wiki pages are read through the same grant, so it cannot depend on the issues module."""
+    await db_session.execute(delete(EnabledModule).where(EnabledModule.project_id == world.project.id))
+    reader = AdminUserFactory.build()
+    db_session.add(reader)
+    await db_session.flush()
+    access = await reader_access(db_session, reader, world.project)
+    assert (access.issues, access.note_grant) == (False, NoteGrant.ALL)
+
+
 async def test_report_hides_link_targets_from_bound_private_notes(db_session, world):
     await EntityLinkService().rebuild_source(db_session, "journal", world.private.id)
     without_binding = await report(db_session, world.agent, world.project, rules=["broken_link"])
@@ -134,7 +146,7 @@ async def test_decision_source_selection_hides_bound_private_notes(db_session, w
         for seq in (2, 3):
             with pytest.raises(AppError) as error:
                 await decision_items.resolve_source(db_session, world.agent, world.anchor(seq))
-            assert (error.value.status_code, error.value.code) == (404, "source_not_found")
+            assert (error.value.status_code, error.value.code) == (422, "source_not_found")
 
 
 async def test_decision_readers_hide_bound_private_note_sources(db_session, world):

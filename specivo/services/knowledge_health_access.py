@@ -84,15 +84,13 @@ async def reader_access(session: AsyncSession, reader: User, project: Project) -
     candidates = await decision_access.candidate_projects(session, reader)
     issue_projects = await projects_granting(session, reader, candidates, Permission.VIEW_ISSUES, module=True)
     wiki_projects = await projects_granting(session, reader, candidates, Permission.VIEW_WIKI, module=True)
-    note_grant = private_note_access.NoteGrant.HIDDEN
-    if project.id in issue_projects:
-        note_grant = await private_note_access.project_grant(session, reader, project.id)
     return ReaderAccess(
         reader=reader,
         project=project,
         issues=project.id in issue_projects,
         wiki=project.id in wiki_projects,
-        note_grant=note_grant,
+        # Also without issues: the comments of wiki pages follow it.
+        note_grant=await private_note_access.project_grant(session, reader, project.id),
         issue_projects=frozenset(issue_projects),
         wiki_projects=frozenset(wiki_projects),
         issue_clause=await module_visible_issues_clause(session, reader),

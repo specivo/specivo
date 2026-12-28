@@ -142,7 +142,7 @@ async def resolve_target(session: AsyncSession, actor: User, ref: str) -> NodeKe
 
 
 async def resolve_source(session: AsyncSession, actor: User, ref: str) -> Source:
-    """The readable source *ref* names. A hidden or missing comment anchor returns 404."""
+    """The source *ref* names (see the module docstring); 422 ``source_not_found`` for one *actor* may not open."""
     meeting_source = await _meeting_source(session, actor, ref)
     if meeting_source is not None:
         return meeting_source
@@ -159,7 +159,7 @@ async def resolve_source(session: AsyncSession, actor: User, ref: str) -> Source
         select(Journal).where(parent == item[1], Journal.sequence == parsed.anchor.number, Journal.notes.is_not(None))
     )
     if journal is None or not await _note_readable(session, actor, journal):
-        raise AppError(code=CODE_SOURCE_NOT_FOUND, message=_("Source not found"), status_code=404, field="source")
+        raise _missing(CODE_SOURCE_NOT_FOUND, "source", ref)
     return Source(journal_id=journal.id, item=item)
 
 

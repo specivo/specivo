@@ -135,8 +135,7 @@ async def test_a_source_you_may_not_open_answers_like_a_missing_one(
     resp = await call(
         client, world, "recorder", "POST", world.base, json={"title": TITLE, "statement": "x", "source": source}
     )
-    expected_status = 404 if source.startswith("DLA-1#") else 422
-    assert resp.status_code == expected_status, resp.text
+    assert resp.status_code == 422, resp.text
     error = resp.json()["errors"][0]
     assert error["code"] == "source_not_found"
     assert error["message"] == "Source not found"
