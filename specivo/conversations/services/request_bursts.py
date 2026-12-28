@@ -130,6 +130,17 @@ def after_reminder(request: Request, now: datetime, rules: RequestRules) -> tupl
     return REMINDED, rules.after(now, gap) if late else rules.after(request.waiting_since, 2 * gap)
 
 
+def _wait_from(request: Request, since: datetime, rules: RequestRules) -> None:
+    """Another first message: the times follow it, but a reminder that was put off comes no sooner for it."""
+    planned = request.remind_at
+    set_due(request, rules)
+    put_off = planned is not None and request.remind_at is not None and planned > request.remind_at
+    request.waiting_since = since
+    set_due(request, rules)
+    if put_off and planned is not None and request.remind_at is not None:
+        request.remind_at = max(request.remind_at, planned)
+
+
 def _start_over(request: Request, now: datetime, rules: RequestRules) -> None:
     """Due in the future after all: what people were told no longer holds, and they are told again then."""
     if request.reminder_level and request.due_at > now:
@@ -277,8 +288,7 @@ def shrink(request: Request, left: Sequence[Message], rules: RequestRules, now: 
 
 def _begin_with(request: Request, message: Message, rules: RequestRules) -> None:
     if request.opened_at == request.waiting_since != message.occurred_at:
-        request.waiting_since = message.occurred_at
-        set_due(request, rules)
+        _wait_from(request, message.occurred_at, rules)
     request.first_number, request.opened_at = message.number, message.occurred_at
     request.requester_speaker_id = message.speaker_id
 

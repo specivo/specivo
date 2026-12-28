@@ -159,3 +159,21 @@ def test_the_first_message_deleted_after_the_reminder() -> None:
     later = Message(2, DUE - timedelta(minutes=10), None, None, None)
     bursts.shrink(request, [later], RULES, DUE + timedelta(minutes=5))
     assert request.due_at > DUE and (request.reminder_level, request.remind_at) == (0, request.due_at)
+
+
+def test_a_deleted_first_message_brings_no_put_off_reminder_forward() -> None:
+    later = Message(2, FRIDAY + timedelta(minutes=10), None, None, None)
+    back = datetime(2026, 12, 9, 3, 0, tzinfo=UTC)
+    late = _request()
+    _remind(late, back)
+    bursts.shrink(late, [later], RULES, back + timedelta(minutes=10))
+    assert (late.reminder_level, late.remind_at) == (1, back + timedelta(hours=4))
+    unlinked = _request()
+    bursts.link(unlinked, 7)
+    bursts.unlink(unlinked, back, RULES)
+    bursts.shrink(unlinked, [later], RULES, back)
+    assert unlinked.remind_at == back + timedelta(hours=4)
+    # One that was not put off follows its first message.
+    plain = _request()
+    bursts.shrink(plain, [later], RULES, FRIDAY + timedelta(hours=1))
+    assert plain.remind_at == plain.due_at == DUE + timedelta(minutes=10)

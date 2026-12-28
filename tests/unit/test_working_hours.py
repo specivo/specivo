@@ -92,6 +92,24 @@ def test_a_day_that_ends_at_midnight() -> None:
     assert add_working_hours(local("2026-12-04T17:00"), hours(50), always) == local("2026-12-06T19:00")
 
 
+def test_over_new_year() -> None:
+    """Thursday 2026-12-31, 17:00, to Friday noon; and past a year in which nobody works."""
+    assert add_working_hours(local("2026-12-31T17:00"), hours(4), OFFICE) == local("2027-01-01T12:00")
+    # 02:00 on 1 January in Bangkok is still 2026 in UTC.
+    assert add_working_hours(local("2027-01-01T02:00"), hours(1), OFFICE) == local("2027-01-01T10:00")
+    closed = frozenset(date(2027, 1, 1) + timedelta(days=n) for n in range(365))
+    calendar = WorkCalendar(timezone=BANGKOK, holidays=closed)
+    due = add_working_hours(local("2026-12-31T17:00"), hours(4), calendar)
+    assert due == local("2028-01-03T12:00")  # a Monday
+    assert working_hours_between(local("2026-12-31T17:00"), due, calendar) == hours(4)
+
+
+def test_a_shift_that_ends_with_the_year() -> None:
+    late = WorkCalendar(timezone=BANGKOK, start=16 * 60, end=DAY_MINUTES)
+    assert add_working_hours(local("2026-12-31T16:00"), hours(8), late) == local("2027-01-01T00:00")
+    assert add_working_hours(local("2026-12-31T16:00"), hours(9), late) == local("2027-01-01T17:00")
+
+
 @pytest.mark.parametrize("calendar", [OFFICE, HOLIDAYS, WorkCalendar(timezone=BERLIN), NIGHT])
 def test_adding_and_counting_agree(calendar: WorkCalendar) -> None:
     start = datetime(2026, 3, 25, 0, 7, tzinfo=UTC)

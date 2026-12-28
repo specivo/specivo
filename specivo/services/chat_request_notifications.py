@@ -42,7 +42,8 @@ async def write(session: AsyncSession, reminders: conversations.chat_reminders.R
         return None
     direct = NotificationCategory.DIRECT.value
     channels = await resolve_channels(session, reminders.project_id, {(user.id, direct) for user in users})
-    seen = await _take_read_rows(session, reminders)
+    in_app = [user.id for user in users if channels[(user.id, direct)][0]]
+    seen = await _take_read_rows(session, reminders.conversation_id, in_app)
     rows = []
     for user in users:
         spec = _spec(user, reminders, seen[user.id])
@@ -81,14 +82,17 @@ async def _lock_people(
 
 
 async def _take_read_rows(
-    session: AsyncSession, reminders: conversations.chat_reminders.Reminders
+    session: AsyncSession, conversation_id: int, user_ids: Sequence[int]
 ) -> dict[int, list[Notification]]:
-    """The rows about the chat people have read but not dealt with, by person, deleted: the new row replaces them."""
+    """The rows about the chat people have read but not dealt with, by person, deleted: the new row replaces them.
+
+    One read at this very moment is missed, and stays next to the new row until the next reminder.
+    """
     rows = await session.scalars(
         select(Notification)
         .where(
-            Notification.conversation_id == reminders.conversation_id,
-            Notification.user_id.in_(sorted(reminders.told)),
+            Notification.conversation_id == conversation_id,
+            Notification.user_id.in_(user_ids),
             Notification.read_at.is_not(None),
             Notification.done_at.is_(None),
         )
