@@ -156,11 +156,11 @@ class TranscriptImportPages:
         self, session: AsyncSession, meeting: Meeting, actor: User, upload: conversations.TranscriptUpload
     ) -> ImportPreview:
         """The report of *upload* for *meeting*; stores nothing. The caller ran ``transcript_access.authorize``."""
+        conversation = await conversations.get(session, meeting.conversation_id)
         try:
-            report = await _transcripts.preview(session, upload)
+            report = await _transcripts.preview(session, upload, conversation=conversation)
         except AppError as exc:
             return _refusal(exc)
-        conversation = await conversations.get(session, meeting.conversation_id)
         labels = [(s.label, s.count) for s in report.speakers[:PREVIEW_SPEAKERS]]
         existing = await _transcripts.count(session, conversation)
         # Redactions outlive the passages they hid (they hang off the history), so no passage count here.

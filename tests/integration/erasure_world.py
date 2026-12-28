@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from typing import Any
+from unittest.mock import AsyncMock
 
+import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.services import purge
 from specivo.services import conversation_erasure
 from tests.integration.browser_session import browser_headers
 from tests.integration.meeting_world import World
@@ -60,6 +64,14 @@ async def erase(client: AsyncClient, db: AsyncSession, world: World, **body: Any
 
 def account(source: dict, external_user_id: str) -> dict:
     return {"source_id": source["id"], "external_user_id": external_user_id}
+
+
+@contextmanager
+def legacy_transcript_replacement(monkeypatch: pytest.MonkeyPatch):
+    """Model an import from before replacement cleared the edit history."""
+    with monkeypatch.context() as patch:
+        patch.setattr(purge, "forget_replaced", AsyncMock())
+        yield
 
 
 async def tables_holding(db: AsyncSession, marker: str) -> list[str]:

@@ -200,8 +200,10 @@ def _preview_text(report: TranscriptPreviewOut, data: TranscriptIn) -> list[str]
     for p in report.passages[:5]:
         head = " ".join(part for part in (clock(p.start_ms), one_line(p.speaker) if p.speaker else None) if part)
         first.append(f"| {p.position} [{head or '-'}] {one_line(p.text)}")
+    deletes_history = report.deletes_history_on_replace and data.mode == "replace"
     return [
         "Dry run: nothing was stored. Call again with dry_run=false to import.",
+        *(["Replacing this transcript permanently deletes its previous edit history."] if deletes_history else []),
         f"Format: {report.format}. Passages: {report.passage_count}. Mode: {data.mode}, offset_ms {data.offset_ms}.",
         _speaker_counts(report.speakers),
         *_issue_lines("Warnings", report.warnings, report.warning_counts),
@@ -278,7 +280,7 @@ async def _import_transcript(session: AsyncSession, user: User, ref: str, data: 
         if data.dry_run:
             # A purged redaction refuses every import: the dry run says so instead of a report.
             await conversations.refuse_purged_import(session, conversation)
-            lines = _preview_text(await _transcripts.preview(session, upload), data)
+            lines = _preview_text(await _transcripts.preview(session, upload, conversation=conversation), data)
         else:
             lines = _import_text(await _transcripts.import_(session, conversation, user, upload), parsed.text)
     except AppError as exc:
