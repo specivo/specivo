@@ -89,7 +89,7 @@ async def test_search_pagination_keeps_a_query_with_reserved_characters(
     from urllib.parse import parse_qs, urlsplit
 
     from specivo.schemas.search import SearchResult
-    from specivo.web.pages import search as search_page
+    from specivo.services import search_unified
 
     calls: list[dict] = []
 
@@ -98,7 +98,7 @@ async def test_search_pagination_keeps_a_query_with_reserved_characters(
         hit = SearchResult(result_type="issue", id=1, title="Hit", score=1.0, project_key="ACME")
         return [hit] * kwargs["limit"], 7, {"issue": 7}
 
-    monkeypatch.setattr(search_page._search_svc, "search", fake_search)
+    monkeypatch.setattr(search_unified._core, "search", fake_search)
     cookies = {"access_token": auth_client.state.token}
 
     first = await auth_client.get(
