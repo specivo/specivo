@@ -35,6 +35,7 @@ from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
 from specivo.services import agent_write_guard, project_reach
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
+from specivo.services.chat_request_reminders import after_settings_change
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
 from specivo.services.entity_link_key_refresh import request_key_refresh
 from specivo.services.issue_module_clause import ISSUE_MODULE
@@ -535,7 +536,9 @@ class ProjectService:
             session, project, data, actor
         )
         if settings_changes:
+            before = project.settings  # replaced by a new dict, never changed in place
             await apply_audited_settings(session, project, settings_changes, actor, request)
+            await after_settings_change(session, project, before)
         if "reporting_currency_code" in data.model_fields_set:
             from specivo.services.currency_service import CurrencyService
 

@@ -209,6 +209,9 @@ class AuditEvent(StrEnum):
     CONVERSATION_REQUEST_DISMISSED = "conversation_request_dismissed"
     CONVERSATION_REQUEST_REOPENED = "conversation_request_reopened"
     CONVERSATION_REQUEST_ISSUE_CREATED = "conversation_request_issue_created"
+    # People were told that requests of a chat wait too long, by a task (``autonomous``): ``requests``, the new
+    # level of each by its id, and how many people were ``notified``; not who.
+    CONVERSATION_REQUEST_REMINDED = "conversation_request_reminded"
     # A source edited messages with hidden text, and the edits were not taken: ``source_id`` and
     # ``numbers``. At most one row a minute for the same messages.
     CONVERSATION_EDIT_SUPPRESSED = "conversation_edit_suppressed"

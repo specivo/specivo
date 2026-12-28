@@ -23,15 +23,15 @@ def test_what_is_set() -> None:
             "conversation_request_rule": "marked_only",
             "request_requires_issue": True,
             "staff_reaction_answers": True,
-            "request_gap_hours": 1,
+            "request_gap_hours": 1.5,
             "request_issue_gap_hours": 48,
         }
     )
     assert (rules.every_client_message, rules.requires_issue, rules.reaction_answers) == (False, True, True)
-    assert (rules.gap, rules.issue_gap) == (timedelta(hours=1), timedelta(hours=48))
+    assert (rules.gap, rules.issue_gap) == (timedelta(hours=1.5), timedelta(hours=48))
 
 
-@pytest.mark.parametrize("value", [0, -1, 2161, True, "4", 1.5, None])
+@pytest.mark.parametrize("value", [0, 0.2, -1, 240.5, True, "4", None, float("nan")])
 def test_unusable_hours_take_the_default(value: object) -> None:
     assert request_rules({"request_gap_hours": value}).gap == timedelta(hours=4)
 

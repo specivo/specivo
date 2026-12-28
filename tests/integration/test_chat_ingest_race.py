@@ -76,6 +76,7 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
         listable_user_ids=AsyncMock(side_effect=lambda _s, _viewers, ids: set(ids)),
     )
     journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), audit_source=AsyncMock(), changed=AsyncMock())
+    journal.reminders_over = AsyncMock()
     facts = MagicMock(
         facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}),
         request_rules=AsyncMock(return_value={_PROJECT: request_rules({})}),
@@ -142,6 +143,31 @@ async def test_two_client_messages_at_once_are_one_request(db_engine: AsyncEngin
             text("SELECT first_number, last_number, status FROM conv.requests WHERE project_id = :p"), {"p": _PROJECT}
         )
         assert [tuple(row) for row in rows] == [(1, 2, "open")]
+
+
+async def test_two_sweeps_at_once_remind_once(db_engine: AsyncEngine, source_id: int) -> None:
+    """The second finds the chat taken, and later the level raised: nobody is told twice."""
+    await _send(db_engine, source_id, [message("1", minute=1)])
+    ports.access().audience = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(admins=set(), holders={_USER})
+    )
+    ports.facts().facts = AsyncMock(  # type: ignore[method-assign]
+        return_value={_PROJECT: SimpleNamespace(key="RACE", active=True)}
+    )
+    ports.people().persons_of = AsyncMock(return_value={})  # type: ignore[method-assign]
+    late = datetime(2027, 1, 1, tzinfo=UTC)
+    async with (
+        AsyncSession(db_engine, expire_on_commit=False) as first,
+        AsyncSession(db_engine, expire_on_commit=False) as second,
+    ):
+        [chat_id] = await conversations.chat_reminders.chats_due(first, late)
+        assert await conversations.chat_reminders.chats_due(second, late) == [chat_id]
+        taken = await conversations.chat_reminders.take(first, chat_id, late)
+        assert taken is not None and list(taken.levels.values()) == [1]
+        assert await asyncio.wait_for(conversations.chat_reminders.take(second, chat_id, late), timeout=10) is None
+        await first.commit()
+        await second.rollback()
+        assert await conversations.chat_reminders.take(second, chat_id, late) is None
 
 
 async def test_the_gate_sees_a_notice_another_call_has_just_stored(db_engine: AsyncEngine, source_id: int) -> None:

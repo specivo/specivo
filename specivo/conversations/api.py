@@ -42,7 +42,9 @@ here (:func:`register_ports`).
   (:mod:`~specivo.conversations.services.chat_accounts`).
 - **Requests** of clients in chats: what people do with them
   (:mod:`~specivo.conversations.services.requests`), the lists
-  (:mod:`~specivo.conversations.services.request_list`), and the excerpts of
+  (:mod:`~specivo.conversations.services.request_list`), who is told that
+  one waits too long
+  (:mod:`~specivo.conversations.services.request_reminders`), and the excerpts of
   whole messages that link them to issues
   (:mod:`~specivo.conversations.services.chat_excerpts`).
 - **Policies** of the kinds register here; core hears of a chat that is
@@ -77,6 +79,7 @@ from specivo.conversations.access import (
 from specivo.conversations.access import find as find_for_reader
 from specivo.conversations.access import is_visible as is_conversation_visible
 from specivo.conversations.access import reader_ids as conversation_reader_ids
+from specivo.conversations.access import visible_by_ids as visible_conversations
 from specivo.conversations.access import visible_ids as visible_conversation_ids
 from specivo.conversations.models.conversation import (
     ACCESS_MEMBERS,
@@ -129,9 +132,11 @@ from specivo.conversations.ports import (
 from specivo.conversations.ports import register as register_ports
 from specivo.conversations.services import chat_accounts, chat_excerpts, chat_people, notice_texts
 from specivo.conversations.services import request_list as chat_request_list
+from specivo.conversations.services import request_reminders as chat_reminders
 from specivo.conversations.services import requests as chat_requests
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
 from specivo.conversations.services.connect_codes import create as create_connect_code
+from specivo.conversations.services.conversation_service import by_ids as conversations_by_ids
 from specivo.conversations.services.conversation_service import (
     create,
     delete_conversation,
@@ -277,6 +282,9 @@ from specivo.conversations.transcripts import parse_speech_transcript
 from specivo.conversations.transcripts.text import normalize as clean_name
 
 __all__ = [
+    "chat_reminders",
+    "conversations_by_ids",
+    "visible_conversations",
     "ACCESS_MEMBERS",
     "ACCESS_PROJECT",
     "EVENT_SPEAKER_MAPPED",

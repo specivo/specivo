@@ -42,7 +42,7 @@ from specivo.conversations.policy import (
     EVENT_REQUEST_REOPENED,
     policy_for,
 )
-from specivo.conversations.services import request_bursts, request_tracking
+from specivo.conversations.services import request_bursts, request_reminders, request_tracking
 from specivo.core.exceptions import ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 
@@ -140,6 +140,7 @@ async def dismiss(
     if request.status not in (OPEN, ANSWERED):
         raise _wrong_state(request)
     request_bursts.dismiss(request, reason, actor.id)
+    await request_reminders.settle(session, [request])
     await _audit(session, chat, actor, EVENT_REQUEST_DISMISSED, request)
     await _done(session, chat, actor)
     return request
@@ -153,6 +154,7 @@ async def reopen(session: AsyncSession, conversation: Conversation, request_id: 
     if not await request_tracking.messages_of(session, chat, request):
         raise ConflictError(_("The messages of this request were deleted"))
     request_bursts.reopen(request, datetime.now(UTC), await request_tracking.rules_of(session, chat.project_id))
+    await request_reminders.settle(session, [request])
     await _audit(session, chat, actor, EVENT_REQUEST_REOPENED, request)
     await _done(session, chat, actor)
     return request
@@ -185,6 +187,7 @@ async def begin_issue(
 async def finish_issue(session: AsyncSession, chat: Conversation, request: Request, issue_id: int, actor: User) -> None:
     """Issue *issue_id* was made from *request*, in the transaction :func:`begin_issue` began."""
     request_bursts.link(request, issue_id)
+    await request_reminders.settle(session, [request])
     await _audit(session, chat, actor, EVENT_REQUEST_ISSUE_CREATED, request, issue_id=issue_id)
     await _done(session, chat, actor)
 
@@ -206,19 +209,20 @@ async def follow_links(
     clients, staff = await request_tracking.said(session, chat, Passage.number.in_(wanted), with_deleted=True)
     messages = {m.number: m for m in (*clients, *staff)}
     changed = False
-    for request in await request_tracking.covering(session, chat, [m for n, m in messages.items() if n in numbers]):
+    requests = await request_tracking.covering(session, chat, [m for n, m in messages.items() if n in numbers])
+    for request in requests:
         issues = [
             issue_id
             for issue_id, of_issue in linked.items()
             if any(n in messages and request_bursts.covers(request, messages[n]) for n in of_issue)
         ]
-        changed = await _settle(session, chat, request, issues) or changed
-    await session.flush()
+        changed = await _follow(session, chat, request, issues) or changed
+    await request_reminders.settle(session, requests)
     if changed and actor is not None:
         await _done(session, chat, actor)
 
 
-async def _settle(session: AsyncSession, chat: Conversation, request: Request, issues: list[int]) -> bool:
+async def _follow(session: AsyncSession, chat: Conversation, request: Request, issues: list[int]) -> bool:
     if request.status == DISMISSED or request.issue_id in issues:
         return False
     if issues:
@@ -226,11 +230,10 @@ async def _settle(session: AsyncSession, chat: Conversation, request: Request, i
         return True
     if request.status != LINKED:
         return False
-    request_bursts.unlink(request)
+    rules = await request_tracking.rules_of(session, chat.project_id)
+    request_bursts.unlink(request, datetime.now(UTC), rules)
     # Messages deleted while it had an issue leave it now.
-    await request_tracking.drop_deleted(
-        session, chat, request, await request_tracking.rules_of(session, chat.project_id)
-    )
+    await request_tracking.drop_deleted(session, chat, request, rules)
     return True
 
 

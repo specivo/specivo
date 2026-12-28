@@ -20,19 +20,40 @@ messages of a batch in the order they were sent.
   answer too: it needs none when the link goes.
 
 Messages of bots, system messages and deleted ones never get here.
+
+Reminders (``remind_at``): one when a request is due and one after twice the
+gap, both counted in the project's working hours. A wait that ends, or that
+begins again, starts over at none. Where many could come due at once the
+next one is put off by a whole gap from now, so nobody gets them in a burst:
+
+- the second, when the first came late (a server that was down);
+- the first, when new settings, or an issue that is unlinked, make a request
+  overdue that was not (:func:`apply_rules`, :func:`unlink`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from specivo.conversations.models.request import ANSWERED, DISMISSED, LINKED, OPEN, ORIGIN_RULE, Request
+from specivo.conversations.models.request import (
+    ANSWERED,
+    DISMISSED,
+    ESCALATED,
+    LINKED,
+    NOT_REMINDED,
+    OPEN,
+    ORIGIN_RULE,
+    REMINDED,
+    Request,
+)
 from specivo.conversations.ports import RequestRules
 
 #: Where a message stands in its chat: by time, and by number where two were sent at once.
 type Place = tuple[datetime, int]
+#: A reminder this long after its time came late.
+LATE = timedelta(minutes=15)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,9 +89,65 @@ def covers(request: Request, message: Message) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _gap(request: Request, rules: RequestRules) -> timedelta:
+    return rules.gap if request.answered_at is None else rules.issue_gap
+
+
+def waits(request: Request, rules: RequestRules) -> bool:
+    """Whether *request* still needs something: an answer or, where the project wants one, an issue."""
+    return request.status == OPEN or (request.status == ANSWERED and rules.requires_issue)
+
+
 def set_due(request: Request, rules: RequestRules) -> None:
-    gap = rules.gap if request.answered_at is None else rules.issue_gap
-    request.due_at = request.waiting_since + gap
+    """When *request* is due, and when somebody is told next, given its level."""
+    gap = _gap(request, rules)
+    request.due_at = rules.after(request.waiting_since, gap)
+    level = request.reminder_level or NOT_REMINDED  # a new row has none yet
+    if not waits(request, rules) or level >= ESCALATED:
+        request.remind_at = None
+    elif level == NOT_REMINDED:
+        request.remind_at = request.due_at
+    else:
+        request.remind_at = rules.after(request.waiting_since, 2 * gap)
+
+
+def _rest(request: Request) -> None:
+    """The wait is over: nobody is told any more."""
+    request.reminder_level, request.remind_at = NOT_REMINDED, None
+
+
+def _put_off(request: Request, now: datetime, rules: RequestRules) -> None:
+    if request.remind_at is not None and request.remind_at <= now:
+        request.remind_at = rules.after(now, _gap(request, rules))
+
+
+def after_reminder(request: Request, now: datetime, rules: RequestRules) -> tuple[int, datetime | None]:
+    """The level once somebody is told *now*, and when the next reminder is; changes nothing."""
+    if request.reminder_level:
+        return ESCALATED, None
+    gap = _gap(request, rules)
+    late = now - request.due_at >= LATE
+    return REMINDED, rules.after(now, gap) if late else rules.after(request.waiting_since, 2 * gap)
+
+
+def apply_rules(request: Request, now: datetime, rules: RequestRules) -> None:
+    """The project's settings changed: *request* is due by the new ones.
+
+    One that was answered long ago does not begin to need an issue now: nobody is told of it.
+    """
+    due, planned = request.due_at, request.remind_at
+    if not waits(request, rules):
+        _rest(request)
+        return
+    set_due(request, rules)
+    if request.remind_at is None:
+        return
+    if request.due_at == due and planned is not None:
+        request.remind_at = planned
+    elif request.status == ANSWERED and planned is None and request.remind_at <= now:
+        request.remind_at = None
+    else:
+        _put_off(request, now, rules)
 
 
 def open_from(message: Message, rules: RequestRules, *, waiting_since: datetime | None = None) -> Request:
@@ -94,22 +171,27 @@ def answer(request: Request, at: datetime, number: int | None, rules: RequestRul
     """*number*: the answering message, None for a reaction. A linked request stays linked."""
     if request.status == OPEN:
         request.status = ANSWERED
+        request.reminder_level = NOT_REMINDED
     request.answered_at, request.answered_number = at, number
     set_due(request, rules)
 
 
 def link(request: Request, issue_id: int) -> None:
     request.status, request.issue_id = LINKED, issue_id
+    _rest(request)
 
 
-def unlink(request: Request) -> None:
+def unlink(request: Request, now: datetime, rules: RequestRules) -> None:
     """No issue any more: answered if it was, else open again."""
     request.status = OPEN if request.answered_at is None else ANSWERED
     request.issue_id = None
+    set_due(request, rules)
+    _put_off(request, now, rules)
 
 
 def dismiss(request: Request, reason: str | None, by: int | None) -> None:
     request.status, request.dismiss_reason, request.dismissed_by_id = DISMISSED, reason, by
+    _rest(request)
 
 
 def reopen(request: Request, now: datetime, rules: RequestRules) -> None:
@@ -117,7 +199,7 @@ def reopen(request: Request, now: datetime, rules: RequestRules) -> None:
     request.status, request.waiting_since = OPEN, now
     request.answered_at = request.answered_number = None
     request.dismiss_reason = request.dismissed_by_id = None
-    request.reminder_level, request.reminded_at = 0, None
+    request.reminder_level = NOT_REMINDED
     set_due(request, rules)
 
 
@@ -180,7 +262,7 @@ def shrink(request: Request, left: Sequence[Message], rules: RequestRules) -> bo
 
 
 def _begin_with(request: Request, message: Message, rules: RequestRules) -> None:
-    if request.waiting_since == request.opened_at:
+    if request.opened_at == request.waiting_since != message.occurred_at:
         request.waiting_since = message.occurred_at
         set_due(request, rules)
     request.first_number, request.opened_at = message.number, message.occurred_at

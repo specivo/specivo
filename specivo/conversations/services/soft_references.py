@@ -143,7 +143,12 @@ def _unlink_requests(where: Sequence[Any]) -> Executable:
     return (
         update(Request)
         .where(*where, Request.status == LINKED)
-        .values(status=status, lock_version=Request.lock_version + 1)
+        .values(
+            status=status,
+            # An answered one is told of again only when its project's settings change: they are core's to read.
+            remind_at=case((Request.answered_at.is_(None), Request.due_at), else_=None),
+            lock_version=Request.lock_version + 1,
+        )
     )
 
 

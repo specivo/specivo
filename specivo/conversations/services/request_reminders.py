@@ -1,0 +1,239 @@
+"""Who is told that a request waits too long, and when; core writes the notifications.
+
+When a request is due and when the reminders come is
+:mod:`~specivo.conversations.services.request_bursts`. This module runs the
+reminders of one chat at a time (:func:`take`), in the transaction in which
+core stores what people are told: each is given once, also when two sweeps
+run at once or a client writes meanwhile.
+
+Who is told:
+
+1. when it is due: the assignee; without one the chat's owners; without any,
+   its other members;
+2. after twice the time: those who hold ``manage_conversations`` in the
+   project. Being an administrator alone does not count.
+
+Only who may open the chat now, and for an agent working for a person that
+person too: nobody else ever learns that there is a chat. An assignee who may
+not open it any more is passed over like none.
+
+Nobody is told of a chat, or of a source, that is paused, of an archived
+chat, with the module off, or in a project that is closed or archived:
+answers are not recorded there. Its requests keep their times, and are told
+of when it goes on.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.conversations import access, ports
+from specivo.conversations.models.conversation import (
+    ROLE_OWNER,
+    STATUS_ACTIVE,
+    Conversation,
+    ConversationMember,
+)
+from specivo.conversations.models.request import ANSWERED, ESCALATED, NOT_REMINDED, OPEN, Request
+from specivo.conversations.models.source import SOURCE_ACTIVE, Source
+from specivo.conversations.services import conversation_service, request_bursts
+
+
+@dataclass(slots=True)
+class Told:
+    """What one person is told of a chat: the requests, and whether one of them waited twice the time."""
+
+    request_ids: list[int] = field(default_factory=list)
+    escalated: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Reminders:
+    conversation_id: int
+    project_id: int
+    #: By user id.
+    told: dict[int, Told]
+    #: The new level of each request, by its id.
+    levels: dict[int, int]
+
+
+async def settle(session: AsyncSession, requests: Iterable[Request]) -> None:
+    """Write *requests* after a change, and close what people were told about a wait that is over.
+
+    Every change of a request ends here, under its chat's row lock.
+    """
+    over: dict[int, list[int]] = defaultdict(list)
+    for request in requests:
+        if request.reminded_at is not None and request.reminder_level == NOT_REMINDED:
+            request.reminded_at = None
+            over[request.conversation_id].append(request.id)
+    await session.flush()
+    for conversation_id, ids in sorted(over.items()):
+        await ports.journal().reminders_over(session, conversation_id, ids)
+
+
+async def still_told_of(session: AsyncSession, request_ids: Collection[int]) -> set[int]:
+    """Those of *request_ids* whose reminder still holds."""
+    if not request_ids:
+        return set()
+    rows = await session.scalars(
+        select(Request.id).where(Request.id.in_(sorted(request_ids)), Request.reminder_level > NOT_REMINDED)
+    )
+    return set(rows)
+
+
+# ---------------------------------------------------------------------------
+# The sweep
+# ---------------------------------------------------------------------------
+
+
+async def chats_due(session: AsyncSession, now: datetime) -> list[int]:
+    """The ids of the chats with a reminder to give, the longest awaited first."""
+    rows = await session.execute(
+        select(Request.conversation_id, Request.remind_at)
+        .join(Conversation, Conversation.id == Request.conversation_id)
+        .outerjoin(Source, Source.id == Conversation.source_id)
+        .where(Request.remind_at <= now, *_records())
+        .order_by(Request.remind_at, Request.id)
+    )
+    return list(dict.fromkeys(conversation_id for conversation_id, _at in rows))
+
+
+async def take(session: AsyncSession, conversation_id: int, now: datetime) -> Reminders | None:
+    """Raise the level of the chat's requests that are due a reminder, and say who is to be told of which.
+
+    None when there is nothing to do, or somebody is writing to the chat right now: the next sweep comes soon.
+    """
+    chat = await session.scalar(
+        select(Conversation)
+        .outerjoin(Source, Source.id == Conversation.source_id)
+        .where(Conversation.id == conversation_id, *_records())
+        .with_for_update(of=Conversation, skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if chat is None or not await _is_open(session, chat):
+        return None
+    requests = list(
+        await session.scalars(
+            select(Request)
+            .where(Request.conversation_id == chat.id, Request.remind_at <= now)
+            .order_by(Request.due_at, Request.id)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+    )
+    if not requests:
+        return None
+    rules = (await ports.facts().request_rules(session, {chat.project_id}))[chat.project_id]
+    people = await _people_of(session, chat)
+    told: dict[int, Told] = defaultdict(Told)
+    levels: dict[int, int] = {}
+    for request in requests:
+        level, following = request_bursts.after_reminder(request, now, rules)
+        levels[request.id] = level
+        for user_id in people.managers if level == ESCALATED else people.responsible_for(request):
+            told[user_id].request_ids.append(request.id)
+            told[user_id].escalated |= level == ESCALATED
+        # Not through the row's version: a reminder must not refuse the change somebody is about to send.
+        await session.execute(
+            update(Request)
+            .where(Request.id == request.id)
+            .values(reminder_level=level, reminded_at=now, remind_at=following)
+            .execution_options(synchronize_session=False)
+        )
+    return Reminders(chat.id, chat.project_id, dict(told), levels)
+
+
+def _records() -> tuple[Any, ...]:
+    """Messages are recorded there now: the chat is active, and so is what feeds it."""
+    return Conversation.status == STATUS_ACTIVE, or_(Source.id.is_(None), Source.status == SOURCE_ACTIVE)
+
+
+async def _is_open(session: AsyncSession, chat: Conversation) -> bool:
+    project = (await ports.facts().facts(session, {chat.project_id})).get(chat.project_id)
+    return (
+        project is not None
+        and project.active
+        and await ports.access().module_enabled(session, chat.project_id, chat.kind)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _People:
+    """Who may be told of a chat."""
+
+    readers: frozenset[int]
+    owners: frozenset[int]
+    members: frozenset[int]
+    managers: frozenset[int]
+
+    def responsible_for(self, request: Request) -> frozenset[int]:
+        if request.assignee_id is not None and request.assignee_id in self.readers:
+            return frozenset({request.assignee_id})
+        return self.owners or self.members
+
+
+async def _people_of(session: AsyncSession, chat: Conversation) -> _People:
+    rows = await session.execute(
+        select(ConversationMember.user_id, ConversationMember.role).where(ConversationMember.conversation_id == chat.id)
+    )
+    roles = dict(rows.tuples().all())
+    managing = await ports.access().audience(session, chat.project_id, chat.kind, access.MANAGE)
+    accounts = await access.reader_ids(session, chat)
+    persons = await ports.people().persons_of(session, accounts)
+
+    def _with_person(among: Collection[int]) -> frozenset[int]:
+        return frozenset(user_id for user_id in accounts if persons.get(user_id, user_id) in among)
+
+    readers = _with_person(accounts)
+    return _People(
+        readers=readers,
+        owners=frozenset(user_id for user_id in readers if roles.get(user_id) == ROLE_OWNER),
+        members=readers & roles.keys(),
+        managers=readers & managing.holders & _with_person(managing.admins | managing.holders),
+    )
+
+
+# ---------------------------------------------------------------------------
+# New settings
+# ---------------------------------------------------------------------------
+
+
+async def projects_with_requests(session: AsyncSession) -> list[int]:
+    """The projects in which a request may be due."""
+    waiting = or_(Request.status.in_((OPEN, ANSWERED)), Request.remind_at.is_not(None))
+    return list(
+        await session.scalars(select(Request.project_id).where(waiting).distinct().order_by(Request.project_id))
+    )
+
+
+async def apply_rules(session: AsyncSession, project_id: int, now: datetime) -> None:
+    """The settings of the project changed: its requests are due by the new ones.
+
+    Locks the project's conversations: whoever writes to one reads the
+    settings under that lock, so none is left with the old ones.
+    """
+    rules = (await ports.facts().request_rules(session, {project_id}))[project_id]
+    await conversation_service.lock_project(session, project_id)
+    concerned = [Request.status == OPEN, and_(Request.status == ANSWERED, Request.remind_at.is_not(None))]
+    concerned.append(and_(Request.status == ANSWERED, Request.reminder_level > NOT_REMINDED))
+    if rules.requires_issue:
+        concerned.append(Request.status == ANSWERED)
+    requests = list(
+        await session.scalars(
+            select(Request)
+            .where(Request.project_id == project_id, or_(*concerned))
+            .order_by(Request.id)
+            .execution_options(populate_existing=True)
+        )
+    )
+    for request in requests:
+        request_bursts.apply_rules(request, now, rules)
+    await settle(session, requests)

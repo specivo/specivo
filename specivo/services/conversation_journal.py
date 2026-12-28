@@ -135,6 +135,11 @@ class CoreJournal:
             **about,
         )
 
+    async def reminders_over(self, session: AsyncSession, conversation_id: int, request_ids: Sequence[int]) -> None:
+        from specivo.services.chat_request_notifications import settle
+
+        await settle(session, conversation_id, request_ids)
+
     async def changed(
         self,
         session: AsyncSession,

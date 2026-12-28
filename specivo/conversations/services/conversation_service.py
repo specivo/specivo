@@ -84,6 +84,16 @@ async def get(session: AsyncSession, conversation_id: int) -> Conversation:
     return conversation
 
 
+async def by_ids(session: AsyncSession, ids: Collection[int]) -> dict[int, Conversation]:
+    """The conversations among *ids* that exist, read afresh, by id."""
+    if not ids:
+        return {}
+    rows = await session.scalars(
+        select(Conversation).where(Conversation.id.in_(sorted(ids))).execution_options(populate_existing=True)
+    )
+    return {row.id: row for row in rows}
+
+
 async def lock(session: AsyncSession, conversation: Conversation) -> Conversation:
     """Take the conversation's row lock and reload it (its passage sequence is then current); 404 when gone.
 

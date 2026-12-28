@@ -229,7 +229,7 @@ async def test_overdue_with_and_without_a_needed_issue(client: AsyncClient, worl
 
 async def test_the_settings_are_checked(client: AsyncClient, world: World) -> None:
     url = f"/api/v1/projects/{world.project.key}/"
-    for bad in ({"request_gap_hours": 0}, {"request_issue_gap_hours": 2161}, {"conversation_request_rule": "never"}):
+    for bad in ({"request_gap_hours": 0}, {"request_issue_gap_hours": 241}, {"conversation_request_rule": "never"}):
         assert (await call(client, world, "manager", "PATCH", url, json=bad)).status_code == 422
     assert (await call(client, world, "author", "PATCH", url, json={"request_gap_hours": 3})).status_code == 403
     assert (await call(client, world, "author", "GET", url)).json()["request_gap_hours"] == 4

@@ -250,6 +250,13 @@ allow_indirect_imports = true
 source_modules = ["specivo.conversations.transcripts"]
 forbidden_modules = ["specivo.models", "specivo.core.database"]
 
+[[tool.importlinter.contracts]]
+name = "Working hours stay pure (no ORM, no database)"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["specivo.services.working_hours"]
+forbidden_modules = ["specivo.models", "specivo.core", "specivo.conversations", "specivo.schemas"]
+
 # The conversations boundary (wiki conversations-design-storage-and-scaling, "What option B enforces now").
 # Core reaches conversations through the facade and the schemas only; tests/unit/test_conversations_import_contracts.py
 # checks that every other module of the package is listed here, and runs these contracts on deliberately bad modules.

@@ -196,6 +196,11 @@ AUTOMATION_LABEL = _l("Automation")
 # A row the reader may no longer open
 # ---------------------------------------------------------------------------
 
+# Client requests of a chat; the chat is named next to the sentence.
+REQUESTS_OVERDUE = ngettext_lazy("{count} client request is overdue", "{count} client requests are overdue")
+REQUESTS_SETTLED = _l("No client request is overdue any more")
+REQUESTS_EMAIL_SUBJECT = _l("[{project}] Client requests overdue in {chat}")
+
 INACCESSIBLE_TITLE = _l("An item you can no longer access")
 
 # ---------------------------------------------------------------------------
@@ -210,6 +215,7 @@ KIND_LABELS: dict[str, LazyString] = {
     "status_change": _l("Status change"),
     "issue_change": _l("Issue change"),
     "meeting": _l("Meeting"),
+    "conversation": _l("Conversation"),
     "system": _l("System"),
 }
 
@@ -221,6 +227,8 @@ REASON_LABELS: dict[str, LazyString] = {
     "author": _l("You created it"),
     "watching": _l("You are watching"),
     "participant": _l("You take part"),
+    "request_escalated": _l("You manage conversations here, and a request waited twice its time"),
+    "request_overdue": _l("You are responsible for this chat's requests"),
     "administrator": _l("You are an administrator"),
 }
 
@@ -277,6 +285,7 @@ SINGLE: dict[str, LazyString] = {
     "status_change": STATUS_CHANGE_SINGLE,
     "issue_change": ISSUE_CHANGE_SINGLE,
     "meeting": MEETING_CHANGED_SINGLE,
+    "conversation": REQUESTS_SETTLED,
     "system": SYSTEM_SINGLE,
 }
 
@@ -289,5 +298,6 @@ GROUPED: dict[str, LazyPlural] = {
     "status_change": STATUS_CHANGE_GROUPED,
     "issue_change": ISSUE_CHANGE_GROUPED,
     "meeting": MEETING_GROUPED,
+    "conversation": REQUESTS_OVERDUE,
     "system": SYSTEM_GROUPED,
 }

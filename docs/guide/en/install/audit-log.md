@@ -583,6 +583,7 @@ The rows name the client by its id only, never by name, and never hold its notes
 | `conversation_passage_deleted` | the person or agent who deleted a message, or the service account whose chat deleted some | `number`, `numbers` (the messages), `mode` (`purge`: the text is gone; `hide`: administrators can still read it), `origin` (`person` or `source`); for a source also `source_id` |
 | `conversation_request_dismissed` | the person or agent who said that a [client's request](../integrations/client-requests.md) needs nothing | `kind`, `number`, `request_id` |
 | `conversation_request_reopened` | the person or agent who opened it again | the same |
+| `conversation_request_reminded` | nobody: a scheduled task told people that requests wait too long | `autonomous`, `requests` (the new level of each request, 1 or 2, by its id), `notified` (how many people were told) |
 | `conversation_request_issue_created` | the person or agent who created an issue from it | the same, and `issue_id` |
 | `conversation_source_created` | the administrator who added a [chat source](../integrations/chat-sources.md) | `kind`, `status`, `service_account_id`, `settings` |
 | `conversation_source_updated` | the administrator who changed one | the same, and `changed` (the names of the fields) |
