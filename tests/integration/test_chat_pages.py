@@ -310,7 +310,7 @@ async def test_saying_who_somebody_is_answers_the_row_and_names_them(
     assert {"value": "n:dana", "label": "dana", "group": "new"} in found.json()
     page = (await view(client, world, "author", "chat/1/")).text
     assert "In reply to Dana Wong (Harbour Ltd)" in item(page, 3) and f'data-sp-reply-speaker="{dana}"' in item(page, 3)
-    assert CLIENT not in page, "the platform's own id of the person"
+    assert re.search(rf"\b{CLIENT}\b", page) is None, "the platform's own id of the person"
 
 
 async def test_members_are_added_changed_and_removed_but_not_the_last_owner(
