@@ -5,8 +5,10 @@ the reader (one ``GraphReader`` shared by both), so every item, edge and count
 here is one the reader may see, and the reads filter before they cap:
 
 1. **First hop**, every kind the pack uses: text links, typed links,
-   relations, parent and child, the decision log's edges, the meetings that
-   discussed the root (``discussed_in``, for meetings the reader may open;
+   relations, parent and child, the decision log's edges, the meetings and
+   chats that discussed the root (``discussed_in``) or where it was asked for
+   (``requested_in``), for those the reader may open (their quotes are the
+   ``passages`` section;
    whose people the people section counts), the concepts the root mentions
    (``mentions``) and, at AI level 1, the root's open suggestions
    (``similar``). Attachments, commits, pull requests and hubs
@@ -39,18 +41,26 @@ from specivo.models.entity_link import KIND_MENTION, KIND_TYPED_LINK, KIND_WIKI_
 from specivo.models.user import User
 from specivo.services.context_pack_score import Step, confidence, kind_weight
 from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
+from specivo.services.entity_link_conversations import KIND_REQUESTED_IN
 from specivo.services.entity_link_decisions import DECISION_KINDS, KIND_SUPERSEDES
 from specivo.services.entity_link_kinds import KIND_CHILD, KIND_PARENT, KIND_RELATION, KIND_SIMILAR
 from specivo.services.entity_link_meetings import KIND_DISCUSSED_IN
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey
-from specivo.services.entity_link_types import DECISION, ISSUE, MEETING, WIKI_PAGE
+from specivo.services.entity_link_types import CONVERSATION, DECISION, ISSUE, MEETING, WIKI_PAGE
 
 #: What the second hop may step over: typed links, the decision log, parent and child.
 SECOND_HOP_KINDS = frozenset({KIND_TYPED_LINK, KIND_PARENT, KIND_CHILD}) | DECISION_KINDS
 #: What the first hop reads (``similar`` is added at AI level 1).
-FIRST_HOP_KINDS = SECOND_HOP_KINDS | {KIND_WIKI_LINK, KIND_MENTION, KIND_RELATION, KIND_MENTIONS, KIND_DISCUSSED_IN}
-#: The node types a pack keeps; anything else a read returns is left out (meetings feed the people section).
-PACKED_TYPES = frozenset({ISSUE, WIKI_PAGE, DECISION, NODE_CONCEPT, MEETING})
+FIRST_HOP_KINDS = SECOND_HOP_KINDS | {
+    KIND_WIKI_LINK,
+    KIND_MENTION,
+    KIND_RELATION,
+    KIND_MENTIONS,
+    KIND_DISCUSSED_IN,
+    KIND_REQUESTED_IN,
+}
+#: The node types a pack keeps; anything else a read returns is left out (meetings and chats feed the people section).
+PACKED_TYPES = frozenset({ISSUE, WIKI_PAGE, DECISION, NODE_CONCEPT, MEETING, CONVERSATION})
 
 
 @dataclass(slots=True)

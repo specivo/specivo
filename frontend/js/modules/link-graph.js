@@ -11,6 +11,10 @@
    - Every request names the checked kinds; changing a checkbox reloads.
      "Show suggestions" adds include_suggestions=true, which a server without
      suggested links ignores. An edge with ``suggested: true`` is dashed.
+   - A chat is a leaf (expand_chats=false): it holds many topics, which would
+     crowd out the item the view is about.
+   - The quotes an item has from one meeting or chat are one link with their
+     number, in the drawing, the list and the totals.
    - The date inputs (data-graph-date, the project page) are sent by their
      name (since, until, as_of) when filled; "As of" and the From/To pair
      exclude each other, so filling one disables the other. A refused window
@@ -28,7 +32,9 @@
 
 import { init } from '../lib/echarts-graph';
 import { safeNextPath } from '../lib/safe-url';
-import { edgeKindText, fill, isHub, nodeCategory, provenanceLines, provenanceOf, safeHref } from './link-graph-data';
+import {
+    addQuote, edgeKey, edgeKindText, fill, isHub, newEdge, nodeCategory, provenanceLines, quotesText, safeHref,
+} from './link-graph-data';
 import { renderLists } from './link-graph-list';
 
 const SELECTOR = '[data-sp-link-graph]';
@@ -47,8 +53,12 @@ const ZOOM_MAX = 4;
 const LIMITS = { item: 100, project: 200 };
 const HUB_LIMIT = 50;
 const THEME_ATTRS = ['class', 'style', 'data-theme', 'data-bs-theme'];
-/** Node shapes other than the circle: hubs are diamonds, meetings rounded squares. */
-const SYMBOLS = { hub: 'diamond', meeting: 'roundRect' };
+/** Node shapes other than the circle: hubs are diamonds, meetings rounded squares, chats speech bubbles. */
+const SYMBOLS = {
+    hub: 'diamond',
+    meeting: 'roundRect',
+    conversation: 'path://M4 2h16a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-8l-6 5v-5H4a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3z',
+};
 /** Edge kinds drawn without an arrow: they say "these two belong together", not "this points at that". */
 const UNDIRECTED = new Set(['similar']);
 
@@ -81,12 +91,6 @@ export function nodeLabel(node) {
         if (isHub(node) && typeof node.degree === 'number') return `${shorten(node.title, 22)} (${node.degree})`;
         return shorten(node.title || node.ref, 24);
     }
-}
-
-function edgeKey(edge) {
-    // An edge with an id is its own row: two decision links of different types to one item stay apart.
-    if (edge.id) return `id\u0000${edge.id}`;
-    return [edge.source, edge.target, edge.kind, edge.via || '', edge.relation_type || '', edge.label || ''].join('\u0000');
 }
 
 /**
@@ -133,22 +137,16 @@ export function mergeGraph(state, data, main = false) {
         }
         if (!state.nodes.has(edge.source) || !state.nodes.has(edge.target)) return;
         const key = edgeKey(edge);
-        if (state.edges.has(key)) return;
+        const known = state.edges.get(key);
+        if (known) {
+            addQuote(known, edge);
+            return;
+        }
         if (state.edges.size >= MAX_EDGES) {
             capped = true;
             return;
         }
-        state.edges.set(key, {
-            source: edge.source,
-            target: edge.target,
-            kind: String(edge.kind || ''),
-            label: edge.label ? String(edge.label) : '',
-            relation_type: edge.relation_type ? String(edge.relation_type) : '',
-            via: edge.via ? String(edge.via) : '',
-            broken: Boolean(edge.broken),
-            suggested: edge.suggested === true,
-            provenance: provenanceOf(edge.provenance),
-        });
+        state.edges.set(key, newEdge(edge));
     });
     if (data.truncated) state.truncated = true;
     if (capped) state.capped = true;
@@ -239,6 +237,7 @@ export function readTheme(el) {
             attachment: cssVar(style, '--sp-graph-attachment', '#0891B2'),
             decision: cssVar(style, '--sp-graph-decision', '#DB2777'),
             meeting: cssVar(style, '--sp-graph-meeting', '#0D9488'),
+            conversation: cssVar(style, '--sp-graph-conversation', '#64748B'),
             hub: cssVar(style, '--sp-graph-hub', '#c49a3c'),
             broken: cssVar(style, '--sp-graph-broken', '#DC2626'),
         },
@@ -298,7 +297,7 @@ function edgeTooltip(state, edge) {
     box.append(tooltipLine('sp-graph-tip-type', edgeKindText(kinds, edge)));
     box.append(tooltipLine('sp-graph-tip-ref', `${edge.source} → ${edge.target}`));
     if (edge.label) box.append(tooltipLine('sp-graph-tip-title', edge.label));
-    if (edge.via) box.append(tooltipLine('sp-graph-tip-meta', edge.via));
+    [edge.via, quotesText(msg, edge)].filter(Boolean).forEach((line) => box.append(tooltipLine('sp-graph-tip-meta', line)));
     if (edge.suggested) box.append(tooltipLine('sp-graph-tip-hint', msg('suggested')));
     provenanceLines(state.text, edge.provenance).forEach((line) => box.append(tooltipLine('sp-graph-tip-meta', line)));
     return box;
@@ -507,7 +506,7 @@ async function load(state) {
         } else {
             const main = requestParams(state, state.scope === 'project'
                 ? { limit: LIMITS.project }
-                : { limit: LIMITS.item, depth: 2, direction: 'both' });
+                : { limit: LIMITS.item, depth: 2, direction: 'both', expand_chats: false });
             const reads = [fetchGraph(withQuery(state.endpoint, main))];
             state.expanded.forEach((ref) => {
                 reads.push(fetchGraph(withQuery(state.expandEndpoint, requestParams(state, { ref, depth: 1, limit: HUB_LIMIT })))

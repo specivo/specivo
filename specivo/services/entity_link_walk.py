@@ -19,11 +19,14 @@ from __future__ import annotations
 from typing import Any
 
 from specivo.models.entity_link import KIND_TYPED_LINK
+from specivo.services.entity_link_clients import KIND_WITH_CLIENT
+from specivo.services.entity_link_conversations import CHAT_KINDS
 from specivo.services.entity_link_decisions import DECISION_KINDS
 from specivo.services.entity_link_kinds import KIND_CHILD, KIND_PARENT, KIND_RELATION, KIND_SIMILAR
 from specivo.services.entity_link_model import LinkGraph, NodeKey, _RawEdge
 from specivo.services.entity_link_nodes import HUB_KINDS_OF, HUB_TYPES
-from specivo.services.entity_link_types import EXPANDING_TYPES
+from specivo.services.entity_link_types import CONVERSATION, EXPANDING_TYPES
+from specivo.services.entity_link_writers import KIND_WROTE_IN
 
 #: Edge kinds by strength, strongest first; every other kind is in the tier after them, a suggestion last.
 _TIERS: tuple[frozenset[str], ...] = (
@@ -32,6 +35,8 @@ _TIERS: tuple[frozenset[str], ...] = (
 )
 _OTHER_TIER = len(_TIERS)
 _SUGGESTION_TIER = _OTHER_TIER + 1
+#: Every kind of edge a chat has.
+_KINDS_OF_CHAT = CHAT_KINDS | {KIND_WITH_CLIENT, KIND_WROTE_IN}
 
 
 def edge_tier(edge: _RawEdge) -> int:
@@ -42,11 +47,17 @@ def edge_tier(edge: _RawEdge) -> int:
 
 
 class Walk:
-    """The nodes and edges a breadth-first read has taken so far, within its node limit."""
+    """The nodes and edges a breadth-first read has taken so far, within its node limit.
 
-    def __init__(self, root: NodeKey, limit: int) -> None:
+    *leaves*: node types never expanded on the way, whatever kinds were asked for; ``kept`` holds
+    the ones the last hop met.
+    """
+
+    def __init__(self, root: NodeKey, limit: int, leaves: frozenset[str] = frozenset()) -> None:
         self.root = root
         self.limit = limit
+        self.leaves = leaves
+        self.kept: list[NodeKey] = []
         self.graph = LinkGraph()
         self.seen_nodes: set[NodeKey] = {root}
         self.seen_edges: set[tuple[Any, ...]] = set()
@@ -58,6 +69,7 @@ class Walk:
         """Add the new nodes and edges of one hop; return the nodes to expand on the next."""
         next_frontier: list[NodeKey] = []
         self.tiers = {}
+        self.kept = []
         for edge in edges:
             self._take_ends(edge, explicit, next_frontier)
             if self._joins_seen(edge) and first_sighting(self.seen_edges, edge):
@@ -76,7 +88,9 @@ class Walk:
                 return
             self.seen_nodes.add(endpoint)
             self.order.append(endpoint)
-            if expands(endpoint, explicit):
+            if endpoint[0] in self.leaves:
+                self.kept.append(endpoint)
+            elif expands(endpoint, explicit):
                 next_frontier.append(endpoint)
                 self.tiers[endpoint] = tier
 
@@ -96,7 +110,13 @@ class Walk:
 
 
 def expands(node: NodeKey, explicit: frozenset[str]) -> bool:
-    """Whether a neighbour is read again on the next hop: issues and pages, and hubs whose kind was asked for."""
+    """Whether a neighbour is read again on the next hop: the items, and hubs whose kind was asked for.
+
+    A chat holds many topics, so it too is a leaf unless one of its kinds (to an item, its client or a writer)
+    was asked for.
+    """
+    if node[0] == CONVERSATION:
+        return bool(_KINDS_OF_CHAT & explicit)
     if node[0] in EXPANDING_TYPES:
         return True
     return node[0] in HUB_TYPES and bool(HUB_KINDS_OF[node[0]] & explicit)

@@ -185,13 +185,13 @@ async def fill(session: AsyncSession, reader: User, pairs: Iterable[tuple[_RawEd
 async def _passage_names(
     session: AsyncSession, reader: User, links: list[PassageLink], names: _Names
 ) -> dict[int, _Names]:
-    """The graph's passage provenance uses the source meeting's project for every edge."""
+    """The graph's passage provenance uses the project of the source meeting or chat for every edge."""
     from specivo.services.meeting_participants import actor_roles
     from specivo.services.nameable_users import names_members
-    from specivo.services.passage_link_reads import links_by_meeting_project
+    from specivo.services.passage_link_reads import links_by_home_project
 
     out = dict.fromkeys((link.id for link in links), _Names())
-    groups = await links_by_meeting_project(session, links)
+    groups = await links_by_home_project(session, links)
     for project_id, group in groups.items():
         visible = names
         if not await names_members(session, project_id, reader, allow_public=True):

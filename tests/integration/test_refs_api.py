@@ -50,7 +50,7 @@ async def world(db_session: AsyncSession) -> World:
 
 
 async def test_answers_in_order_with_since(client: AsyncClient, world: World) -> None:
-    refs = ["RFA-1", "RFA-2", "RFA-999", "meeting:RFA/1#p1", "rfa-1", "chat:RFA/1"]
+    refs = ["RFA-1", "RFA-2", "RFA-999", "meeting:RFA/1#p1", "rfa-1", "tag:RFA/backend"]
     resp = await call(client, world, "author", "POST", URL, json={"refs": refs, "since": "2020-01-01T00:00:00Z"})
     assert resp.status_code == 200, resp.text
     body = resp.json()

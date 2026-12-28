@@ -21,7 +21,7 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, false, select, true
+from sqlalchemy import and_, false, or_, select, true
 
 from specivo.conversations import api as conversations
 from specivo.core.sql_ids import id_in
@@ -73,7 +73,7 @@ async def linked_issues(
     rows = await session.execute(
         select(PassageLink.conversation_id, PassageLink.target_issue_id)
         .join(Issue, Issue.id == PassageLink.target_issue_id)
-        .where(_links_of(client_of), await seen_in(session, project, reader))
+        .where(links_of(client_of), await seen_in(session, project, reader))
         .distinct()
     )
     found: dict[int, set[int]] = defaultdict(set)
@@ -89,10 +89,25 @@ async def _linked_from_conversations(
     """The issues linked from a passage of the client's conversations in *project_ids* that *reader* may open."""
     # Two statements: the conversations are in schema ``conv``, which core does not join.
     open_ids = await conversations.visible_ids_of_client(session, reader, client_id, project_ids)
-    return Issue.id.in_(select(PassageLink.target_issue_id).where(_links_of(open_ids)))
+    return Issue.id.in_(select(PassageLink.target_issue_id).where(links_of(open_ids)))
 
 
-def _links_of(conversation_ids: Collection[int]) -> ColumnElement[bool]:
+def theirs(projects: Mapping[int, bool], open_ids: Collection[int]) -> ColumnElement[bool]:
+    """The issues that are a client's, in all its projects at once; the caller adds what the reader may see.
+
+    *projects*: whether each is dedicated to the client. *open_ids*: its conversations the reader may open.
+    """
+    linked = Issue.id.in_(select(PassageLink.target_issue_id).where(links_of(open_ids)))
+    return and_(id_in(Issue.project_id, projects), or_(in_dedicated(projects), linked))
+
+
+def in_dedicated(projects: Mapping[int, bool]) -> ColumnElement[bool]:
+    """The issues of those of *projects* that are dedicated to the client."""
+    return id_in(Issue.project_id, [project_id for project_id, dedicated in projects.items() if dedicated])
+
+
+def links_of(conversation_ids: Collection[int]) -> ColumnElement[bool]:
+    """The links from *conversation_ids* to an issue that were not rejected."""
     return and_(
         id_in(PassageLink.conversation_id, conversation_ids),
         PassageLink.target_issue_id.is_not(None),

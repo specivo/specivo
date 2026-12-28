@@ -11,8 +11,8 @@ Who may see what
   agent by its person too), in projects that switched the edge on, inside
   the read's window (the meeting's start), in SQL before any cap.
 - Only people the reader, and the person an agent acts for, may both list
-  (``meeting_participants.listable_by_viewers``, the rule every meeting read
-  names people by): anyone else is left out, never shown as "someone".
+  (``PeopleReader.named``, the rule every meeting read names people by):
+  anyone else is left out, never shown as "someone".
 - The anonymous reader is never shown people.
 
 The speakers live in schema ``conv``: each read is a core query (the
@@ -78,13 +78,6 @@ class SpeakerReader:
             self._clause = await visible_meetings_clause(self.session, self.user)
         return self._clause
 
-    async def _named(self, user_ids: set[int]) -> set[int]:
-        """The real people among *user_ids* that every viewer may list (no anonymous user)."""
-        from specivo.services.meeting_participants import listable_by_viewers
-
-        listed = await listable_by_viewers(self.session, self.user, user_ids)
-        return {uid for uid, person in listed.items() if not person.is_anonymous}
-
     async def item_edges(self, meeting_ids: set[int], limit: int) -> tuple[list[_RawEdge], bool]:
         """The speakers of each visible meeting, most passages first; whether a meeting had more than *limit*."""
         from specivo.services.entity_link_people import people_edge
@@ -94,7 +87,7 @@ class SpeakerReader:
         counts = await conversations.user_speaker_counts(
             self.session, conversations.KIND_MEETING, by_conversation.keys()
         )
-        named = await self._named({uid for _cid, uid, _n in counts})
+        named = await self.people.named({uid for _cid, uid, _n in counts})
         ranked: dict[int, list[tuple[int, int]]] = {}
         for cid, uid, n in counts:
             if uid in named:
@@ -112,7 +105,7 @@ class SpeakerReader:
         self, person_ids: Iterable[int], limit: int | None = None
     ) -> tuple[dict[int, set[int]], list[Any]]:
         """Each person's conversations, and the visible meetings among all of them (newest first, at most *limit*)."""
-        named = await self._named(set(person_ids))
+        named = await self.people.named(person_ids)
         spoken = await conversations.conversations_spoken_in(self.session, conversations.KIND_MEETING, named)
         everything = {cid for cids in spoken.values() for cid in cids}
         return spoken, await self._meetings(conversation_ids=everything, limit=limit) if everything else []

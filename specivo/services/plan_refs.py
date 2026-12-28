@@ -27,8 +27,8 @@ from __future__ import annotations
 import unicodedata
 from typing import Any, ClassVar, override
 
+from specivo.services.entity_link_item_base import ItemType, keyed_body
 from specivo.services.entity_link_refs import MALFORMED, ItemRef, RefError, parse_number
-from specivo.services.entity_link_types import ItemType, keyed_body
 
 #: Unicode categories a name in a ref may not hold: controls, format characters, line and paragraph separators.
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})

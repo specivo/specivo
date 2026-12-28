@@ -7,6 +7,8 @@ the decision and meeting kinds with their readers.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from specivo.models.entity_link import KIND_ATTACHMENT_LINK, KIND_MENTION, KIND_TYPED_LINK, KIND_WIKI_LINK
 
 KIND_RELATION = "relation"
@@ -21,3 +23,18 @@ TEXT_LINK_KINDS = frozenset({KIND_WIKI_LINK, KIND_MENTION, KIND_ATTACHMENT_LINK}
 # Kinds stored in ``entity_links``: the text links, and the typed links made by accepting a suggestion.
 STORED_LINK_KINDS = TEXT_LINK_KINDS | {KIND_TYPED_LINK}
 STRUCTURED_KINDS = frozenset({KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_ATTACHMENT, KIND_COMMIT, KIND_PULL_REQUEST})
+
+
+def with_suggestions(
+    named: Iterable[str] | None, defaults: frozenset[str], include: bool
+) -> tuple[list[str] | None, frozenset[str]]:
+    """The kinds a caller *named*, if any, and the *defaults*; with *include*, suggestions join whichever is read.
+
+    Only a named kind expands a hub or a chat, so asking for suggestions names none.
+    """
+    kinds = list(named) if named else None
+    if not include:
+        return kinds, defaults
+    if kinds is None:
+        return None, defaults | {KIND_SIMILAR}
+    return sorted({*kinds, KIND_SIMILAR}), defaults
