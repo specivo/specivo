@@ -184,6 +184,7 @@ def is_confirmed() -> ColumnElement[bool]:
             MessageKey.conversation_id == Request.conversation_id, MessageKey.marked, MessageKey.imported
         )
     )
+    place = tuple_(Passage.occurred_at, Passage.number)
     sent = exists(
         select(Passage.id)
         .join(Speaker, Speaker.id == Passage.speaker_id)
@@ -192,6 +193,9 @@ def is_confirmed() -> ColumnElement[bool]:
             Passage.conversation_id == Request.conversation_id,
             Passage.thread_id.is_not_distinct_from(Request.thread_id),
             Passage.occurred_at.between(Request.opened_at, Request.last_at),
+            place.between(
+                tuple_(Request.opened_at, Request.first_number), tuple_(Request.last_at, Request.last_number)
+            ),
             Speaker.is_bot.is_(False),
             or_(Speaker.user_id.is_(None), Speaker.id == Request.requester_speaker_id),
             *still_said(),

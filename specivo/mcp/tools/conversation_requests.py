@@ -76,7 +76,7 @@ def _line(item: RequestOut, zone: str) -> str:
     """``#12 chat:ACME/7 p3-p5 [open, overdue] from "Dana Wong"; waiting since ...; due ...; lock_version 1``."""
     state = f"{item.status}, overdue" if item.overdue else item.status
     facts = [
-        f'from "{name_in_line(item.requester)}"',
+        f'from "{name_in_line(item.requester)}"' + (" (from a file)" if item.imported else ""),
         f"waiting since {local(item.waiting_since, zone)}",
         f"due {local(item.due_at, zone)}",
         f"assigned to {person(item.assignee)}",

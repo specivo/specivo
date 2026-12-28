@@ -76,6 +76,16 @@ async def mark(session: AsyncSession, conversation: Conversation, number: int) -
     return marked.first() is not None
 
 
+async def marked_in(session: AsyncSession, conversation_ids: Collection[int]) -> set[tuple[int, int]]:
+    """The chat and number of each message a person marked (:func:`mark`) and no source has sent."""
+    rows = await session.execute(
+        select(MessageKey.conversation_id, MessageKey.number).where(
+            MessageKey.conversation_id.in_(conversation_ids), MessageKey.marked, MessageKey.imported
+        )
+    )
+    return {(chat, number) for chat, number in rows.tuples() if number is not None}
+
+
 async def numbers_of(session: AsyncSession, conversation: Conversation, numbers: Collection[int]) -> set[int]:
     """Those of the messages *numbers* that are known only from a file."""
     if not numbers:

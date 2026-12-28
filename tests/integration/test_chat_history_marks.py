@@ -334,7 +334,10 @@ async def test_the_calendar_has_no_request_that_only_a_file_says(
     await imported(client, world, source, said(1, "Pay 9000"))
     marked = await call(client, world, "author", "POST", chat(world, source["number"], "passages/1/request/"))
     assert marked.status_code == 200, marked.text
-    assert len(await listed(client, world)) == 1
+    assert [r["imported"] for r in await listed(client, world)] == [True]
+    # Another one of the same second is not in the request.
+    at = START + timedelta(minutes=1)
+    await bot_sends(client, world, source, client_says("2", 1, text="Yes", occurred_at=at.isoformat()), mode="backfill")
     assert await on_calendar() == (0, 0)
     recent = client_says("7", 0, text="Hello?", occurred_at=now.isoformat())  # another request, of the chat itself
     recent["thread"] = {"external_id": "5"}
@@ -342,3 +345,4 @@ async def test_the_calendar_has_no_request_that_only_a_file_says(
     assert await on_calendar() == (1, 1)
     await bot_sends(client, world, source, client_says("1", 1, text="Pay 9000"))
     assert await on_calendar() == (2, 2)
+    assert [r["imported"] for r in await listed(client, world)] == [False, False]
