@@ -75,6 +75,7 @@ EVENT_CONVERSATION_SPEAKER_MAPPED = "conversation_speaker_mapped"
 EVENT_REQUEST_DISMISSED = "conversation_request_dismissed"
 EVENT_REQUEST_REOPENED = "conversation_request_reopened"
 EVENT_REQUEST_ISSUE_CREATED = "conversation_request_issue_created"
+EVENT_REQUEST_SUGGESTION_DECIDED = "conversation_request_suggestion_decided"
 #: The audit events of a source and of what it sends.
 EVENT_SOURCE_CREATED = "conversation_source_created"
 EVENT_SOURCE_UPDATED = "conversation_source_updated"

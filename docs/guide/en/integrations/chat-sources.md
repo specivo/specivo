@@ -507,7 +507,9 @@ Good to know:
   link graph and the context pack say so too, and a quote that is copied into a new issue begins with a note. The note
   is part of the issue's text and stays. The mark goes when the bot sends the message too.
 - Such messages do not count in the [client activity report](client-requests.md#clients-whose-chats-are-silent), nor as somebody having written in the
-  chat in the link graph, nor for the time of the chat's last message.
+  chat in the link graph, nor for the time of the chat's last message. They start no
+  [AI suggestions](client-requests.md#suggestions-of-an-ai), are not sent to the AI provider for them, and no suggestion
+  is about them.
 - **What the bot sends counts more** than a file. When the bot sends a message that only a file brought so far, its text
   and its sender replace those from the file, whatever the versions are. If the bot names no sender, the message has
   none. If the sender or the time differs, the message from the file is deleted (or hidden, as `on_source_delete` says)

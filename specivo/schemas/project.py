@@ -189,6 +189,14 @@ class ProjectUpdate(BaseModel):
         description="Working hours until a request without an issue is overdue, where one is needed. "
         "24 when never set.",
     )
+    conversation_suggestions_auto: bool | None = Field(
+        default=None,
+        description=(
+            "Ask the project's AI provider after new chat messages which of them look like a request or need no "
+            "reply; a person accepts each suggestion. Off when never set. Needs a provider and a person signed in; "
+            "the AI usage is logged in the name of whoever switched it on."
+        ),
+    )
     working_hours: WorkingHours | None = Field(
         default=None, description="When the project's staff work; replaces the whole object."
     )
@@ -475,6 +483,7 @@ class ProjectOut(BaseModel):
     staff_reaction_answers: bool | None = None
     request_gap_hours: float | None = None
     request_issue_gap_hours: float | None = None
+    conversation_suggestions_auto: bool | None = None
     working_hours: WorkingHours | None = None
     # Detail only. Null follows the instance default.
     reply_by_email: bool | None = None

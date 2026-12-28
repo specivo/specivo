@@ -86,6 +86,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}glossary.rematch_glossary": TaskFamily.INDEXING,
     f"{_T}link_suggestions.compute_similar_links": TaskFamily.INDEXING,
     f"{_T}concepts.extract_concepts": TaskFamily.INDEXING,
+    f"{_T}conversations.suggest_requests": TaskFamily.INDEXING,
     # Maintenance: corpus-wide, resumable or idempotent.
     f"{_T}project_purge.purge_project": TaskFamily.MAINTENANCE,
     f"{_T}project_purge.dispatch_project_purges": TaskFamily.CLEANUP,

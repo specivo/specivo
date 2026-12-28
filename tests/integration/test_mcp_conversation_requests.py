@@ -225,6 +225,47 @@ async def test_an_autonomous_agent_works_by_its_own_rights(
     assert row.details["autonomous"] is True
 
 
+async def test_suggestions(client: AsyncClient, world: World, db_session: AsyncSession, source: dict) -> None:
+    request_id = await _request_id(db_session)
+    whole = {"kind": "no_reply_needed", "passage_numbers": [1, 2], "quote": "Hello?"}
+    wrong = {"kind": "request", "passage_numbers": [1], "quote": "Open the gate, please"}
+    answer = await _run(world, "agent_for_author", "suggest", ref=REF, items=[whole, wrong])
+    assert "Suggested 1 of 2" in answer and "item 1: dropped, already_a_request" in answer
+    suggestion_id = int(answer.split("suggested #")[1].split()[0])
+    listed = await _run(world, "author", "suggestions", ref=REF)
+    assert f"#{suggestion_id} p1, p2 needs no reply (request #{request_id}) [proposed]; by agent" in listed
+    assert "7731" not in listed
+    one = {"ref": REF, "suggestion_id": suggestion_id}
+    refused = await refused_fresh(
+        db_session, world, "author", specivo_conversation_requests, op="accept_suggestion", **one
+    )
+    assert "does not let agents" in refused
+    for who in ("member", "agent", "outsider"):
+        for arguments in ({"op": "suggestions"}, {"op": "accept_suggestion", "suggestion_id": suggestion_id}):
+            hidden = await refused_fresh(db_session, world, who, specivo_conversation_requests, ref=REF, **arguments)
+            assert "not found" in hidden, (who, arguments)
+    world.project.settings = {**(world.project.settings or {}), "ai_agent_confirm": True}
+    await db_session.commit()
+    own = await refused_fresh(
+        db_session, world, "agent_for_author", specivo_conversation_requests, op="accept_suggestion", **one
+    )
+    assert "by the agent that made it" in own
+    assert f"dismissed request #{request_id} [dismissed]" in await _run(world, "author", "accept_suggestion", **one)
+    assert "0." in await _run(world, "author", "suggestions", ref=REF)
+
+
+async def test_a_rejected_suggestion(client: AsyncClient, world: World, db_session: AsyncSession, source: dict) -> None:
+    world.project.settings = {**(world.project.settings or {}), "ai_agent_confirm": True}
+    await db_session.commit()
+    whole = {"kind": "no_reply_needed", "passage_numbers": [1, 2], "quote": "Hello?"}
+    answer = await _run(world, "agent_for_author", "suggest", ref=REF, items=[whole])
+    suggestion_id = int(answer.split("suggested #")[1].split()[0])
+    assert "Rejected" in await _run(world, "author", "reject_suggestion", ref=REF, suggestion_id=suggestion_id)
+    again = await _run(world, "agent_for_author", "suggest", ref=REF, items=[whole])
+    assert "dropped, already_suggested" in again
+    assert "[open" in await _run(world, "author", "list", project_key=KEY)
+
+
 async def test_missing_arguments(world: World, db_session: AsyncSession, source: dict) -> None:
     one = {"project_key": KEY, "request_id": 1}
     for arguments, words in (
@@ -237,6 +278,9 @@ async def test_missing_arguments(world: World, db_session: AsyncSession, source:
         ({"op": "create_issue", **one, "subject": "x"}, "needs tracker"),
         ({"op": "list", "assignee": "me"}, "need project_key"),
         ({"op": "erase"}, "Invalid op"),
+        ({"op": "suggestions"}, "op='suggestions' needs ref"),
+        ({"op": "suggest", "ref": REF}, "op='suggest' needs items"),
+        ({"op": "accept_suggestion", "ref": REF}, "needs suggestion_id"),
     ):
         answer = await refused_fresh(db_session, world, "author", specivo_conversation_requests, **arguments)
         assert words in answer, arguments

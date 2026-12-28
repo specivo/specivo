@@ -395,7 +395,7 @@ async def purge(engine: AsyncEngine, project_id: int, batch_size: int = BATCH_SI
             error = describe_error(exc)
             try:
                 await _record_error(factory, project_id, error)
-            except Exception as record_error:  # noqa: BLE001
+            except Exception as record_error:  # noqa: BLE001 - the purge error is what counts; this one is logged
                 logger.warning(
                     "Project %d purge failed with %s; recording it failed with %s",
                     project_id,

@@ -208,7 +208,8 @@ async def test_what_the_bot_says_counts_more_than_a_file(
     assert [r["result"] for r in results] == ["updated", "stored", "stored", "dropped", "updated", "dropped"]
     rows = {p.external_id: p for p in await passages(db_session, source) if p.external_id is not None}
     assert [rows[str(n)].text for n in (1, 2, 3)] == [f"Really {n}" for n in (1, 2, 3)]
-    assert (rows["4"].text, rows["5"].text) == ("[deleted]", "[deleted]")  # by a person, and in the chat
+    kept = [rows[f"file:{numbers[n]}"].text for n in ("4", "5")]
+    assert kept == ["[deleted]", "[deleted]"]  # by a person, and in the chat
     assert [rows[str(n)].occurred_at for n in (2, 3)] == [START + timedelta(minutes=n) for n in (2, 3)]
     assert "Forged" not in " ".join(await texts(db_session, source))
     speakers = {s.id: s.external_user_id for s in await db_session.scalars(select(Speaker))}

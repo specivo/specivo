@@ -11,6 +11,8 @@ from specivo.conversations.models.request import MESSAGE_REMOVED, REASON_MAX
 from specivo.conversations.schemas.people import ClientRefOut, ParticipantUserOut
 
 RequestStatus = Literal["open", "answered", "linked", "dismissed"]
+SuggestionKind = Literal["request", "no_reply_needed"]
+SuggestionStatus = Literal["proposed", "accepted", "rejected"]
 
 
 def _reason(value: str) -> str | None:
@@ -76,12 +78,43 @@ class RequestOut(BaseModel):
     assignee: ParticipantUserOut | None
     dismissed_by: ParticipantUserOut | None
     dismiss_reason: str | None = Field(description="message_removed: its messages were deleted")
-    origin: str = Field(description="rule: opened by a client's message; person, agent: marked by hand")
+    origin: str = Field(
+        description="rule: opened by a client's message; person, agent: marked by hand; llm, and agent with a "
+        "confirmed_by: from a suggestion somebody accepted"
+    )
     created_by: ParticipantUserOut | None
     on_behalf_of: ParticipantUserOut | None
+    confirmed_by: ParticipantUserOut | None = Field(description="Who accepted the suggestion it was made from")
     lock_version: int
     created_at: datetime
     updated_at: datetime
+
+
+class SuggestionOut(BaseModel):
+    """A suggestion about messages of a chat. It holds no words of the chat: the messages are read there."""
+
+    id: int
+    kind: SuggestionKind = Field(description="request: they look like one; no_reply_needed: the request needs none")
+    passage_numbers: list[int] = Field(description="The messages it is about")
+    request_id: int | None = Field(description="no_reply_needed: the request; an accepted request: what it became")
+    status: SuggestionStatus
+    origin: Literal["agent", "llm"]
+    model: str | None = Field(description="llm: the project's model")
+    proposed_by: ParticipantUserOut | None = Field(description="The agent, or who started the run of the model")
+    on_behalf_of: ParticipantUserOut | None
+    autonomous: bool = Field(description="Nobody asked for it")
+    decided_by: ParticipantUserOut | None
+    decided_on_behalf_of: ParticipantUserOut | None
+    decided_channel: Literal["browser", "api_key", "login_token"] | None = Field(
+        description="browser: a person signed in; api_key: an agent; login_token: a script with a person's sign-in"
+    )
+    decided_at: datetime | None
+    created_at: datetime
+
+
+class SuggestionsOut(BaseModel):
+    available: bool = Field(description="Whether the project has an AI provider that can be asked for suggestions")
+    items: list[SuggestionOut]
 
 
 class RequestNumbers(BaseModel):

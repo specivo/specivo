@@ -221,6 +221,11 @@ class AuditEvent(StrEnum):
     CONVERSATION_REQUEST_DISMISSED = "conversation_request_dismissed"
     CONVERSATION_REQUEST_REOPENED = "conversation_request_reopened"
     CONVERSATION_REQUEST_ISSUE_CREATED = "conversation_request_issue_created"
+    # Somebody had the latest messages of a chat sent to the project's AI provider for suggestions.
+    CONVERSATION_REQUEST_SUGGESTIONS_ASKED = "conversation_request_suggestions_asked"
+    # A suggestion of an agent or the project's model about requests was accepted or rejected: ``suggestion_id``,
+    # ``suggestion`` (its kind), ``decision`` and ``request_id``; never a message.
+    CONVERSATION_REQUEST_SUGGESTION_DECIDED = "conversation_request_suggestion_decided"
     # People were told that requests of a chat wait too long, by a task (``autonomous``): ``requests``, the new
     # level of each by its id, and how many people were ``notified``; not who.
     CONVERSATION_REQUEST_REMINDED = "conversation_request_reminded"
@@ -334,6 +339,8 @@ class AuditEvent(StrEnum):
     # A project's ``conversation_retention_days`` changed (details: ``project_key``, ``old``, ``new``; null
     # follows the instance).
     PROJECT_CONVERSATION_RETENTION_CHANGED = "project_conversation_retention_changed"
+    # A project's ``conversation_suggestions_auto`` switched (details: ``project_key``, ``old``, ``new``).
+    PROJECT_CONVERSATION_SUGGESTIONS_CHANGED = "project_conversation_suggestions_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -883,6 +890,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
             AuditEvent.PROJECT_REPLY_BY_EMAIL_CHANGED,
             AuditEvent.PROJECT_CONVERSATION_RETENTION_CHANGED,
+            AuditEvent.PROJECT_CONVERSATION_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SPEECH_SETTINGS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,
@@ -1008,6 +1016,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_REQUEST_REOPENED,
             AuditEvent.CONVERSATION_REQUEST_REMINDED,
             AuditEvent.CONVERSATION_REQUEST_ISSUE_CREATED,
+            AuditEvent.CONVERSATION_REQUEST_SUGGESTIONS_ASKED,
+            AuditEvent.CONVERSATION_REQUEST_SUGGESTION_DECIDED,
             AuditEvent.CONVERSATION_EDIT_SUPPRESSED,
             AuditEvent.CONVERSATION_SOURCE_CREATED,
             AuditEvent.CONVERSATION_SOURCE_UPDATED,

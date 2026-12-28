@@ -2,7 +2,7 @@
 
 Create Date: 2026-12-28
 Revision ID: 0263
-Revises: 0260
+Revises: 0262
 
 - ``conv.history_imports``: the imports of a chat, who asked for each, how far
   it is and what became of the messages.
@@ -24,7 +24,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0263"
-down_revision = "0260"
+down_revision = "0262"
 branch_labels = None
 depends_on = None
 

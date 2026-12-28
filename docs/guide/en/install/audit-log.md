@@ -595,6 +595,8 @@ The rows name the client by its id only, never by name, and never hold its notes
 | `conversation_request_reopened` | the person or agent who opened it again | the same |
 | `conversation_request_reminded` | nobody: a scheduled task told people that requests wait too long | `autonomous`, `requests` (the new level of each request, 1 or 2, by its id), `notified` (how many people were told) |
 | `conversation_request_issue_created` | the person or agent who created an issue from it | the same, and `issue_id` |
+| `conversation_request_suggestions_asked` | the person or agent who had the project's AI provider asked for [suggestions](../integrations/client-requests.md#suggestions-of-an-ai) about a chat, which sends its latest messages there | `kind`, `number` (the chat); through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
+| `conversation_request_suggestion_decided` | the person or agent who accepted or rejected a [suggestion](../integrations/client-requests.md#suggestions-of-an-ai) | `suggestion_id`, `suggestion` (`request` or `no_reply_needed`), `decision`, `request_id`; through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
 | `conversation_source_created` | the administrator who added a [chat source](../integrations/chat-sources.md) | `kind`, `status`, `service_account_id`, `settings` |
 | `conversation_source_updated` | the administrator who changed one | the same, and `changed` (the names of the fields) |
 | `conversation_source_paused` | the administrator who paused one | the same as an update |
@@ -714,6 +716,7 @@ See [Incoming mail](incoming-mail/index.md).
 | `mail_reply_accepted`, `mail_reply_rejected` | the person whose reply address was used | `inbound_message_id`, the comment's journal id when one was added, the `reason` of a refusal, the trust level and `sender_mismatch` |
 | `mail_reply_addresses_revoked` | the administrator | the person whose reply addresses were revoked |
 | `project_conversation_retention_changed` | the person who changed how many days the project's chats are kept | `project_key`, `old` and `new` (days, or `null`: as long as the instance); through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
+| `project_conversation_suggestions_changed` | the person who switched [suggestions after new messages](../integrations/client-requests.md#suggestions-of-an-ai) on or off | `project_key`, `old` and `new`; through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
 | `project_reply_by_email_changed` | the person who changed the project's **Replies by e-mail** choice | `project_key`, `old` and `new` (`true`, `false`, or `null`: follow the instance default) |
 | `inbound_message_raw_read` | the administrator who downloaded a raw message or opened someone's original message | `inbound_message_id`, `source_id` |
 | `inbound_message_reprocessed` | the administrator who clicked **Process again** | `inbound_message_id`, `previous_reason` |

@@ -31,6 +31,9 @@
 - run_chat_history_imports: when somebody imports a larger export file into a
   chat, and every ten minutes: store its messages, batch by batch
   (``specivo.services.chat_history_import``). Taken up alike.
+- suggest_requests: ask the project's own AI provider about the latest messages
+  of a chat (``specivo.services.request_suggestion_run``), because somebody
+  asked or after new messages. Never retried: the next one reads the same.
 """
 
 from __future__ import annotations
@@ -60,6 +63,7 @@ _RETENTION_LOCK_KEY = "specivo:apply_conversation_retention"
 _RETENTION_LOCK_TIMEOUT = 7200  # seconds
 _GAPS_LOCK_KEY = "specivo:sweep_request_gaps"
 _GAPS_LOCK_TIMEOUT = 600  # seconds
+_SUGGEST_LOCK_TIMEOUT = 600  # seconds; one call of the model, and what goes before and after it
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=300)
@@ -293,3 +297,27 @@ def _ensure_partitions_at_start(**_kwargs) -> None:
         logger.info("Conversation partitions checked at worker start")
     except Exception as exc:  # noqa: BLE001 - a start-up check must not stop the worker
         logger.warning("Conversation partition check at worker start failed: %s", describe_error(exc))
+
+
+@celery_app.task
+def suggest_requests(conversation_id: int, user_id: int | None = None) -> dict[str, object]:
+    """Suggestions about requests of one chat, for *user_id* or after new messages; see the module docstring."""
+    result: dict[str, object] = run_async(_suggest_async(conversation_id, user_id))
+    return result
+
+
+async def _suggest_async(conversation_id: int, user_id: int | None) -> dict[str, object]:
+    from specivo.core import cooldown
+    from specivo.core.constants import REQUEST_SUGGESTION_AUTO_SECONDS
+    from specivo.services.request_suggestion_run import suggest
+    from specivo.tasks._async import task_session
+
+    key = f"specivo:conversation_suggestions:{conversation_id}"
+    async with beat_lock(key, _SUGGEST_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            return {"status": "busy"}
+        if user_id is None and await cooldown.claim(f"{key}:auto", REQUEST_SUGGESTION_AUTO_SECONDS) is not None:
+            return {"status": "paused"}
+        async with task_session() as session:
+            result = await suggest(session, conversation_id, user_id)
+            return result.as_dict()

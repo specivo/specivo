@@ -45,6 +45,7 @@ from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, 
 from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.passage import PassageRedaction, PassageRevision, Speaker
 from specivo.conversations.models.request import ANSWERED, LINKED, OPEN, Request
+from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.conversations.models.source import ConnectCode, Source
 
 #: The core rows conversations name by id.
@@ -74,6 +75,10 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
         Request.created_on_behalf_of_id,
         HistoryImport.user_id,
         HistoryImport.on_behalf_of_id,
+        RequestSuggestion.proposed_by_id,
+        RequestSuggestion.proposed_on_behalf_of_id,
+        RequestSuggestion.decided_by_id,
+        RequestSuggestion.decided_on_behalf_of_id,
     ),
     API_KEY: (
         Speaker.mapped_via_api_key_id,
@@ -81,12 +86,15 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
         Excerpt.created_via_api_key_id,
         Request.created_via_api_key_id,
         HistoryImport.api_key_id,
+        RequestSuggestion.proposed_via_api_key_id,
+        RequestSuggestion.decided_via_api_key_id,
     ),
     AGENT_SESSION: (
         PassageRevision.agent_session_id,
         Excerpt.created_agent_session_id,
         Request.created_agent_session_id,
         HistoryImport.agent_session_id,
+        RequestSuggestion.proposed_agent_session_id,
     ),
     EXTERNAL_PARTICIPANT: (Speaker.external_participant_id,),
     ISSUE: (Request.issue_id,),
