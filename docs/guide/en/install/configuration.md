@@ -126,7 +126,8 @@ python3 -c "import secrets; print(secrets.token_hex(64))"
     secrets and the ID tokens kept on single sign-on sessions) are encrypted with a key derived from
     it. A different key signs everyone out. It also makes those stored secrets unreadable: Specivo
     does not fail, but the provider list shows **Unreadable, re-enter it**, and you open each
-    provider and enter its client secret again. Back the key up with the database; see
+    provider and enter its client secret again. People whose data was erased with a block are recorded
+    again if they write in a connected chat. Back the key up with the database; see
     [Backup & restore](backup-restore.md#what-depends-on-secret_key).
 
 ### Database and cache passwords
@@ -1865,6 +1866,10 @@ With `block`, Specivo also stores nothing that the accounts send later: such mes
 write again. Somebody who asked [not to be recorded](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded)
 stays blocked either way. Use `block` for a person who writes to the bot directly: when their chat is connected again, a
 bot that reads old messages brings in what was erased, because it is a new chat for Specivo.
+
+The block of an erased account depends on this install's `SECRET_KEY` and on the chat source: the account's id is
+erased, and only a keyed hash of it stays. After a change of the key, or when the same platform is connected as a new
+source, Specivo cannot recognise the account and records it again. Ask for the erasure or set "do not record" again then.
 
 ### 2. Confirm
 
