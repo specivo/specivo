@@ -72,6 +72,7 @@
   .filter-tabs { overflow-x: auto; flex-wrap: nowrap; max-width: 100%; }
   .search-controls { flex-wrap: wrap; gap: var(--sp-space-sm); }
   .scope-tabs { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }
+  .scope-tab { flex-shrink: 0; white-space: nowrap; }
   .search-result { padding: var(--sp-space-md); word-break: break-word; overflow-wrap: anywhere; }
   .result-snippet { word-break: break-word; overflow-wrap: anywhere; }
 }

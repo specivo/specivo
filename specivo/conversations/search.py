@@ -17,8 +17,9 @@ candidate. The details of a page apply the rule again.
   or name of a user the reader may list, the name of an external participant
   they may see, or the label the speaker has in the conversation. Who a speaker is, is read
   from ``speakers`` now, not from the index;
-- ``client``: chats of the client, in projects it is linked to now and where
-  the reader sees its clients;
+- ``client``: chats of the client, and meetings one of its people took part in
+  (listed as a participant, or a speaker of the transcript), in projects it is
+  linked to now and where the reader sees its clients;
 - ``conversation``, ``thread``, ``projects``, ``kinds``;
 - ``since``, ``until``: when it was said. Without both, the last 12 months
   (:data:`DEFAULT_WINDOW`).
@@ -222,10 +223,23 @@ async def _readable(session: AsyncSession, reader: User, filters: Filters) -> li
         client = await ports.clients().find(session, reader, filters.client)
         if client is None:
             return None
-        where += [Conversation.client_id == client[0], id_in(Conversation.project_id, client[1])]
+        where += [await _of_client(session, *client), id_in(Conversation.project_id, client[1])]
     if filters.thread_id is not None:
         where.append(Conversation.id.in_(select(Thread.conversation_id).where(Thread.id == filters.thread_id)))
     return where
+
+
+async def _of_client(session: AsyncSession, client_id: int, project_ids: set[int]) -> ColumnElement[bool]:
+    """The client's own conversations, and the meetings its people took part in."""
+    attended = await ports.clients().attended(session, client_id, project_ids)
+    spoken_in = select(Speaker.conversation_id).where(id_in(Speaker.external_participant_id, attended.people))
+    return or_(
+        Conversation.client_id == client_id,
+        and_(
+            Conversation.kind == KIND_MEETING,
+            or_(id_in(Conversation.id, attended.conversations), Conversation.id.in_(spoken_in)),
+        ),
+    )
 
 
 async def resolve(session: AsyncSession, reader: User, filters: Filters) -> Scope | None:

@@ -490,6 +490,11 @@ class CoreClients:
     async def find(self, session: AsyncSession, actor: User, key: str) -> tuple[int, set[int]] | None:
         return await client_access.find_for_viewers(session, await nameable_users.viewers(session, actor), key)
 
+    async def attended(
+        self, session: AsyncSession, client_id: int, project_ids: Iterable[int]
+    ) -> conversations.ClientAttendance:
+        return await client_access.attended(session, client_id, project_ids)
+
 
 def install() -> None:
     """Register core's ports, the meeting policy, link and outcome hooks, series memory, speech jobs (idempotent)."""

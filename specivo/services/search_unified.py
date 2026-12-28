@@ -13,6 +13,8 @@ first.
 - A passage filter (``speaker``, ``client``, dates, ...) leaves only passages
   in the results; an issue or tag filter leaves only core content. Both
   together, or a filter that does not fit the scope, are refused.
+- The counts per type hold only types that were counted: one that the scope
+  left out has no count, not zero.
 - ``window`` says that passages were searched for the last 12 months only,
   because no date was given.
 
@@ -32,7 +34,14 @@ from specivo.core.exceptions import ValidationError
 from specivo.models.user import User
 from specivo.schemas.search import SearchFilters, SearchResult
 from specivo.services.search_hybrid import rrf_scores
-from specivo.services.search_passages import KINDS_OF_SCOPE, PREFETCH, PassageFilters, PassageSearch, RankedPassages
+from specivo.services.search_passages import (
+    COUNT_KEYS,
+    KINDS_OF_SCOPE,
+    PREFETCH,
+    PassageFilters,
+    PassageSearch,
+    RankedPassages,
+)
 from specivo.services.search_service import SearchService
 
 _core = SearchService()
@@ -86,7 +95,7 @@ async def search(session: AsyncSession, user: User, request: SearchRequest) -> S
         )
     if passages is None:
         if only_passages:
-            return SearchPage([], 0, _NO_PASSAGES, window=_window_asked(request))
+            return SearchPage([], 0, _sought(_NO_PASSAGES, request), window=_window_asked(request))
         return await _only_core(session, user, request)
 
     # Each side gives every row up to the end of the page: which of them are on it is known after the merge.
@@ -100,7 +109,7 @@ async def search(session: AsyncSession, user: User, request: SearchRequest) -> S
     return SearchPage(
         page,
         core.total + sum(found.counts.values()),
-        {} if request.mode == "semantic" else counts,
+        {} if request.mode == "semantic" else _sought(counts, request),
         core.total_is_lower_bound or found.is_lower_bound,
         conversations.SEARCH_DEFAULT_WINDOW if passages.default_window else None,
     )
@@ -108,12 +117,25 @@ async def search(session: AsyncSession, user: User, request: SearchRequest) -> S
 
 async def _only_core(session: AsyncSession, user: User, request: SearchRequest) -> SearchPage:
     page = await _core_page(session, user, request, request.offset, request.limit)
-    if request.scope == "all":
+    if request.scope == "all" and request.filters is None:
         return replace(page, type_counts=_with_passages(page.type_counts))
+    if request.scope == "all":  # with a filter that passages cannot match, so they were not searched
+        return page
+    if request.mode == "hybrid":  # both of its lists were fetched within the scope
+        return replace(page, type_counts=_sought(page.type_counts, request))
     if request.filters is not None:
         return page
     # Without the passages, which were not searched, there is no count of everything.
     return replace(page, type_counts={name: count for name, count in page.type_counts.items() if name != "all"})
+
+
+def _sought(counts: dict[str, int], request: SearchRequest) -> dict[str, int]:
+    """*counts* without the types that the scope, or the filter for one kind of conversation, left out."""
+    if request.scope not in ("all", "conversations"):
+        return {name: count for name, count in counts.items() if name == request.scope}
+    if request.passages.kind is not None:
+        return {name: count for name, count in counts.items() if name in ("all", COUNT_KEYS[request.passages.kind])}
+    return counts
 
 
 def _window_asked(request: SearchRequest) -> str | None:

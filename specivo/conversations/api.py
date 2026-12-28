@@ -123,6 +123,7 @@ from specivo.conversations.policy import (
 from specivo.conversations.ports import (
     Audience,
     Candidate,
+    ClientAttendance,
     ConversationRef,
     Grant,
     Journal,
@@ -330,6 +331,7 @@ from specivo.conversations.transcripts import parse_speech_transcript
 from specivo.conversations.transcripts.text import normalize as clean_name
 
 __all__ = [
+    "ClientAttendance",
     "EMBEDDINGS_TABLE",
     "SEARCH_DEFAULT_WINDOW",
     "ChunkKey",

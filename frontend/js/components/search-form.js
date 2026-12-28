@@ -8,6 +8,13 @@ function hiddenInput(name, value) {
 
 export function searchForm() {
     return {
+        init() {
+            // On a narrow screen the row of tabs scrolls: show the chosen one.
+            const row = this.$el.querySelector('.scope-tabs');
+            const tab = row.querySelector('.scope-tab.active');
+            if (tab) row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+        },
+
         selectMode(event) {
             this.$refs.modeInput.value = event.currentTarget.dataset.value;
             this.$el.requestSubmit();

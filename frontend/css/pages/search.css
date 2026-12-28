@@ -23,6 +23,7 @@
 .search-applied-chevron { width: 14px; height: 14px; transition: transform 0.15s; }
 .search-applied-chevron.open { transform: rotate(90deg); }
 .search-applied-text { display: block; width: 100%; max-width: 480px; margin-top: var(--sp-space-xs); padding: var(--sp-space-xs) var(--sp-space-sm); font-family: var(--sp-font-mono, monospace); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); background: var(--sp-bg-input); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); resize: vertical; }
+.sp-search-window { margin: var(--sp-space-xs) 0 0; }
 .search-results-header { margin-bottom: var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); }
 
 /* Mode toggle */
