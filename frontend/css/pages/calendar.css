@@ -155,7 +155,7 @@ a.sp-cal-view:hover { color: var(--sp-text-primary); background: var(--sp-bg-pag
 .sp-cal-item-link {
   color: var(--sp-text-primary); text-decoration: none; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere;
 }
-.sp-cal-item-link:hover .sp-cal-title { text-decoration: underline; text-underline-offset: 2px; }
+a.sp-cal-item-link:hover .sp-cal-title { text-decoration: underline; text-underline-offset: 2px; }
 .sp-cal-item-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 2px; border-radius: 2px; }
 .sp-cal-ref {
   margin-right: 0.35em; font-family: var(--sp-font-mono); font-size: 0.86em; font-weight: 500;

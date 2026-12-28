@@ -46,6 +46,7 @@ A person with **Manage project settings** sets them with `PATCH /api/v1/projects
 |---|---|
 | `conversation_request_rule` | `every_client_message` (default), or `marked_only`: only messages somebody marks become requests |
 | `request_requires_issue` | Whether an answered request still needs an issue. Default `false` |
+| `requests_on_calendar` | Show client request deadlines on the [calendar](../getting-started/calendar.md), agenda and eligible feeds. Default `true` |
 | `staff_reaction_answers` | Whether a staff reaction is an answer. Default `false` |
 | `request_gap_hours` | Working hours until a request without an answer is overdue, from 0.25 to 240. Default 4 |
 | `request_issue_gap_hours` | Working hours until an answered request without an issue is overdue, where one is needed. The same bounds. Default 24 |

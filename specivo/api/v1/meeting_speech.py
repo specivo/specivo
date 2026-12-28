@@ -37,6 +37,7 @@ from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.api import TranscriptService
+from specivo.conversations.api import get as get_conversation
 from specivo.conversations.schemas.transcript import TranscriptImportOut, TranscriptPreviewOut
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
@@ -157,7 +158,8 @@ async def speech_import_preview(
     """What importing the job's waiting transcript would store; stores nothing."""
     _project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     job = await pending_imports.pending_job(db, meeting, job_id, current_user)
-    return await TranscriptService().preview(db, pending_imports.upload_of(job))
+    conversation = await get_conversation(db, meeting.conversation_id)
+    return await TranscriptService().preview(db, pending_imports.upload_of(job), conversation=conversation)
 
 
 @router.post(_PATH + "jobs/{job_id:int}/import/", response_model=TranscriptImportOut)

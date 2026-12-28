@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tests.integration.leak_harness import check, request
 from tests.integration.leak_surfaces import SURFACES
 from tests.integration.leak_world import (
+    CANARIES,
     PARTICIPANTS,
     READERS,
     CanaryWorld,
@@ -99,3 +100,12 @@ async def test_an_agent_whose_person_is_deactivated_is_refused_everywhere(
     if (feed.status_code, feed.content) != (missing.status_code, missing.content):
         problems.append(f"[ics.feed] {feed.status_code} {feed.text[:120]!r}, a missing feed: {missing.status_code}")
     assert not problems, "\n".join(problems)
+
+
+async def test_the_request_canary_is_there_for_who_may_see_it(client: AsyncClient, canary: CanaryWorld) -> None:
+    """Without this, a world whose request nobody sees would pass every sweep."""
+    client_name = CANARIES["request_client"]
+    for who, shown in (("author", True), ("autonomous", False)):
+        feed = await client.get(f"/calendar/feeds/{canary.feeds[who]}.ics")
+        assert feed.status_code == 200
+        assert (client_name in feed.text.replace("\r\n ", "")) is shown, who

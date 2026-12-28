@@ -4,7 +4,7 @@ A :class:`CalendarItem` is one scheduled thing as every calendar surface
 shows it: the agenda (REST and MCP), the calendar pages, the ICS feeds and
 the timeline. Items of the built-in kinds are all-day (an issue's due or
 start date, a version's date, a sprint's range, a recurring pattern's next
-occurrences); meetings are timed, with a time zone.
+occurrences); meetings and request deadlines are timed.
 
 The window is a :class:`CalendarWindow`: the reader's ``since`` / ``until``
 instants (:mod:`specivo.core.time_window`) with the days they cover in the
@@ -33,6 +33,7 @@ VERSION = "version"
 SPRINT = "sprint"
 RECURRING = "recurring"
 MEETING = "meeting"
+REQUEST = "request"
 
 # Markers: rules computed with the items (see :mod:`specivo.services.calendar_markers`).
 OVERDUE = "overdue"
@@ -114,7 +115,7 @@ class CalendarItem:
     ``end`` instants and the ``timezone`` they were planned in. ``ref`` is
     the item's ref in the item-ref grammar (``ACME-12``) when its kind has
     one (``version:ACME/1.4.0``, ``pattern:ACME/3`` for plans), else None;
-    ``url`` is always set. ``source_id`` is the id of the row
+    ``url`` is None when the item has no web page. ``source_id`` is the id of the row
     behind it (issue, version, sprint, pattern), ``updated_at`` and
     ``lock_version`` its last change, for feeds that need stable UIDs and
     sequence numbers.
@@ -122,7 +123,7 @@ class CalendarItem:
 
     kind: str
     title: str
-    url: str
+    url: str | None
     project_key: str
     start: date | datetime
     end: date | datetime | None = None

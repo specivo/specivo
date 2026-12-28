@@ -92,6 +92,9 @@ class TranscriptPreviewOut(BaseModel):
     passages: list[ParsedPassageOut] = Field(description="The first 20 passages")
     warnings: list[ParseIssueOut]
     warning_counts: dict[str, int]
+    deletes_history_on_replace: bool = Field(
+        default=False, description="Replacing the transcript permanently deletes its previous edit history"
+    )
 
     @property
     def warning_total(self) -> int:

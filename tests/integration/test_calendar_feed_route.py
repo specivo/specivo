@@ -105,7 +105,7 @@ async def test_due_issues_are_all_day_events_on_their_days(
     resp = await fetch(client, token)
     assert resp.status_code == 200, resp.text
     assert resp.headers["content-type"] == "text/calendar; charset=utf-8"
-    assert resp.headers["cache-control"] == "private, max-age=900"
+    assert resp.headers["cache-control"] == "private, no-cache"
     cal = parse(resp.content)
     found = by_uid(cal)
     # Alex is in Bangkok: an issue due 3 December is on 3 December, as a DATE, whatever the reader's zone.
@@ -288,7 +288,7 @@ async def test_a_project_feed_turns_empty_when_its_owner_loses_the_project(
 async def test_an_unchanged_feed_answers_304_to_its_etag(
     client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld
 ) -> None:
-    feed, token = await make_feed(db_session, cw.alex)
+    feed, token = await make_feed(db_session, cw.alex, kinds=["issues"])
     first = await fetch(client, token)
     etag = first.headers["etag"]
     # Built again (cache dropped), the same items give the same bytes and so the same ETag.

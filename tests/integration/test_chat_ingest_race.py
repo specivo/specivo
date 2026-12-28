@@ -65,6 +65,7 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
     access.has_permission = AsyncMock(return_value=True)
     access.require_write = AsyncMock()
     access.refresh_write_actor = AsyncMock(side_effect=lambda _session, actor: actor)
+    access.require_person = AsyncMock()
     access.person_allows = AsyncMock(return_value=True)
     access.lock_project = AsyncMock(return_value=True)
     access.account_holds = AsyncMock(return_value=True)

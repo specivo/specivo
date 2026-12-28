@@ -677,25 +677,22 @@ async def drop_leftover_exclusions(session: AsyncSession, group: SiblingGroup) -
     return leftover if await _drop_exclusions(session, group, leftover) else []
 
 
-async def catch_up(session: AsyncSession, group: SiblingGroup, *, commit: bool = False) -> list[str]:
-    """The current month and the months waiting in a default, when any is missing; the partitions created.
+async def catch_up(
+    session: AsyncSession, group: SiblingGroup, *, months_ahead: int = 0, commit: bool = False
+) -> list[str]:
+    """Retry missing partitions of a group the caller has selected for maintenance.
 
-    For the periodic clean-up, so a month that has begun, or rows that wait
-    (a step that timed out at the daily run), are attached within minutes,
-    not a day later. Bounded: only when the current month lacks a partition
-    or a default holds rows of a month, each step with the group's short
-    ``lock_timeout``, nothing while another run holds the group's lock, and
-    nothing for a group whose list level does not exist yet (a kind not in
-    use). A blocked month stays in the default and is tried again each run.
+    Check the current month, any requested months ahead and the months
+    waiting in defaults. Create missing list levels if needed. Each step
+    uses the group's short lock timeout, and nothing is done while another
+    run holds the group's lock. A blocked month stays in the default.
     """
-    for table in group.tables:
-        if table.level is not None and not await exists(session, table.parent):
-            return []
-    month = _current_month()
-    begun = [month] if await missing(session, [t.name(month) for t in group.tables]) else []
-    if not begun and not await _waiting_months(session, group):
+    current = _current_month()
+    months = [_add_months(current, offset) for offset in range(months_ahead + 1)]
+    wanted = [table.name(month) for month in months for table in group.tables]
+    if not await missing(session, wanted) and not await _waiting_months(session, group):
         return []
-    return await ensure(session, group, begun, commit=commit)
+    return await ensure(session, group, months, commit=commit)
 
 
 async def _drop_exclusions(session: AsyncSession, group: SiblingGroup, exclusions: list[tuple[str, str]]) -> bool:

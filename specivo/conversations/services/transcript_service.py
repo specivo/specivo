@@ -58,7 +58,9 @@ Import
       makes the hidden words unrecoverable and the undo of a purged
       redaction is refused; an import of the original file would bring them
       back by another route. :func:`refuse_purged` gives the same answer to a
-      dry run, which stores nothing and so is not audited.
+      dry run, which stores nothing and so is not audited. Redactions emptied
+      because the transcript was replaced do not count: whoever replaced it
+      confirmed that hidden words may come back, and may do so again.
     - The two flags confirm different consequences, so neither implies the
       other. Both are checked under the locks before anything is written; a
       refusal lists every consequence still unconfirmed in
@@ -120,7 +122,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from specivo.conversations import ports
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import Conversation
-from specivo.conversations.models.passage import ACTION_IMPORT, Passage, Speaker, normalize_label
+from specivo.conversations.models.passage import ACTION_IMPORT, ERASED_PLACEHOLDER, Passage, Speaker, normalize_label
 from specivo.conversations.policy import (
     EVENT_TRANSCRIPT_IMPORT_REFUSED,
     EVENT_TRANSCRIPT_IMPORTED,
@@ -141,6 +143,7 @@ from specivo.conversations.services import (
     index,
     passage_hooks,
     passage_revisions,
+    purge,
     redaction_undo,
     retention,
     transcript_parsing,
@@ -440,7 +443,9 @@ class TranscriptService:
     # Preview
     # ------------------------------------------------------------------
 
-    async def preview(self, session: AsyncSession, upload: TranscriptUpload) -> TranscriptPreviewOut:
+    async def preview(
+        self, session: AsyncSession, upload: TranscriptUpload, *, conversation: Conversation | None = None
+    ) -> TranscriptPreviewOut:
         """The parse report of *upload*; stores nothing. 422 ``transcript_invalid`` for a fatal error.
 
         The caller ran ``transcript_access.authorize`` for the meeting first.
@@ -451,6 +456,9 @@ class TranscriptService:
         return TranscriptPreviewOut(
             format=result.format,
             passage_count=len(result.passages),
+            deletes_history_on_replace=(
+                conversation is not None and conversation.passage_sequence > 0 and not conversation.legal_hold
+            ),
             speakers=[SpeakerCountOut(label=s.label, count=s.count) for s in result.speakers],
             passages=[
                 ParsedPassageOut(
@@ -503,6 +511,8 @@ class TranscriptService:
             first_number, written = await self._store(session, conversation, policy, owner, result, upload)
             auto_mapped = await _speakers.auto_match(session, conversation, actor, owner)
             await self._record(session, conversation, policy, owner, actor, result, upload, replaced, first_number)
+            if upload.mode == MODE_REPLACE and first_number > 1 and not conversation.legal_hold:
+                await purge.forget_replaced(session, conversation, (), ERASED_PLACEHOLDER, actor.id, by_import=True)
             if verified:
                 await passage_revisions.set_unverified(
                     session, conversation, owner, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT

@@ -350,14 +350,18 @@ def test_replacing_a_linked_transcript_asks_first(admin_page: Page, api_client: 
     dialog.choose_file("again.vtt", DIARISED_VTT.encode())
     dialog.run_preview()
     expect(admin_page.get_by_test_id("import-links-warning")).to_be_visible()
+    history_warning = admin_page.get_by_test_id("import-history-warning")
+    expect(history_warning).to_be_visible()
     expect(dialog.confirm_redactions).to_have_count(0)
     # Import waits for the links to be confirmed.
     expect(dialog.submit).to_be_disabled()
     # Adding after the transcript keeps the links: nothing to confirm.
     admin_page.get_by_test_id("import-mode-append").check()
     expect(dialog.confirm_links).to_be_hidden()
+    expect(history_warning).to_be_hidden()
     expect(dialog.submit).to_be_enabled()
     admin_page.get_by_test_id("import-mode-replace").check()
+    expect(history_warning).to_be_visible()
     expect(dialog.submit).to_be_disabled()
     dialog.confirm_links.check()
     expect(dialog.submit).to_be_enabled()

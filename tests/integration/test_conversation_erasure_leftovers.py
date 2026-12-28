@@ -16,7 +16,16 @@ from specivo.services import conversation_erasure, erased_copies
 from specivo.testing.no_ai import AiGuard
 from tests.integration.browser_session import browser_headers
 from tests.integration.conversation_search_world import meeting_row, meeting_with
-from tests.integration.erasure_world import account, admin_headers, confirm, erase, preview, report, tables_holding
+from tests.integration.erasure_world import (
+    account,
+    admin_headers,
+    confirm,
+    erase,
+    legacy_transcript_replacement,
+    preview,
+    report,
+    tables_holding,
+)
 from tests.integration.ingest_world import chat_url, conversation_of, message, sent
 from tests.integration.meeting_world import World, call, forget_audit_throttle
 from tests.integration.request_world import build_request_world, with_staff
@@ -70,7 +79,7 @@ async def _edit(client: AsyncClient, db: AsyncSession, world: World, number: int
 
 @pytest.mark.parametrize("label", ["Dana", "Dana Reed"])
 async def test_the_history_of_a_replaced_transcript_loses_its_words(
-    client: AsyncClient, world: World, db_session: AsyncSession, label: str
+    client: AsyncClient, world: World, db_session: AsyncSession, label: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     old = f"Dana {MARK}" if label != "Dana" else label
     number = await meeting_with(client, world, (old, f"The {MARK} price"), ("Sam Lee", "Fine"), (old, f"{MARK} two"))
@@ -80,7 +89,8 @@ async def test_the_history_of_a_replaced_transcript_loses_its_words(
     body = f"WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v {label}>New words</v>\n"
     files = {"file": ("better.vtt", body.encode(), "text/vtt")}
     url = f"{world.base}{number}/transcript/?mode=replace"
-    again = await call(client, world, "author", "POST", url, files=files)
+    with legacy_transcript_replacement(monkeypatch):
+        again = await call(client, world, "author", "POST", url, files=files)
     assert again.status_code == 201, again.text
     guest = await _guest(db_session, world)
     assert (await _map(client, world, number, label, guest)).status_code == 200
@@ -92,7 +102,7 @@ async def test_the_history_of_a_replaced_transcript_loses_its_words(
 
 
 async def test_a_redaction_undone_after_the_replacement_leaves_nothing(
-    client: AsyncClient, world: World, db_session: AsyncSession
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     number = await meeting_with(client, world, ("Dana", f"The {MARK} price"), ("Sam Lee", "Fine"))
     author = await browser_headers(client, world.user("author").login)
@@ -101,7 +111,8 @@ async def test_a_redaction_undone_after_the_replacement_leaves_nothing(
     admin = await admin_headers(client, world)
     files = {"file": ("new.vtt", b"WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Dana>New words</v>\n", "text/vtt")}
     data = {"mode": "replace", "force_redactions": "true"}
-    again = await client.post(f"{world.base}{number}/transcript/", data=data, files=files, headers=admin)
+    with legacy_transcript_replacement(monkeypatch):
+        again = await client.post(f"{world.base}{number}/transcript/", data=data, files=files, headers=admin)
     assert again.status_code == 201, again.text
     url = f"{world.base}{number}/redactions/"
     [item] = (await client.get(url, headers=admin)).json()["items"]
