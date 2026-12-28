@@ -100,7 +100,7 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     # Fresh roles and module answers: a role or the module taken away since the route's check refuses too.
     clear_role_cache(session)
     await _require_opens(session, actor, permission, meeting)
-    await _require_write_permission(session, actor, meeting.project_id, permission)
+    await require_actor_write_permission(session, actor, meeting.project_id, permission)
     await acting_principal.require(session, actor, permission, meeting.project_id, (), check_actor=False)
 
 
@@ -125,12 +125,13 @@ async def require_access(
     answer = await module_access(session, user, project.id, Permission.VIEW_MEETINGS, request=request)
     if answer is not ModuleAccess.GRANTED:
         raise meeting_not_found()
-    await _require_write_permission(session, user, project.id, permission, request)
+    await require_actor_write_permission(session, user, project.id, permission, request)
 
 
-async def _require_write_permission(
+async def require_actor_write_permission(
     session: AsyncSession, user: User, project_id: int, permission: Permission, request: Request | None = None
 ) -> None:
+    """Check the actor's write permission once meeting or series visibility has been established."""
     if permission is Permission.VIEW_MEETINGS:
         return
     if await check_module_permission(session, user, project_id, permission, request=request):
