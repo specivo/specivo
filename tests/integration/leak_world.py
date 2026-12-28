@@ -343,7 +343,7 @@ async def _request_deadline(db: AsyncSession, w: World) -> None:
     )
     for role in roles:
         role.permissions = [*role.permissions, "view_conversations"]
-    customer = Client(key=f"{w.prefix.lower()}-request", name=CANARIES["request_client"])
+    customer = Client(key=f"{w.prefix.lower()}-request", name=f"{CANARIES['request_client']} {w.prefix}")
     db.add(customer)
     await db.flush()
     db.add(ClientProject(project_id=w.project.id, client_id=customer.id))
