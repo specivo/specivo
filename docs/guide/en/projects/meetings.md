@@ -321,7 +321,8 @@ uploaded and never transcribes it on its own. An upload that turns out not to be
 unreadable file, or a video without audio) is deleted at once, and the meeting says the recording was
 deleted. A project setting can delete recordings a set number of days after the meeting
 (`meeting_media_retention_days` in the project REST API; 0, the default, keeps them); the transcript
-always stays.
+always stays. While a meeting is on [legal hold](../install/configuration.md#legal-hold), its recording
+cannot be deleted or replaced.
 
 ![The Recording section of a meeting](../../assets/img/meeting-recording.webp)
 

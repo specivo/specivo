@@ -1,10 +1,15 @@
-"""Legal holds: retention deletes nothing of a held conversation, and nobody deletes it or its messages.
+"""Legal holds: retention deletes nothing of a held conversation, and nobody deletes it, its messages or its project.
 
 Set and cleared with ``manage_project``, on a chat and on a meeting's
 conversation alike, by a person or a key that may open it (the steps of a
 write, :mod:`specivo.conversations.access`). Audited
 (``conversation_legal_hold_set``, ``_cleared``); who may read the
-conversation is not told. After a hold is cleared the next daily run deletes
+conversation is not told. A held meeting keeps its recording too
+(``meeting_media_service``).
+
+Setting one locks the project's row before the conversation's. Deleting a
+project takes that row first and then looks for holds, so of the two the
+later is refused. After a hold is cleared the next daily run deletes
 what is past its retention.
 """
 
@@ -28,6 +33,8 @@ PERMISSION = "manage_project"
 async def set_hold(session: AsyncSession, conversation: Conversation, actor: User, *, held: bool) -> Conversation:
     """Set or clear the hold; no change and no audit row when it is so already."""
     await access.guard(session, actor, PERMISSION, conversation.project_id, conversation=conversation)
+    if held and not await ports.access().lock_project(session, conversation.project_id):
+        raise access.conversation_not_found()
     locked = await access.recheck_under_lock(session, actor, PERMISSION, conversation)
     if locked.legal_hold == held:
         return locked

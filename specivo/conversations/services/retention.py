@@ -48,6 +48,8 @@ from specivo.core.sql_ids import id_in
 DAYS_KINDS = (KIND_CHAT, KIND_EMAIL)
 CODE_ON_HOLD = "conversation_on_hold"
 CODE_TOO_OLD = "too_old_for_retention"
+#: The most held conversations a refusal names.
+HELD_SHOWN = 20
 
 #: Ids hold no time before it, so a cutoff before it cuts nothing off.
 _FIRST = date(1970, 1, 1)
@@ -181,6 +183,39 @@ async def too_old_to_import(session: AsyncSession, conversation_id: int) -> bool
 async def _is_held(session: AsyncSession, conversation_id: int) -> bool:
     held = select(Conversation.legal_hold).where(Conversation.id == conversation_id).with_for_update()
     return bool(await session.scalar(held))
+
+
+async def held_among(session: AsyncSession, conversation_ids: Collection[int]) -> set[int]:
+    """Those of the conversations with a legal hold.
+
+    Takes no lock: the caller holds what setting one waits for, the row of the
+    project or, for a meeting's conversation, of the meeting.
+    """
+    if not conversation_ids:
+        return set()
+    stmt = select(Conversation.id).where(id_in(Conversation.id, conversation_ids), Conversation.legal_hold)
+    return set(await session.scalars(stmt))
+
+
+async def refuse_held_project(session: AsyncSession, project_id: int) -> None:
+    """409 when a conversation of the project has a legal hold; names the first of them.
+
+    For who deletes a project, under its row lock, which setting a hold waits for.
+    """
+    stmt = (
+        select(Conversation.kind, Conversation.number, func.count().over())
+        .where(Conversation.project_id == project_id, Conversation.legal_hold)
+        .order_by(Conversation.kind, Conversation.number)
+        .limit(HELD_SHOWN)
+    )
+    rows = (await session.execute(stmt)).all()
+    if rows:
+        raise AppError(
+            code=CODE_ON_HOLD,
+            message=_("A legal hold keeps a conversation of this project: clear it before you delete the project"),
+            status_code=409,
+            details={"held": [{"kind": kind, "number": number} for kind, number, _count in rows], "total": rows[0][2]},
+        )
 
 
 async def refuse_held(session: AsyncSession, conversation_id: int) -> None:
