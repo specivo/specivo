@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from specivo.models.user import User
 
 BATCH_SIZE = 2000
+_ISSUE_LINK_CONVERSATIONS_PER_BATCH = 50
 _ISSUE_PASSAGE_LINK = ("passage_links", ("target_issue_id",))
 type BatchCount = int | dict[str, int]
 type BatchWork = Callable[[AsyncSession, int, int], Awaitable[BatchCount]]
@@ -314,11 +315,7 @@ def _issue_batch(batch: Batch) -> BatchWork:
         ids = await batch.locked_ids(session, project_id, size)
         if not ids:
             return {}
-        link_ids = list(
-            await session.scalars(
-                select(PassageLink.id).where(PassageLink.target_issue_id.in_(ids)).order_by(PassageLink.id).limit(size)
-            )
-        )
+        link_ids = await _issue_link_ids(session, ids, size)
         removed = await chat_links.forget_purged_links(session, link_ids) if link_ids else 0
         # A link-heavy issue can take more than one batch. Never let a cascade
         # take its remaining links, or let links plus issues exceed this batch.
@@ -338,6 +335,24 @@ def _issue_batch(batch: Batch) -> BatchWork:
         }
 
     return execute
+
+
+async def _issue_link_ids(session: AsyncSession, issue_ids: list[int], size: int) -> list[int]:
+    """Bound the links and the conversation locks their removal can take."""
+    rows = await session.execute(
+        select(PassageLink.id, PassageLink.conversation_id)
+        .where(PassageLink.target_issue_id.in_(issue_ids))
+        .order_by(PassageLink.id)
+        .limit(size)
+    )
+    link_ids: list[int] = []
+    conversations_seen: set[int] = set()
+    for link_id, conversation_id in rows:
+        conversations_seen.add(conversation_id)
+        if len(conversations_seen) > _ISSUE_LINK_CONVERSATIONS_PER_BATCH:
+            break
+        link_ids.append(link_id)
+    return link_ids
 
 
 async def _delete_issues(session: AsyncSession, ids: list[int]) -> None:
@@ -368,7 +383,7 @@ async def purge(engine: AsyncEngine, project_id: int, batch_size: int = BATCH_SI
             attempt = await session.execute(
                 update(Project)
                 .where(Project.id == project_id, Project.deleting_at.is_not(None))
-                .values(purge_attempted_at=utcnow(), purge_attempts=Project.purge_attempts + 1)
+                .values(purge_attempted_at=utcnow(), purge_attempts=Project.purge_attempts + 1, purge_last_error=None)
                 .returning(Project.id)
             )
             if attempt.scalar_one_or_none() is None:
@@ -376,7 +391,16 @@ async def purge(engine: AsyncEngine, project_id: int, batch_size: int = BATCH_SI
         try:
             await ProjectPurger(factory, project_id, batch_size).run()
         except (Exception, asyncio.CancelledError) as exc:
-            await _record_error(factory, project_id, describe_error(exc))
+            error = describe_error(exc)
+            try:
+                await _record_error(factory, project_id, error)
+            except Exception as record_error:  # noqa: BLE001
+                logger.warning(
+                    "Project %d purge failed with %s; recording it failed with %s",
+                    project_id,
+                    error,
+                    describe_error(record_error),
+                )
             raise
         if soft_limit_reached():
             await _record_error(factory, project_id, "Soft time limit reached")

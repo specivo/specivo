@@ -23,7 +23,7 @@ from specivo.models.passage_link import PassageLink
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.schemas.conversation_report import ClientActivity
-from specivo.services import acting_principal, conversation_reports
+from specivo.services import acting_principal, conversation_reports, project_purge
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.no_ai import AiGuard
 from tests.factories.user import UserFactory
@@ -212,6 +212,25 @@ async def test_chats_of_the_clients_other_projects_count_where_they_are_linked(
     await db_session.commit()
     assert _numbers((await _activity(db_session, world, "manager"))["Harbour Lines"]) == (0, 0, 0, 1, 0)
     assert "Harbour Lines" not in await _activity(db_session, world, "author")
+
+
+async def test_chats_of_a_project_awaiting_purge_do_not_hide_a_client(
+    client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    harbour = await make_client(client, world, "Harbour Lines")
+    elsewhere = await _chat(client, db_session, world, harbour, access="project")
+    elsewhere.project_id = world.other.id
+    db_session.add(ClientProject(client_id=harbour["id"], project_id=world.other.id))
+    await db_session.commit()
+    await add_message(db_session, elsewhere, at=IN_WINDOW)
+    assert "Harbour Lines" not in await _activity(db_session, world)
+
+    await project_purge.request_purge(db_session, world.other, world.user("admin"), None)
+    await db_session.commit()
+    item = (await _activity(db_session, world))["Harbour Lines"]
+    assert item.no_recorded_chat
+    assert _numbers(item) == (0, 0, 0, 0, 0)
 
 
 async def test_archived_clients_are_left_out(client: AsyncClient, db_session: AsyncSession, world: World) -> None:

@@ -6,7 +6,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision = "0257"
-down_revision = "0254"
+down_revision = "0261"
 branch_labels = None
 depends_on = None
 

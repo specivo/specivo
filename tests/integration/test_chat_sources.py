@@ -470,12 +470,14 @@ async def test_a_cursor_moves_only_from_where_the_bot_read_it(
 
 
 async def test_deleting_the_project_takes_its_codes(
-    client: AsyncClient, world: World, db_session: AsyncSession
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from specivo.conversations import api as conversations
+    from specivo.services import project_purge
+    from tests.integration.project_purge_helpers import request_and_purge
 
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
     await make_code(client, world)
-    await conversations.purge_project(db_session, world.project.id)
+    await request_and_purge(db_session, world.project, world.user("admin"))
     left = await db_session.scalar(
         select(func.count()).select_from(ConnectCode).where(ConnectCode.project_id == world.project.id)
     )

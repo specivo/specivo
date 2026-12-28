@@ -38,7 +38,7 @@ from tests.integration.chat_world import (
     create_chat,
 )
 from tests.integration.meeting_world import World, call
-from tests.integration.project_purge_helpers import wait_on_lock
+from tests.integration.project_purge_helpers import clean_conversations, wait_on_lock
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -210,7 +210,7 @@ async def test_a_project_delete_and_a_new_chat_wait_for_each_other(db_engine, mo
             assert await check.get(Project, project.id) is None
     finally:
         async with make.begin() as session:
-            await conversations.purge_project(session, project.id)
+            await clean_conversations(session, project.id)
             await session.execute(delete(Project).where(Project.id == project.id))
             await session.execute(delete(User).where(User.id == admin.id))
 
@@ -498,7 +498,7 @@ async def test_concurrent_creates_get_different_numbers(db_engine) -> None:
             await second.commit()
     finally:
         async with make() as session:
-            await conversations.purge_project(session, project_id)
+            await clean_conversations(session, project_id)
             await session.commit()
 
 

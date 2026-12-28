@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, event, select, text
+from sqlalchemy import delete, event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
@@ -18,30 +18,40 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.utils import utcnow
 from specivo.mcp.tools.wiki import _read_wiki
 from specivo.models.ai_usage_entry import AiUsageEntry
+from specivo.models.attachment import Attachment
 from specivo.models.inbound_mail import InboundMessage
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredIssue
+from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
+from specivo.models.passage_link import PassageLink
 from specivo.models.project import Project
+from specivo.models.relation import IssueRelation
 from specivo.models.repository import RepositoryIntegration
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.time_entry import TimeEntryActivity
 from specivo.models.user import User
 from specivo.models.webhook import Webhook
 from specivo.schemas.project import ProjectCreate
 from specivo.services import project_purge
 from specivo.services.ai_spend_report_service import AiSpendReportService, ReportFilters
+from specivo.services.ai_usage_rollup import rollup_reads
 from specivo.services.ai_usage_service import AiUsageService
 from specivo.services.project_service import ProjectService
 from specivo.services.wiki_service import WikiService
 from specivo.testing.factories.issue import IssueFactory
+from specivo.testing.factories.meeting import add_meeting
+from specivo.testing.factories.notification import NotificationFactory
 from specivo.testing.factories.project import ProjectFactory
+from specivo.testing.factories.time_entry import TimeEntryFactory
 from specivo.testing.factories.user import TEST_PASSWORD, UserFactory
 from tests.integration.no_ai_guard import (
     AiCallGuard,
     fail_on_ai_call,  # noqa: F401
 )
-from tests.integration.project_purge_helpers import wait_on_lock
+from tests.integration.project_purge_helpers import clean_conversations, wait_on_lock
+from tests.sql_plans import recorded
 
 pytestmark = pytest.mark.integration
 
@@ -181,6 +191,80 @@ async def test_usage_without_an_issue_disappears_from_cross_project_reads(
     assert await db_session.scalar(select(AiUsageEntry.id).where(AiUsageEntry.id == entries[0].id)) == entries[0].id
 
 
+async def test_admin_spend_keeps_its_rollup_after_the_purge_removes_modules(
+    admin_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    actor = admin_client.state.user
+    target, neighbour = ProjectFactory.build(), ProjectFactory.build()
+    db_session.add_all((target, neighbour))
+    await db_session.flush()
+    day = utcnow().date()
+    for project in (target, neighbour):
+        issue = await _add_issue(db_session, project, actor)
+        db_session.add(_usage_entry(project, actor, issue.id))
+    await db_session.flush()
+
+    await project_purge.request_purge(db_session, target, actor, None)
+    await db_session.commit()
+    with rollup_reads(True), recorded(db_session, "ai_usage_daily") as statements:
+        report = await AiSpendReportService().report(
+            db_session,
+            actor,
+            project=None,
+            date_from=day,
+            date_to=day,
+            filters=ReportFilters(provider="purge-test"),
+            include_seat_cost=False,
+            with_agent_time=False,
+        )
+    assert report.totals.entries == 1
+    assert statements
+
+
+async def _issue_lookups(session: AsyncSession) -> dict[str, int]:
+    tracker, status, priority = (
+        await session.execute(
+            select(
+                select(func.min(Tracker.id)).scalar_subquery(),
+                select(func.min(IssueStatus.id)).scalar_subquery(),
+                select(func.min(IssuePriority.id)).scalar_subquery(),
+            )
+        )
+    ).one()
+    return {"tracker_id": tracker, "status_id": status, "priority_id": priority}
+
+
+async def _add_issue(session: AsyncSession, project: Project, actor: User) -> Issue:
+    issue = IssueFactory.build(
+        project_id=project.id,
+        project_key=project.key,
+        author_id=actor.id,
+        sequence_number=1,
+        **await _issue_lookups(session),
+    )
+    session.add(issue)
+    await session.flush()
+    return issue
+
+
+def _usage_entry(project: Project, actor: User, issue_id: int) -> AiUsageEntry:
+    return AiUsageEntry(
+        user_id=actor.id,
+        reporter_user_id=actor.id,
+        project_id=project.id,
+        issue_id=issue_id,
+        tool_slug="codex",
+        provider="purge-test",
+        model="demo",
+        usage_date=utcnow().date(),
+        priced_at=utcnow(),
+        input=23,
+        source="manual",
+        attribution_method="explicit",
+    )
+
+
 async def _usage_counts(session: AsyncSession, reader: User, admin: User, day: date) -> tuple[int, int, int]:
     usage = AiUsageService()
     _, person_count = await usage.list_entries(session, reader, provider="testlab", date_from=day, date_to=day)
@@ -232,6 +316,7 @@ async def test_hidden_from_readers_and_keyword_search_before_worker_runs(
         author_id=admin_client.state.user.id,
         sequence_number=17,
         subject=subject,
+        **await _issue_lookups(db_session),
     )
     db_session.add_all((other, issue))
     page, _ = await WikiService().create_page(
@@ -303,6 +388,32 @@ async def _seed(session: AsyncSession) -> tuple[Project, Project, User]:
     return target, neighbour, actor
 
 
+async def _seed_neighbour(session: AsyncSession, project: Project, actor: User) -> int:
+    issue_ids = list(await session.scalars(select(Issue.id).where(Issue.project_id == project.id).order_by(Issue.id)))
+    first, second = issue_ids[:2]
+    await WikiService().create_page(session, project.id, "Neighbour procedures", "Retain this page", actor)
+    activity = await session.scalar(select(func.min(TimeEntryActivity.id)))
+    assert activity is not None
+    attachment = Attachment(
+        container_type="Issue",
+        container_id=first,
+        filename="instructions.txt",
+        disk_filename=f"{uuid4().hex}.txt",
+        author_id=actor.id,
+    )
+    session.add_all(
+        [
+            attachment,
+            TimeEntryFactory.build(project_id=project.id, issue_id=first, user_id=actor.id, activity_id=activity),
+            IssueRelation(issue_from_id=first, issue_to_id=second, relation_type="relates"),
+            NotificationFactory.build(project_id=project.id, issue_id=first, user_id=actor.id),
+            _usage_entry(project, actor, first),
+        ]
+    )
+    await add_meeting(session, project_id=project.id, author_id=actor.id)
+    return attachment.id
+
+
 async def _children(session: AsyncSession, project: Project) -> tuple[int, int, int]:
     return tuple(
         (
@@ -347,7 +458,7 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     monkeypatch.setattr(project_purge, "publish", lambda _: None)
     target = neighbour = actor = None
-    mail_id = None
+    mail_id = attachment_id = None
     transactions: list[int] = []
     writes: Counter[str] = Counter()
 
@@ -368,6 +479,7 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
         async with factory.begin() as session:
             target, neighbour, actor = await _seed(session)
             await conversations.create(session, kind="chat", project_id=neighbour.id, access="members")
+            attachment_id = await _seed_neighbour(session, neighbour, actor)
             issue_id = await session.scalar(select(Issue.id).where(Issue.project_id == target.id).limit(1))
             mail = InboundMessage(
                 project_id=target.id,
@@ -389,6 +501,15 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
             await session.flush()
             mail_id, link_id = mail.id, link.id
             neighbour_counts = await _cascade_counts(session, neighbour.id)
+            for table in (
+                "wiki_pages",
+                "time_entries",
+                "issue_relations",
+                "notifications",
+                "ai_usage_entries",
+                "meetings",
+            ):
+                assert neighbour_counts.get(f"public.{table}", 0) > 0
         async with factory.begin() as session:
             project = await session.get_one(Project, target.id)
             await project_purge.request_purge(session, project, actor, None)
@@ -408,6 +529,7 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
             assert await session.get(Project, target.id) is None
             assert await _children(session, target) == (0, 0, 0)
             assert await _cascade_counts(session, neighbour.id) == neighbour_counts
+            assert await session.get(Attachment, attachment_id) is not None
             assert await session.get(MirroredIssue, link_id) is None
             mail = await session.get_one(InboundMessage, mail_id)
             assert mail.project_id is None and mail.issue_id is None
@@ -431,11 +553,13 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
             event.remove(db_engine.sync_engine, "after_cursor_execute", record)
             event.remove(db_engine.sync_engine, "begin", start)
         async with factory.begin() as session:
+            if attachment_id is not None:
+                await session.execute(delete(Attachment).where(Attachment.id == attachment_id))
             if mail_id is not None:
                 await session.execute(delete(InboundMessage).where(InboundMessage.id == mail_id))
             for project in (target, neighbour):
                 if project is not None and (row := await session.get(Project, project.id)) is not None:
-                    await conversations.purge_project(session, project.id)
+                    await clean_conversations(session, project.id)
                     await session.delete(row)
             if actor is not None:
                 await session.execute(delete(User).where(User.id == actor.id))
@@ -485,6 +609,7 @@ async def test_only_one_worker_attempts_purge_and_errors_are_recorded(
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     target = ProjectFactory.build()
     target.deleting_at = utcnow()
+    target.purge_last_error = "Old error"
     async with factory.begin() as setup:
         setup.add(target)
 
@@ -501,6 +626,8 @@ async def test_only_one_worker_attempts_purge_and_errors_are_recorded(
             first = asyncio.create_task(project_purge.purge(db_engine, target.id))
             try:
                 await asyncio.wait_for(entered.wait(), timeout=5)
+                async with factory() as check:
+                    assert (await check.get_one(Project, target.id)).purge_last_error is None
                 await asyncio.wait_for(project_purge.purge(db_engine, target.id), timeout=5)
             finally:
                 finish.set()
@@ -517,3 +644,73 @@ async def test_only_one_worker_attempts_purge_and_errors_are_recorded(
     finally:
         async with factory.begin() as cleanup:
             await cleanup.execute(delete(Project).where(Project.id == target.id))
+
+
+@pytest.mark.serial
+async def test_a_purge_preserves_the_original_failure_if_recording_fails(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    target = ProjectFactory.build()
+    target.deleting_at = utcnow()
+    async with factory.begin() as setup:
+        setup.add(target)
+
+    async def fail(_purger: project_purge.ProjectPurger) -> None:
+        raise RuntimeError("Private row content")
+
+    async def fail_to_record(*_args: object) -> None:
+        raise OSError("Private storage details")
+
+    monkeypatch.setattr(project_purge.ProjectPurger, "run", fail)
+    monkeypatch.setattr(project_purge, "_record_error", fail_to_record)
+    try:
+        with pytest.raises(RuntimeError, match="Private row content"):
+            await project_purge.purge(db_engine, target.id)
+        assert "failed with RuntimeError; recording it failed with OSError" in caplog.text
+        assert "Private" not in caplog.text
+    finally:
+        async with factory.begin() as cleanup:
+            await cleanup.execute(delete(Project).where(Project.id == target.id))
+
+
+@pytest.mark.parametrize(
+    ("chat_count", "link_count", "size", "removed"),
+    [(51, 51, 2000, 50), (1, 5, 3, 3)],
+    ids=("conversation-bound", "row-bound"),
+)
+async def test_issue_deletion_waits_for_every_link_batch(
+    db_session: AsyncSession, chat_count: int, link_count: int, size: int, removed: int
+) -> None:
+    target, neighbour, actor = ProjectFactory.build(), ProjectFactory.build(), UserFactory.build()
+    db_session.add_all((target, neighbour, actor))
+    await db_session.flush()
+    issue_id = (await _add_issue(db_session, target, actor)).id
+    chat_ids = [
+        (await conversations.create(db_session, kind="chat", project_id=neighbour.id, access="members")).id
+        for _ in range(chat_count)
+    ]
+    db_session.add_all(
+        PassageLink(
+            conversation_id=chat_ids[index % chat_count],
+            excerpt_id=index + 1,
+            link_type="discussed",
+            target_issue_id=issue_id,
+        )
+        for index in range(link_count)
+    )
+    await db_session.flush()
+    plan = await project_purge.core_plan(db_session)
+    execute = project_purge._issue_batch(plan.delete("issues", handled_child=("passage_links", ("target_issue_id",))))
+
+    with recorded(db_session, "FOR UPDATE") as locked:
+        assert await execute(db_session, target.id, size) == {"public.passage_links": removed}
+    chat_locks = [statement for statement, _ in locked if "FROM conv.conversations" in statement]
+    assert len(chat_locks) == min(chat_count, removed)
+    assert await db_session.scalar(select(Issue.id).where(Issue.id == issue_id)) == issue_id
+    assert await execute(db_session, target.id, size) == {
+        "public.passage_links": link_count - removed,
+        "public.issues": 1,
+    }
+    assert await db_session.scalar(select(Issue.id).where(Issue.id == issue_id)) is None
+    assert set(await conversations.ids_of_project(db_session, neighbour.id)) == set(chat_ids)

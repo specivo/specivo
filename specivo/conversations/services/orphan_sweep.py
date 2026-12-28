@@ -9,7 +9,7 @@ writes as audit events:
 
 - ``project_gone``: a conversation whose project no longer exists (the
   ``ProjectFacts`` port knows no such project). Reported, not removed:
-  ``purge_project`` is the delete, and a report every night until someone
+  ``project_purge_batches`` supplies the delete plan, and a report every night until someone
   looks is the point. Nothing else in such a conversation is checked or
   cleared.
 - ``owner_gone``: a conversation whose owner (a meeting) no longer exists.

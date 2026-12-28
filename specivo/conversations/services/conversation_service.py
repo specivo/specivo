@@ -9,7 +9,7 @@ already decided that, in the same transaction.
   kind (``project_counters``, for kinds without a core row).
 - :func:`lock` takes the conversation's row lock and reloads it: every writer
   of its passages holds it, after the owner's row lock.
-- :func:`delete` and :func:`purge_project` remove conversations; everything
+- :func:`delete_conversation` and :func:`project_purge_batches` remove conversations; everything
   in ``conv`` that belongs to them goes by cascade inside the schema.
 - :func:`replace_members` makes the members with one origin exactly the
   given set (an idempotent full replace) and sets ``access``.
@@ -227,18 +227,6 @@ async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
             .with_for_update()
         )
     )
-
-
-async def purge_project(session: AsyncSession, project_id: int) -> int:
-    """Delete every conversation of *project_id*, its counters, connect codes and memory; how many went."""
-    result = await session.execute(
-        delete(Conversation).where(Conversation.project_id == project_id).returning(Conversation.id)
-    )
-    gone = len(result.all())
-    await session.execute(delete(ProjectCounter).where(ProjectCounter.project_id == project_id))
-    await session.execute(delete(ConnectCode).where(ConnectCode.project_id == project_id))
-    await session.execute(delete(IdentityMemory).where(IdentityMemory.project_id == project_id))
-    return gone
 
 
 async def replace_members(

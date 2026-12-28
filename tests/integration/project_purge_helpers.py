@@ -5,6 +5,7 @@ import asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from specivo.conversations import api as conversations
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import project_purge
@@ -27,3 +28,9 @@ async def wait_on_lock(engine: AsyncEngine, pid: int) -> None:
         async with asyncio.timeout(5):
             while not await observer.scalar(text("SELECT cardinality(pg_blocking_pids(:pid))"), {"pid": pid}):  # noqa: ASYNC110
                 await asyncio.sleep(0.01)
+
+
+async def clean_conversations(session: AsyncSession, project_id: int) -> None:
+    for batch in await conversations.project_purge_batches(session):
+        while await batch.execute(session, project_id, project_purge.BATCH_SIZE):
+            pass
