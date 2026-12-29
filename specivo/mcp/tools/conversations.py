@@ -158,7 +158,11 @@ def _list_line(item: ConversationListItem, zone: str) -> str:
     facts = [item.status, "open to the project" if item.access == "project" else "members only"]
     if item.client is not None:
         facts.append(f"client {name_in_line(item.client.name)} ({one_line(item.client.key)})")
-    facts.append(f"last message {local(item.last_message_at, zone)}" if item.last_message_at else "no messages")
+    facts.append(
+        f"last message {local(item.last_message_at, zone)}"
+        if item.last_message_at
+        else "no messages from the chat itself yet"
+    )
     return f'{item.ref} "{name_in_line(item.title)}" [{"; ".join(facts)}]'
 
 
@@ -197,6 +201,12 @@ async def find_readable(session: AsyncSession, user: User, project_key: str) -> 
 # ---------------------------------------------------------------------------
 
 
+def _from_file(message: MessageOut) -> str:
+    """Only an export file says so; by whom it was imported."""
+    by = name_in_line(message.imported_by.name) if message.imported_by is not None else None
+    return f"from a file imported by {by}" if by else "from a file"
+
+
 def _message_text(message: MessageOut, zone: str) -> str:
     """``p1532 [2026-12-03 10:41 Dana Wong] text``; its other lines and its attachments start with ``| ``."""
     head = [f"{local(message.occurred_at, zone)} {name_in_line(message.speaker_name or message.speaker) or '-'}"]
@@ -204,6 +214,8 @@ def _message_text(message: MessageOut, zone: str) -> str:
         head.append(f"reply to p{message.reply_to_number}" if message.reply_to_number else "reply")
     if message.thread is not None:
         head.append(f"thread {message.thread.id}")
+    if message.imported:
+        head.append(_from_file(message))
     if message.edited:
         head.append("edited")
     if message.truncated:
@@ -304,6 +316,8 @@ def _person_line(item: ChatPersonOut) -> str:
         facts.append(f'account "{name_in_line(item.external_user_id)}"')
     if item.verified:
         facts.append("verified")
+    if item.imported:
+        facts.append("all messages from a file")
     if item.ended_at is not None:
         facts.append("earlier entry of this account")
     if item.suggestions:

@@ -72,6 +72,7 @@ from specivo.conversations.models.conversation import KIND_MEETING, KINDS, Conve
 from specivo.conversations.models.passage import Speaker, normalize_label
 from specivo.conversations.models.search import PassageChunk, PassageEmbedding
 from specivo.conversations.services.chunking import TURN_MAX
+from specivo.conversations.services.file_messages import in_chunk
 from specivo.conversations.services.speaker_names import names_of_speakers
 from specivo.core.constants import SEMANTIC_EXHAUSTED_SCORE_MARGIN
 from specivo.core.sql_ids import id_in, values_in
@@ -172,6 +173,8 @@ class HitDetails:
     occurred_at: datetime
     start_ms: int | None
     snippet: str
+    #: Whether part of the turn is known only from an export file somebody imported (``services.file_messages``).
+    imported: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -515,7 +518,13 @@ async def details(
         ids = [chunk_id for found, chunk_id in keys if found == kind]
         for language in words.languages:
             stmt = (
-                select(PassageChunk, Conversation.number, Conversation.title, _snippet(words, language, headline))
+                select(
+                    PassageChunk,
+                    Conversation.number,
+                    Conversation.title,
+                    _snippet(words, language, headline),
+                    in_chunk(),
+                )
                 .join(
                     Conversation,
                     and_(Conversation.id == PassageChunk.conversation_id, Conversation.kind == PassageChunk.kind),
@@ -541,8 +550,9 @@ async def details(
             occurred_at=chunk.occurred_from,
             start_ms=chunk.start_ms,
             snippet=snippet or chunk.content[:snippet_chars],
+            imported=imported,
         )
-        for chunk, number, title, snippet in rows
+        for chunk, number, title, snippet, imported in rows
     }
 
 

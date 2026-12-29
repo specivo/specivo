@@ -55,6 +55,8 @@ class _RawEdge:
     anchor: str | None = None
     excerpt: str | None = None
     quote: str | None = None
+    # Whether a quoted message is known only from an export file somebody imported.
+    imported: bool = False
     # When the edge came into being (``entity_link_time``). The REST routes and MCP tools always
     # pass a window (an empty one when none is asked for), so their edges carry it; internal reads
     # with ``window=None`` leave it None.
@@ -101,6 +103,7 @@ class LinkEdge:
     anchor: str | None = None
     excerpt: str | None = None
     quote: str | None = None
+    imported: bool = False
     # When the edge came into being; see ``_RawEdge.at``.
     at: datetime | None = None
     # ``link:12``, ``relation:7`` or ``mention:31`` for an edge with a row of its own (``link_provenance``).
@@ -176,6 +179,8 @@ def _edge_dict(edge: LinkEdge) -> dict[str, Any]:
         out["broken"] = True
     if edge.suggested:
         out["suggested"] = True
+    if edge.imported:
+        out["imported"] = True
     if edge.at is not None:
         out["at"] = edge.at.isoformat()
     if edge.id is not None:

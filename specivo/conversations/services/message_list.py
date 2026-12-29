@@ -5,7 +5,8 @@ numbers, which is the order they arrived in: a late message has an old time
 and a new number. The caller has checked that the reader may open the
 conversation (:mod:`specivo.conversations.access`); redacted text is the
 stored placeholder for every reader here, in the text and in what is told of
-the attachments; a deleted message reads ``[deleted]``. A search for words
+the attachments; a deleted message reads ``[deleted]``. A message that only an
+export file brought says so, with who imported it. A search for words
 looks at the texts and names of attachments too.
 
 :func:`read_window` is what a page shows: some messages before or after a
@@ -19,12 +20,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, Select, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.models.conversation import Conversation, Thread
+from specivo.conversations import ports
+from specivo.conversations.models.conversation import Conversation, MessageKey, Thread
 from specivo.conversations.models.message import PassageAttachment
 from specivo.conversations.models.passage import STATE_DELETED, Passage, Speaker
+from specivo.conversations.models.source import IngestBatch
 from specivo.conversations.schemas.conversation import (
     AttachmentOut,
     MessageOut,
@@ -32,6 +35,7 @@ from specivo.conversations.schemas.conversation import (
     ReactionOut,
     ThreadOut,
 )
+from specivo.conversations.schemas.people import ParticipantUserOut
 from specivo.conversations.schemas.transcript_review import PassageRedactIn
 from specivo.conversations.services import ingest_hooks, message_attachments, message_reactions
 from specivo.conversations.services.ingest_hooks import IngestedMessage
@@ -46,7 +50,7 @@ if TYPE_CHECKING:
 
 _review = TranscriptReviewService()
 
-type _Rows = Select[Passage, str | None, int | None, int | None, str | None]
+type _Rows = Select[Passage, str | None, int | None, int | None, str | None, bool | None]
 
 
 #: How many of the people behind a reaction a message names.
@@ -109,9 +113,20 @@ def _of(conversation: Conversation) -> tuple[ColumnElement[bool], ColumnElement[
 
 def _messages(conversation: Conversation) -> _Rows:
     return (
-        select(Passage, Speaker.label, Speaker.user_id, Speaker.external_participant_id, Thread.title)
+        select(
+            Passage,
+            Speaker.label,
+            Speaker.user_id,
+            Speaker.external_participant_id,
+            Thread.title,
+            MessageKey.imported.label("imported"),
+        )
         .outerjoin(Speaker, Speaker.id == Passage.speaker_id)
         .outerjoin(Thread, Thread.id == Passage.thread_id)
+        .outerjoin(
+            MessageKey,
+            and_(MessageKey.conversation_id == conversation.id, MessageKey.external_id == Passage.external_id),
+        )
         .where(*_of(conversation))
     )
 
@@ -142,8 +157,9 @@ async def _out(session: AsyncSession, reader: User, kind: str, rows: list[tuple]
     files = await message_attachments.by_passage(session, kind, [row[0].id for row in rows])
     reactions = await message_reactions.by_passage(session, kind, [row[0].id for row in rows])
     names = await speaker_names(
-        session, reader, {(p.speaker_id, label, uid, ext) for p, label, uid, ext, _title in rows if label is not None}
+        session, reader, {(p.speaker_id, label, uid, ext) for p, label, uid, ext, *_rest in rows if label is not None}
     )
+    importers = await _importers(session, reader, [row[0] for row in rows if row[5]])
     return [
         MessageOut(
             number=p.number,
@@ -154,6 +170,8 @@ async def _out(session: AsyncSession, reader: User, kind: str, rows: list[tuple]
             thread=ThreadOut(id=p.thread_id, title=title) if p.thread_id is not None else None,
             text=p.text,
             text_origin=p.text_origin,
+            imported=bool(imported),
+            imported_by=importers.get(p.ingest_batch_id) if imported else None,
             truncated=p.truncated,
             is_reply=p.reply_to_external_id is not None,
             reply_to_number=p.reply_to_number,
@@ -169,7 +187,7 @@ async def _out(session: AsyncSession, reader: User, kind: str, rows: list[tuple]
             created_at=p.created_at,
             updated_at=p.updated_at,
         )
-        for p, label, _uid, _ext, title in rows
+        for p, label, _uid, _ext, title, imported in rows
     ]
 
 
@@ -301,6 +319,24 @@ async def _thread_sizes(session: AsyncSession, conversation: Conversation, ids: 
         .group_by(Passage.thread_id)
     )
     return {thread_id: count for thread_id, count in rows if thread_id is not None}
+
+
+async def _importers(
+    session: AsyncSession, reader: User, messages: list[Passage]
+) -> dict[int | None, ParticipantUserOut]:
+    """Who imported each of *messages*, of one conversation, by its batch."""
+    batches = {p.ingest_batch_id for p in messages if p.ingest_batch_id is not None}
+    if not batches:
+        return {}
+    project_id = messages[0].project_id
+    rows = await session.execute(
+        select(IngestBatch.id, IngestBatch.imported_by_id).where(
+            IngestBatch.id.in_(batches), IngestBatch.imported_by_id.is_not(None)
+        )
+    )
+    by_batch = {batch_id: user_id for batch_id, user_id in rows.tuples() if user_id is not None}
+    people = await ports.people().actors_out(session, reader, project_id, set(by_batch.values()))
+    return {batch_id: people[user_id] for batch_id, user_id in by_batch.items()}
 
 
 def _attachment_out(row: PassageAttachment) -> AttachmentOut:

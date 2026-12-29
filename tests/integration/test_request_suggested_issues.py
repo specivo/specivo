@@ -130,7 +130,12 @@ async def test_the_nearest_a_reader_may_see(
     client: AsyncClient, world: World, db_session: AsyncSession, source: dict, model: EmbeddingModel
 ) -> None:
     [request] = await listed(client, world)
-    assert await _suggested(client, world, "author", request) == {"available": True, "indexed": False, "items": []}
+    assert await _suggested(client, world, "author", request) == {
+        "available": True,
+        "indexed": False,
+        "imported": False,
+        "items": [],
+    }
     await _embed_request(db_session, source, model)
     far = await _embed_issue(db_session, await add_issue(db_session, world, "crane"), model, 0, 1)
     near = await _embed_issue(db_session, await add_issue(db_session, world, "gate"), model, 1, 0.5)

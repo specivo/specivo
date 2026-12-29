@@ -40,6 +40,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 from specivo.conversations.models.conversation import Conversation, ConversationMember
 from specivo.conversations.models.erasure import ErasureRequest
 from specivo.conversations.models.excerpt import Excerpt
+from specivo.conversations.models.history_import import HistoryImport
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
 from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.passage import PassageRedaction, PassageRevision, Speaker
@@ -72,6 +73,8 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
         Request.dismissed_by_id,
         Request.created_by_id,
         Request.created_on_behalf_of_id,
+        HistoryImport.user_id,
+        HistoryImport.on_behalf_of_id,
         RequestSuggestion.proposed_by_id,
         RequestSuggestion.proposed_on_behalf_of_id,
         RequestSuggestion.decided_by_id,
@@ -82,6 +85,7 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
         PassageRevision.api_key_id,
         Excerpt.created_via_api_key_id,
         Request.created_via_api_key_id,
+        HistoryImport.api_key_id,
         RequestSuggestion.proposed_via_api_key_id,
         RequestSuggestion.decided_via_api_key_id,
     ),
@@ -89,6 +93,7 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
         PassageRevision.agent_session_id,
         Excerpt.created_agent_session_id,
         Request.created_agent_session_id,
+        HistoryImport.agent_session_id,
         RequestSuggestion.proposed_agent_session_id,
     ),
     EXTERNAL_PARTICIPANT: (Speaker.external_participant_id,),

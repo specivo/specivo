@@ -15,7 +15,7 @@ from specivo.conversations.models.conversation import KIND_CHAT, Conversation
 from specivo.conversations.models.request import ANSWERED, OPEN, Request
 from specivo.conversations.models.request_suggestion import SUGGESTION_ORIGINS, RequestSuggestion
 from specivo.conversations.schemas.request import RequestConversationOut, RequestIssueRef, RequestOut, SuggestionOut
-from specivo.conversations.services import request_suggestions
+from specivo.conversations.services import file_messages, request_suggestions
 from specivo.conversations.services.request_bursts import waits
 from specivo.conversations.services.speaker_names import names_of_speakers
 from specivo.core.sql_ids import id_in
@@ -128,6 +128,7 @@ async def items_out(
         },
         rules=await ports.facts().request_rules(session, by_project),
         keys={fact.id: fact.key for fact in (await ports.facts().facts(session, by_project)).values()},
+        of_file=await file_messages.marked_in(session, {chat.id for _r, chat in rows}),
         now=datetime.now(UTC),
     )
     out: dict[int, RequestOut] = {}
@@ -146,6 +147,7 @@ class _Seen:
     issues: Mapping[int, RequestIssueRef]
     rules: Mapping[int, ports.RequestRules]
     keys: Mapping[int, str]
+    of_file: Collection[tuple[int, int]]
     now: datetime
 
 
@@ -188,6 +190,7 @@ def _out(request: Request, chat: Conversation, seen: _Seen, people: _People, cli
         first_number=request.first_number,
         last_number=request.last_number,
         requester=seen.speakers.get(request.requester_speaker_id or 0),
+        imported=(chat.id, request.first_number) in seen.of_file,
         status=cast("Any", request.status),
         opened_at=request.opened_at,
         waiting_since=request.waiting_since,

@@ -28,6 +28,9 @@
   person, and every ten minutes: carry out the confirmed requests
   (``specivo.services.conversation_erasure``). A run that was stopped is
   taken up by the next one.
+- run_chat_history_imports: when somebody imports a larger export file into a
+  chat, and every ten minutes: store its messages, batch by batch
+  (``specivo.services.chat_history_import``). Taken up alike.
 - suggest_requests: ask the project's own AI provider about the latest messages
   of a chat (``specivo.services.request_suggestion_run``), because somebody
   asked or after new messages. Never retried: the next one reads the same.
@@ -36,6 +39,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 from celery.signals import worker_ready
 
@@ -43,6 +49,9 @@ from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async
+
+if TYPE_CHECKING:
+    from specivo.core.lock_namespaces import LockNamespace
 
 logger = logging.getLogger(__name__)
 
@@ -211,31 +220,67 @@ def run_conversation_erasures() -> None:
 
 
 async def _run_erasures_async() -> int:
-    from sqlalchemy.ext.asyncio import create_async_engine
-    from sqlalchemy.pool import NullPool
-
-    from specivo.core.config import get_settings
     from specivo.core.lock_namespaces import LockNamespace
-    from specivo.core.locks import try_advisory_lock
     from specivo.core.task_limits import soft_limit_reached
     from specivo.services import acting_principal
     from specivo.services.conversation_erasure import run
     from specivo.tasks._async import task_session
 
-    # A lock of the database: it goes with a killed worker, so the next run takes the erasure up at once.
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
-    try:
-        async with try_advisory_lock(engine, LockNamespace.CONVERSATION_ERASURE, 0) as acquired:
-            if not acquired:
-                logger.debug("Conversation erasure skipped: another worker is at it")
-                return 0
-            with acting_principal.autonomous():
-                async with task_session() as session:
-                    ended = await run(session, soft_limit_reached)
-    finally:
-        await engine.dispose()
+    async with _only_worker(LockNamespace.CONVERSATION_ERASURE) as acquired:
+        if not acquired:
+            logger.debug("Conversation erasure skipped: another worker is at it")
+            return 0
+        with acting_principal.autonomous():
+            async with task_session() as session:
+                ended = await run(session, soft_limit_reached)
     if ended:
         logger.info("Conversation erasure: %d requests ended", ended)
+    return ended
+
+
+@asynccontextmanager
+async def _only_worker(namespace: LockNamespace) -> AsyncIterator[bool]:
+    """Whether this worker is the one at the job of *namespace*.
+
+    A lock of the database: it goes with a killed worker, so the next run takes the job up at once.
+    """
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from specivo.core.config import get_settings
+    from specivo.core.locks import try_advisory_lock
+
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
+    try:
+        async with try_advisory_lock(engine, namespace, 0) as acquired:
+            yield acquired
+    finally:
+        await engine.dispose()
+
+
+@celery_app.task(max_retries=0)
+def run_chat_history_imports() -> None:
+    """Go on with the imports of older history; what fails is noted on the import and tried again by the next run."""
+    try:
+        run_async(_run_history_imports_async())
+    except Exception as exc:  # noqa: BLE001 - an error's text can quote what is being imported
+        logger.warning("Chat history import stopped: %s", type(exc).__name__)
+
+
+async def _run_history_imports_async() -> int:
+    from specivo.core.lock_namespaces import LockNamespace
+    from specivo.core.task_limits import soft_limit_reached
+    from specivo.services.chat_history_import import run
+    from specivo.tasks._async import task_session
+
+    async with _only_worker(LockNamespace.CHAT_HISTORY_IMPORT) as acquired:
+        if not acquired:
+            logger.debug("Chat history import skipped: another worker is at it")
+            return 0
+        async with task_session() as session:
+            ended = await run(session, soft_limit_reached)
+    if ended:
+        logger.info("Chat history import: %d imports ended", ended)
     return ended
 
 

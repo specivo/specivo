@@ -21,11 +21,13 @@ An item:
 - ``citation``: the ref (``meeting`` or ``conversation``) and that date, the excerpt's parts
   (``p34-p36, p40``), the first passage's speaker and time, ``verified``,
   ``span_dropped`` (a transcript edit changed the linked words, so the
-  excerpt shows whole passages at that end).
+  excerpt shows whole passages at that end), ``imported`` (a quoted message is
+  known only from an export file; the excerpt says ``from a file`` at each).
 
 Ranking: ``kind_weight`` 0.7 (a passage link; 0.8 for a quote of the chat the
 issue was requested in) x the link's ``confidence`` x the transcript's
-(verified 1.0, unverified 0.9; a chat's messages are as they were sent, 1.0)
+(verified 1.0, unverified 0.9; a chat's messages are as they were sent, 1.0, but
+0.9 with one that only an imported export file has)
 x ``recency`` of that date x hop 1. No similarity bonus: passages have no vectors.
 """
 
@@ -79,6 +81,7 @@ def passage_excerpt(quote: ConversationQuoteOut) -> str:
         pieces = []
         for passage in part.passages:
             head = " ".join(bit for bit in (_time_of(passage, quote), passage.speaker or "") if bit)
+            head += "; from a file" if passage.imported else ""
             pieces.append(f"[{head}] {passage.text}" if head else passage.text)
         parts.append(" ".join(pieces))
     text = f"{quote.at.astimezone(UTC).date().isoformat()}: " + " … ".join(parts)
@@ -103,7 +106,8 @@ def passage_score(ctx: PackContext, quote: ConversationQuoteOut) -> float:
     """``kind_weight x confidence x transcript x recency`` (hop 1, no bonus)."""
     shape = {"origin": quote.provenance.origin, "confirmation": quote.provenance.confirmation}
     step = scoring.Step(_kind_of(quote), provenance=shape)
-    transcript = CONTEXT_PACK_TRANSCRIPT_CONFIDENCE["unverified" if quote.verified is False else "verified"]
+    doubtful = quote.verified is False or quote.imported
+    transcript = CONTEXT_PACK_TRANSCRIPT_CONFIDENCE["unverified" if doubtful else "verified"]
     base = scoring.kind_weight(step) * scoring.confidence(step) * transcript
     return scoring.total(base * scoring.recency(quote.at, ctx.now) * scoring.hop_factor(1), None)
 
@@ -145,6 +149,7 @@ def _item(ctx: PackContext, quote: ConversationQuoteOut) -> PackItem:
             "time": _time_of(first, quote) or None,
             "verified": quote.verified,
             "span_dropped": quote.span_dropped_at is not None,
+            "imported": quote.imported,
         },
     )
     item.tokens = line_tokens(item)

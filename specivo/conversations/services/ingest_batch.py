@@ -68,6 +68,7 @@ class Key:
     number: int | None
     version: int
     state: str
+    imported: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +78,7 @@ class Account:
     speaker_id: int
     label: str
     mapped: bool
+    is_bot: bool = False
 
 
 class Former(NamedTuple):
@@ -92,13 +94,14 @@ type Retired = tuple[Former, ...]
 
 @dataclass(frozen=True, slots=True)
 class Seen:
-    """What the batch says about an account: when it was active, its names sent last, and whether it wrote."""
+    """What the batch says about an account: when it was active, its names sent last, whether it wrote and is a bot."""
 
     first: datetime
     last: datetime
     display_name: str | None
     username: str | None
     wrote: bool
+    is_bot: bool = False
 
     def merged(self, other: Seen) -> Seen:
         older, newer = (self, other) if other.last >= self.last else (other, self)
@@ -108,6 +111,7 @@ class Seen:
             display_name=newer.display_name or older.display_name,
             username=newer.username or older.username,
             wrote=self.wrote or other.wrote,
+            is_bot=self.is_bot or other.is_bot,
         )
 
 
@@ -126,6 +130,8 @@ class Known(NamedTuple):
     retired: dict[str, Retired]
     threads: dict[str, int]
     seen: dict[str, Seen]
+    #: How many messages were changed, removed and deleted.
+    done: tuple[int, int, int]
 
 
 @dataclass(slots=True)
@@ -157,6 +163,10 @@ class Batch:
     unrecorded: dict[str, str]
     #: The threads the batch names, by their id at the source.
     threads: dict[str, int]
+    #: Read from an export file, which only adds messages (``ingest.store_history``).
+    imported: bool = False
+    #: For an import: since when an account that was not recorded once is recorded again.
+    recorded_since: dict[str, datetime] = field(default_factory=dict)
     #: The accounts that did something in the batch.
     seen: dict[str, Seen] = field(default_factory=dict)
     stored: list[IngestedMessage] = field(default_factory=list)
@@ -164,11 +174,19 @@ class Batch:
     #: Those of ``updated`` whose words, sender or thread changed, and those hidden because the source deleted them.
     changed: list[IngestedMessage] = field(default_factory=list)
     removed: list[IngestedMessage] = field(default_factory=list)
+    #: The numbers of the messages only a file had brought, which the source has now sent too.
+    claimed: list[int] = field(default_factory=list)
     reactions: list[Reaction] = field(default_factory=list)
     #: The numbers of the messages deleted at the source.
     deleted: list[int] = field(default_factory=list)
     #: The numbers of the messages whose edit was not taken because something in them is hidden.
     suppressed: set[int] = field(default_factory=set)
+    #: The numbers of the messages only a file had brought, which were deleted here and which the source sent now.
+    kept_deleted: set[int] = field(default_factory=set)
+    #: Those of ``claimed`` that the source first sent as an edit, however old they are.
+    claimed_by_edit: set[int] = field(default_factory=set)
+    #: Messages of a file that were hidden or deleted here, and the source's other message that has their id now.
+    replaced: dict[int, int] = field(default_factory=dict)
     #: External ids whose answers, or whose own answered message, may now be known.
     reply_ids: set[str] = field(default_factory=set)
     #: Whether the chat has another notice now, or the same one pinned or unpinned.
@@ -180,10 +198,12 @@ class Batch:
 
     def known(self) -> Known:
         """A copy of what an event may add before it fails."""
-        return Known(dict(self.speakers), dict(self.retired), dict(self.threads), dict(self.seen))
+        done = len(self.changed), len(self.removed), len(self.deleted)
+        return Known(dict(self.speakers), dict(self.retired), dict(self.threads), dict(self.seen), done)
 
     def restore(self, known: Known) -> None:
-        self.speakers, self.retired, self.threads, self.seen = known
+        self.speakers, self.retired, self.threads, self.seen, (changed, removed, deleted) = known
+        del self.changed[changed:], self.removed[removed:], self.deleted[deleted:]
 
 
 def dropped(out: EventOut, reason: str) -> EventOut:
@@ -209,13 +229,18 @@ async def known_keys(session: AsyncSession, conversation_id: int, events: Sequen
     """The stored messages among *events*."""
     rows = await session.execute(
         select(
-            MessageKey.external_id, MessageKey.passage_id, MessageKey.number, MessageKey.version, MessageKey.state
+            MessageKey.external_id,
+            MessageKey.passage_id,
+            MessageKey.number,
+            MessageKey.version,
+            MessageKey.state,
+            MessageKey.imported,
         ).where(
             MessageKey.conversation_id == conversation_id,
             MessageKey.external_id.in_({e.external_id for e in events if not isinstance(e, MemberEvent | NoticeEvent)}),
         )
     )
-    return {r.external_id: Key(r.passage_id, r.number, r.version, r.state) for r in rows}
+    return {r.external_id: Key(r.passage_id, r.number, r.version, r.state, r.imported) for r in rows}
 
 
 async def add_key(batch: Batch, external_id: str, key: Key) -> None:
@@ -233,6 +258,7 @@ async def add_key(batch: Batch, external_id: str, key: Key) -> None:
             number=key.number,
             version=key.version,
             state=key.state,
+            imported=key.imported,
         )
     )
 
@@ -277,13 +303,14 @@ async def known_speakers(
             Speaker.id,
             Speaker.label,
             Speaker.mapped_by,
+            Speaker.is_bot,
             Speaker.period_started_at,
             Speaker.retired_at,
         ).where(Speaker.conversation_id == chat.id, Speaker.external_user_id.in_(accounts))
     )
-    for account, speaker_id, label, mapped_by, started_at, retired_at in rows.all():
+    for account, speaker_id, label, mapped_by, is_bot, started_at, retired_at in rows.all():
         if retired_at is None:
-            known[str(account)] = Account(speaker_id, label, mapped_by is not None)
+            known[str(account)] = Account(speaker_id, label, mapped_by is not None, is_bot)
         else:
             retired[str(account)] = (*retired.get(str(account), ()), Former(started_at, retired_at, speaker_id))
     changed = await session.execute(
@@ -311,14 +338,14 @@ async def speaker_of(batch: Batch, sender: Sender, at: datetime, *, wrote: bool 
         chat_text.one_line(name, TRANSCRIPT_MAX_SPEAKER_CHARS) for name in (sender.display_name, sender.username)
     )
     account = sender.external_user_id
-    seen = Seen(at, at, display_name, username, wrote)
+    seen = Seen(at, at, display_name, username, wrote, sender.is_bot)
     batch.seen[account] = batch.seen[account].merged(seen) if account in batch.seen else seen
     known = batch.speakers.get(account)
     if known is not None:
         return known.speaker_id
     label = display_name or username or UNNAMED
     speaker = await _add_speaker(batch, sender, label, _present_since(batch, account))
-    batch.speakers[account] = Account(speaker.id, label, mapped=False)
+    batch.speakers[account] = Account(speaker.id, label, mapped=False, is_bot=sender.is_bot)
     return speaker.id
 
 

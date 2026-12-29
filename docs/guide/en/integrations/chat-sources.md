@@ -100,7 +100,7 @@ are applied and the other events are `paused` with the reason `notice_required`.
 batch with messages, in any order.
 
 What was written before the first notice is `dropped` with the reason `before_notice`, also in `backfill`
-mode.
+mode and when it comes from [an export file](#import-older-history).
 
 `GET /api/v1/conversation-sources/{id}/chats/` shows each chat's `notice`. When its `state` is `out_of_date`,
 there is a new text: get it, post and pin it, and report it. Check this from time to time. Messages are
@@ -269,7 +269,7 @@ curl -X POST https://specivo.example.com/api/v1/conversation-sources/3/identitie
 
 From then on nothing that account sends in any chat of the source is stored: its messages, edits and reactions are
 answered `dropped` with the reason `do_not_record`. What was stored before stays, and deletions still
-count. `{"do_not_record": false}` records the person again. The answer says what holds now: for somebody
+count. `{"do_not_record": false}` records the person again, from then on. The answer says what holds now: for somebody
 who was [erased](../install/configuration.md#erasure-requests) and blocked it stays `true`, whatever the bot sends.
 
 Send this only for the account that asked. An administrator signed in with a browser can set the same with `PUT` on the
@@ -443,6 +443,105 @@ The bot can keep its reading position in Specivo. A cursor has two optional stri
 If the cursor is not `expected` any more, the answer is `409 cursor_conflict` and nothing changes, so
 two copies of a bot cannot overwrite each other's position. Move the cursor after the batch is stored.
 
+## Import older history
+
+A bot sees only what is written while it is in the chat. If it was away, for example because its server was down, you can
+bring in what is missing from the file that the chat app itself exports. This works for **Telegram supergroups
+and channels** with a connected bot. It needs **Manage conversations**. There is no page for it yet; use the API.
+
+What was written **before the chat's first [recording notice](#the-recording-notice) is never stored**, also not from
+a file. Only a source with `require_notice` switched off takes such messages.
+
+**1. Export the chat.** In Telegram Desktop, open the chat, then **Export chat history** in its menu. Choose the format
+**Machine-readable JSON**. Media files are not needed. The file is `result.json`, and may have up to 50 MB and 500,000
+messages. For a longer history, choose dates and make several exports.
+
+A file of a **basic group** or a private chat is refused (`unsupported_chat_type`): there every member's app numbers the
+messages differently, so Specivo could not tell which ones the bot has sent. Upgrade the group to a supergroup first.
+What was written before the upgrade cannot be imported.
+
+**2. Look at what would happen.** This stores nothing:
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/projects/ACME/conversations/chat/7/history/preview/ \
+  -H "Authorization: Bearer $MY_KEY" -H "Content-Type: application/json" --data-binary @result.json
+```
+
+| Field | Meaning |
+|---|---|
+| `ok`, `error` | Whether the file can be imported into this chat. If not, `error` has a `code`, the place in the file (`path`) and a `message` |
+| `messages`, `first_at`, `last_at` | How many messages the file has, and from when to when |
+| `already_stored` | Messages the chat has already, or had until somebody deleted them. The import counts them as `duplicate` or `deleted`, or as `too_old_for_retention` |
+| `stored_from`, `too_early` | Messages written before this time are not stored, because of the recording notice or because [chats are kept only so long](../install/configuration.md#conversation-retention), and how many there are |
+| `skipped` | Entries that are left out: `service` (somebody joined, a pinned message), `unsupported`, `no_text` (such as a poll), `rich_text` (a message laid out in blocks, such as a table; the file has no plain text of it), `no_sender`, `before_supergroup` (written before the group became a supergroup) |
+| `people_count`, `people` | How many people wrote, and how much each |
+| `sample` | The first 20 messages of the file, also those that would not be stored |
+
+**3. Import it.** Send the same file to `.../chat/7/history/`. A small file is stored at once, and the answer is 200. For a
+file over 1 MB or 500 messages the answer is `202`, and a worker stores it in the background. `history_import` in
+`GET .../chat/7/` shows managers the `state`, and how many of the `entries` are done (`position`). `counts` says what
+became of the messages:
+
+| Count | Meaning |
+|---|---|
+| `stored` | New in the chat |
+| `duplicate` | The chat had it already. It is not changed, also when the file has a newer text |
+| `before_notice`, `too_old_for_retention` | Written too early, see above |
+| `not_recorded` | The sender [does not want to be recorded](#people-who-do-not-want-to-be-recorded), or was [erased](../install/configuration.md#erasure-requests) and blocked. Of somebody who is recorded again, everything written before that stays out too |
+| `deleted` | It was deleted in Specivo or in the chat, and does not come back |
+| `invalid` | Its time is in the future or more than ten years ago, or its text is empty |
+| `skipped` | Entries that are no messages |
+
+Good to know:
+
+- You can send the same file twice, or files that overlap. A message is stored once, whether the bot or a file
+  brings it. A newer export does not change messages that are stored, also if they were edited since.
+- Imported messages open no [requests](client-requests.md) and answer none, also not later, and nobody is notified. They
+  count as soon as the bot has sent them too. If another one still needs an answer, mark it as a request by hand.
+- Formatting is left out. A link keeps its words, not its address. Of files, only the name, type and size are kept.
+- Senders are the same accounts as those the bot reports. A file never renames an account that Specivo knows. It does
+  not say who is a bot, so messages of bots look like those of people. A file alone does not connect an account to the
+  user who [linked it](#link-your-own-chat-account) either, whether they linked it before the import or after it: that
+  happens when the bot reports the account in this chat. Until then the list of people has `imported` for it.
+- Specivo takes the file as it is, and whoever imports it could have changed it. So each message that only a file brought
+  says so: `imported` is `true` in `GET .../chat/7/passages/`, and `imported_by` is the person or agent who imported it.
+  AI agents read `from a file imported by …` next to the sender. Search results, quotes on issues and wiki pages, the
+  link graph and the context pack say so too, and a quote that is copied into a new issue begins with a note. The note
+  is part of the issue's text and stays. The mark goes when the bot sends the message too.
+- Such messages do not count in the [client activity report](client-requests.md#clients-whose-chats-are-silent), nor as somebody having written in the
+  chat in the link graph, nor for the time of the chat's last message. They start no
+  [AI suggestions](client-requests.md#suggestions-of-an-ai), are not sent to the AI provider for them, and no suggestion
+  is about them. A request that rests only on such messages, because you marked one by hand, is on no calendar and
+  in no feed; the list of requests has `imported` for it. The bot sending them starts no suggestions by itself either: the next new message does.
+- **What the bot sends counts more** than a file. When the bot sends a message that only a file brought so far, its text
+  and its sender replace those from the file, whatever the versions are. If the bot names no sender, the message has
+  none. If the sender or the time differs, the message from the file is deleted (or hidden, as `on_source_delete` says)
+  and the bot's is stored as a new one. The history says that a message from a file was replaced
+  (`replaced_import`), but not what the file had said: nobody in the chat wrote that.
+- What somebody deleted or hid in Specivo stays so when the bot sends it too, and the
+  [audit log](../install/audit-log.md) notes it. This is only for the same message: if the time or the sender differs,
+  the bot's message is stored, and the audit log has both numbers.
+- When the bot reports that a message was deleted which only a file has, that message goes too. Hidden instead of
+  deleted, it keeps its mark: the bot confirmed that there was a message, not what it said.
+- A file adds nobody to the members of a chat, also not somebody who
+  [linked their account](#link-your-own-chat-account). The next message they write there does.
+- A [legal hold](../install/configuration.md#legal-hold) keeps what is in the chat. It does not let a file bring in messages
+  that are older than chats are kept.
+- One import runs in a chat at a time (`409 history_import_running`). To stop one, pause the chat: the import ends with the
+  error `conversation_paused`. What it stored stays.
+- An import acts for the person or key that started it. It ends when they lose the
+  permission or change their password, or after 24 hours.
+- A proxy of your own in front of Specivo has to accept 50 MB on this route. Switch off its request buffering there
+  (nginx: `proxy_request_buffering off;`), or it writes the file to its own disk for a moment. The bundled nginx does not.
+
+**Where the file is.** The preview, and the import of a small file, only read it in memory. A larger file is kept in the
+database until its import ends, whether it is done, fails or is stopped, and is deleted then. A
+[backup](../install/backup-restore.md) made meanwhile contains it. A message somebody deletes meanwhile is still in the
+file until then, but is not stored again. When an administrator confirms the erasure of a person,
+open imports of chats of the same source end and their files are deleted (`state` is `cancelled`). While the chat
+itself is part of a running erasure, no import starts (`409 erasure_running`). Your own copy of `result.json` holds
+other people's messages: delete it when you are done.
+
 ## Edits and deletions
 
 **An edited message** shows its new text. The history of the conversation keeps the old one, with the
@@ -500,4 +599,4 @@ change its description, because its history still shows the old one. Deleting th
 
 Each batch keeps the API key, the agent session and the person the account works for, or that it
 works for nobody. Setting up a source, connecting a chat, mapping people, linking accounts, sending
-messages, deletions, edits that were not applied and refused calls are in the [security audit log](../install/audit-log.md#conversations), without any message text.
+messages, importing older history, deletions, edits that were not applied and refused calls are in the [security audit log](../install/audit-log.md#conversations), without any message text.

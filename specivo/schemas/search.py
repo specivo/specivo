@@ -92,6 +92,13 @@ class SearchResult(BaseModel):
     occurred_at: datetime | None = Field(default=None, description="When a passage was said or written.")
     start_ms: int | None = Field(default=None, description="Where a meeting's passage starts in the recording.")
     thread: int | None = Field(default=None, description="The id of a chat message's thread, if it is in one.")
+    imported: bool | None = Field(
+        default=None,
+        description=(
+            "Whether part of a passage is known only from an export file somebody imported: the chat itself has not "
+            "confirmed it. Null for the other result types."
+        ),
+    )
     fts_rank: int | None = None
     sem_rank: int | None = None
     links: LinkGraphOut | None = Field(

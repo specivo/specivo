@@ -117,6 +117,7 @@ def _passage_lines(r: SearchResult) -> list[str]:
     """``chat:ACME/7#p1532 [2026-12-03 10:41 Dana Wong] <title>``, times in UTC, then the text."""
     when = r.occurred_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M") if r.occurred_at is not None else ""
     who = " ".join(filter(None, (when, one_line(r.speaker) if r.speaker else "")))
+    who += "; from a file" if r.imported else ""
     lines = [f"  {r.ref} [{who}] {one_line(r.title)}".rstrip()]
     if r.snippet:
         lines.append(f"    {one_line(r.snippet[:SEARCH_SNIPPET_MAX_CHARS])}")

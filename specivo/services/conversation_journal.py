@@ -135,6 +135,36 @@ class CoreJournal:
             **about,
         )
 
+    async def audit_history_import(
+        self, session: AsyncSession, conversation: conversations.ConversationRef, record: conversations.HistoryImport
+    ) -> None:
+        # Written also by the job, and when an erasure ends the import: who asked for it is on the record.
+        details: dict[str, Any] = {
+            "kind": conversation.kind,
+            "number": conversation.number,
+            "import_id": record.id,
+            "state": record.state,
+            "error": record.error,
+            "counts": record.counts,
+            "first_at": record.first_at.isoformat() if record.first_at else None,
+            "last_at": record.last_at.isoformat() if record.last_at else None,
+        }
+        if record.through_key:
+            details |= {"api_key_id": record.api_key_id, "agent_session_id": record.agent_session_id}
+            if record.autonomous:
+                details["autonomous"] = True
+            elif record.on_behalf_of_id != record.user_id:
+                details["on_behalf_of"] = record.on_behalf_of_id
+        await _audit.log_event(
+            session,
+            AuditEvent.CONVERSATION_HISTORY_IMPORTED,
+            user_id=record.user_id,
+            resource_type=RESOURCE_TYPE,
+            resource_id=conversation.id,
+            project_id=conversation.project_id,
+            details=details,
+        )
+
     async def requests_over(
         self, session: AsyncSession, conversation_id: int, reminders: Sequence[int], assignments: Sequence[int]
     ) -> None:

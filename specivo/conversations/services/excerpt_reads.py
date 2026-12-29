@@ -69,6 +69,8 @@ class QuotePassage:
     text: str
     # A chat message: when it was sent.
     said_at: datetime | None = None
+    # Known only from an export file somebody imported (``file_messages``).
+    imported: bool = False
 
 
 @dataclass(slots=True)

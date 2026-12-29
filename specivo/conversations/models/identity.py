@@ -73,6 +73,8 @@ class ChatIdentity(Base):
     #: When the link last changed after the first one: what was written before is not the present user's.
     period_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     do_not_record: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    #: When the person was last recorded again. An export file must not bring what was written before.
+    recorded_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

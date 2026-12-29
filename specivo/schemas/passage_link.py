@@ -156,6 +156,8 @@ class QuotePassageOut(BaseModel):
     text: str
     #: A chat message: when it was sent (a meeting's passage has ``start_ms``).
     said_at: datetime | None = None
+    #: Known only from an export file somebody imported: the chat itself has not confirmed it.
+    imported: bool = False
 
 
 class QuotePartOut(BaseModel):
@@ -231,3 +233,5 @@ class ConversationQuoteOut(BaseModel):
     provenance: LinkProvenanceOut
     span_dropped_at: datetime | None = None
     request: str | None = None
+    #: Whether that is so of any message in it (``QuotePassageOut.imported``).
+    imported: bool = False

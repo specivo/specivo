@@ -154,6 +154,7 @@ def _of_chat(
         parts=parts,
         text=links.quote_text(words),
         truncated=words.truncated,
+        imported=any(p.imported for part in parts for p in part.passages),
         **more,
     )
 

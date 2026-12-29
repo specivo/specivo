@@ -136,6 +136,12 @@ celery_app.config_from_object(
                 "schedule": 600.0,
                 "options": {"expires": 590},
             },
+            # Imports of chats' older history from export files (also queued when one starts).
+            "run-chat-history-imports": {
+                "task": "specivo.tasks.conversations.run_chat_history_imports",
+                "schedule": 600.0,
+                "options": {"expires": 590},
+            },
             "purge-wiki-trash": {
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",
                 "schedule": 86400,  # daily

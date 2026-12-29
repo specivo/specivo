@@ -421,6 +421,9 @@ async def test_without_ai_every_route_answers(
     marked = await call(client, world, "author", "POST", url.replace("request-suggestions/", "passages/2/request/"))
     issues = f"/api/v1/projects/{world.project.key}/conversation-requests/{marked.json()['id']}/suggested-issues/"
     resp = await call(client, world, "author", "GET", issues)
-    assert (resp.status_code, resp.json()) == (200, {"available": False, "indexed": False, "items": []})
+    assert (resp.status_code, resp.json()) == (
+        200,
+        {"available": False, "indexed": False, "imported": False, "items": []},
+    )
     assert (await act(client, world, "author", marked.json(), "dismiss")).status_code == 200
     no_ai_instance.assert_none()

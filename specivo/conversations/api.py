@@ -77,6 +77,9 @@ here (:func:`register_ports`).
 - **Erasure** of a person (:mod:`~specivo.conversations.services.erasure`,
   :mod:`~specivo.conversations.services.erasure_subject`): the request, the
   steps of its job, and who is not recorded again.
+- **Older history** of a chat from an export file
+  (:mod:`~specivo.conversations.services.history_import`): the preview, the
+  import and the steps of its job.
 - **Partitions** of the passage tables per kind
   (:mod:`~specivo.conversations.services.partitions`): the sibling groups
   for the registry, create ahead, drop a past month, the health check's
@@ -118,6 +121,7 @@ from specivo.conversations.models.conversation import (
 from specivo.conversations.models.erasure import ErasureConversation, ErasureRequest
 from specivo.conversations.models.excerpt import MAX_PARTS as EXCERPT_MAX_PARTS
 from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
+from specivo.conversations.models.history_import import HistoryImport
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import ERASED_PERSON, ERASED_PLACEHOLDER, REDACTED_PLACEHOLDER
 from specivo.conversations.models.request import Request as ChatRequest
@@ -181,6 +185,8 @@ from specivo.conversations.services import (
     chat_people,
     erasure,
     erasure_subject,
+    history_import,
+    history_import_rows,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
     notice_texts,
     request_calendar,
@@ -383,6 +389,9 @@ __all__ = [
     "ERASED_PLACEHOLDER",
     "erasure",
     "erasure_subject",
+    "HistoryImport",
+    "history_import",
+    "history_import_rows",
     "ClientAttendance",
     "EMBEDDINGS_TABLE",
     "SEARCH_DEFAULT_WINDOW",

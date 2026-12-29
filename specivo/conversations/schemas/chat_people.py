@@ -47,6 +47,10 @@ class ChatPersonOut(SpeakerOut):
         description="Whether what the account sends is left out on its owner's wish; null without the manage right"
     )
     last_passage_number: int | None
+    imported: bool = Field(
+        description="Whether all their messages are known only from an export file: the chat itself has not confirmed "
+        "that this account wrote"
+    )
     ended_at: datetime | None = Field(
         description="When the account was linked or unlinked: its later messages belong to another entry of the list"
     )

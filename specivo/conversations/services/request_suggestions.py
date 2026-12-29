@@ -4,7 +4,8 @@ They come from an agent or from the project's own model, so each one is
 checked on its own against the chat as it is now, under its lock; one that
 fails is left out, with a reason, and the others go on.
 
-- The messages it names are clients', still there, and of one thread.
+- The messages it names are clients', still there, and of one thread. One that
+  only an export file has is not found, also when a person marked it.
 - Its ``quote`` is a literal excerpt of one of them, white space and control
   characters aside. It proves that the proposer read what it names, and is not
   kept.
@@ -50,6 +51,7 @@ from specivo.conversations.models.request_suggestion import (
 from specivo.conversations.policy import EVENT_REQUEST_SUGGESTION_DECIDED
 from specivo.conversations.services import request_tracking, requests
 from specivo.conversations.services.chat_excerpts import messages_by_number
+from specivo.conversations.services.file_messages import only_in_file
 from specivo.conversations.services.ingest_hooks import IngestedMessage, register_after_change
 from specivo.conversations.services.request_bursts import Message
 from specivo.core.exceptions import AppError, NotFoundError
@@ -123,7 +125,7 @@ async def _facts(session: AsyncSession, chat: Conversation, cited: Sequence[tupl
     numbers = {n for _kind, some in cited for n in some}
     if not numbers:
         return _Facts()
-    clients, staff = await request_tracking.said(session, chat, Passage.number.in_(sorted(numbers)))
+    clients, staff = await request_tracking.said(session, chat, Passage.number.in_(sorted(numbers)), ~only_in_file())
     facts = _Facts({m.number: m for m in clients}, {m.number for m in staff})
     named = [(kind, messages) for kind, some in cited if (messages := facts.named(some))]
     facts.requests = await request_tracking.overlapping(session, chat, [(m[0], m[-1]) for _kind, m in named])

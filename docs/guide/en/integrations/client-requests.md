@@ -176,6 +176,8 @@ embedding model of the semantic search; nothing is sent to an AI provider and no
 
 - `available` is `false` when your instance has no embedding model.
 - `indexed` is `false` while the messages are not in the semantic search yet. Ask again in a few minutes.
+- `imported` is `true` when the text that was compared has words that only
+  [an imported file](chat-sources.md#import-older-history) has.
 - `score` is 1 for the same meaning. Link the issue yourself if it is the right one.
 
 ## Suggestions of an AI
@@ -211,7 +213,9 @@ Everybody who may open the chat can read the suggestions. The rest needs **Manag
 
 A run sends the numbers and the text of the latest messages, up to 100 of them and about 20,000 characters
 in all, and whether a client or your staff wrote each. It does not say who wrote a message; a name inside
-the text is sent as written. Of a long message only the first 1,000 characters are sent. Hidden text is sent as its placeholder, deleted messages are not sent. Only the
+the text is sent as written. Of a long message only the first 1,000 characters are sent. Hidden text is sent as its placeholder, deleted messages are not sent, nor are messages that
+only [an imported file](chat-sources.md#import-older-history) has: they start no run, and no suggestion, also of an
+agent, is about them. Only the
 provider of this project gets them. The tokens appear in the [AI usage](../projects/ai-usage.md) of the
 person who asked, with the tool `specivo-conversations`.
 
@@ -278,7 +282,7 @@ chats are those in all projects of the client.
 |---|---|
 | `new_issues`, `status_changes`, `comments` | What changed in the client's issues |
 | `client_messages`, `staff_messages` | What people wrote. Staff are the members of the project. Messages of bots and deleted messages do not count |
-| `last_message_at` | The time of the latest message in the chats, a bot's too, also when it is older than `days` |
+| `last_message_at` | The time of the latest message in the chats, a bot's too, also when it is older than `days`. Messages that only [an imported file](chat-sources.md#import-older-history) has do not count |
 
 - `silent`: the issues changed, but nobody wrote in the chats you may open. The work went on, so perhaps
   you talked on the phone or somewhere else that Specivo does not record.

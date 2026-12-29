@@ -1,4 +1,4 @@
-"""Running the transcript parser inside a web process without starving it.
+"""Running the parsers of transcripts and of chat exports (:func:`run`) without starving the process.
 
 Parsing is pure Python and memory-hungry: a 5 MiB JSON transcript takes about
 130 MB while it is parsed. The decision for the web process:
@@ -21,7 +21,10 @@ Parsing is pure Python and memory-hungry: a 5 MiB JSON transcript takes about
 - **No Celery job**: preview and import answer with the parse report, the
   file is at most 5 MiB, and the parse takes seconds; a job would add a
   polling protocol for no gain in memory (the worker would parse the same
-  file). Peak memory is bounded by the slot count per process instead.
+  file). Peak memory is bounded by the slot count per process instead. The
+  messages of a chat export are another matter: a job stores them
+  (:mod:`~specivo.conversations.services.history_import`), and reads the file
+  through the same pools, some messages at a time.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ import logging
 import weakref
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
+from typing import Any
 
 from specivo.conversations import transcripts
 from specivo.conversations.transcripts import ParseResult
@@ -67,21 +72,19 @@ def large_slots() -> asyncio.Semaphore:
 
 
 def busy() -> AppError:
-    """503: another large transcript is being parsed by this process."""
+    """503: another large file is being parsed by this process."""
     return AppError(
         code=CODE_BUSY,
-        message=_("Another large transcript is being read; try again in a moment."),
+        message=_("Another large file is being read; try again in a moment."),
         status_code=503,
         headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
     )
 
 
-def _release_when_done(
-    loop: asyncio.AbstractEventLoop, slots: asyncio.Semaphore
-) -> Callable[[Future[ParseResult]], None]:
+def _release_when_done(loop: asyncio.AbstractEventLoop, slots: asyncio.Semaphore) -> Callable[[Future[Any]], None]:
     """A done-callback (run in the worker thread) that frees one slot on *loop*."""
 
-    def release(_future: Future[ParseResult]) -> None:
+    def release(_future: Future[Any]) -> None:
         try:
             loop.call_soon_threadsafe(slots.release)
         except RuntimeError:  # the loop is closed: nobody waits on its slots any more
@@ -92,8 +95,13 @@ def _release_when_done(
 
 async def parse(content: bytes, filename: str | None, fmt: str | None) -> ParseResult:
     """``transcripts.parse`` in a worker thread; large files one at a time (see the module docstring)."""
-    if len(content) <= TRANSCRIPT_LARGE_PARSE_BYTES:
-        return await asyncio.wrap_future(_small_pool.submit(transcripts.parse, content, filename, fmt))
+    return await run(len(content), partial(transcripts.parse, content, filename, fmt))
+
+
+async def run[T](size: int, read: Callable[[], T]) -> T:
+    """*read*, which parses a file of *size* bytes, in the pool for that size; 503 when the large one stays taken."""
+    if size <= TRANSCRIPT_LARGE_PARSE_BYTES:
+        return await asyncio.wrap_future(_small_pool.submit(read))
     slots = large_slots()
     try:
         async with asyncio.timeout(TRANSCRIPT_PARSE_WAIT_SECONDS):
@@ -101,7 +109,7 @@ async def parse(content: bytes, filename: str | None, fmt: str | None) -> ParseR
     except TimeoutError as exc:
         raise busy() from exc
     try:
-        future = _large_pool.submit(transcripts.parse, content, filename, fmt)
+        future = _large_pool.submit(read)
     except BaseException:
         slots.release()
         raise

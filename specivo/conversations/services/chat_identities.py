@@ -4,10 +4,12 @@ Runs once per batch, after its events, with a number of statements that does
 not depend on how many accounts there are:
 
 1. **The accounts** (``conv.identities``) get the names sent last, by the
-   events' own times, so batches may come in any order. A speaker whose name
+   events' own times, so batches may come in any order; an export file only names
+   accounts that have no name yet. A speaker whose name
    changed gets the new one. Names are shown and never decide who somebody is.
 2. **The speakers nobody mapped yet** are mapped (``auto``): to the user of a
-   verified link, else to the external participant the project remembers
+   verified link (not by an export file alone: the user proved whose account it
+   is, not that it wrote what the file says), else to the external participant the project remembers
    (:mod:`~specivo.conversations.services.speaker_memory`), else not at all.
    There is no matching by name: anybody can take a colleague's name and login.
 3. **Members**: an active user with a verified link who wrote a message
@@ -23,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, false, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from specivo.conversations import ports
@@ -53,6 +55,8 @@ async def settle(batch: Batch) -> None:
         policy = policy_for(batch.conversation.kind)
         owner = await policy.owner(batch.session, batch.conversation)
         await policy.announce_speakers(batch.session, owner, batch.actor)
+    if batch.imported:  # what a file says about who wrote must not let anybody into the chat
+        return
     writers = {uid for account, seen in batch.seen.items() if seen.wrote and (uid := known[account].user_id) in alive}
     if writers:
         active = await ports.people().listable_user_ids(batch.session, (), {uid for uid in writers if uid is not None})
@@ -72,12 +76,15 @@ async def _store_accounts(batch: Batch) -> dict[str, _Known]:
                 "display_name": seen.display_name,
                 "username": seen.username,
                 "first_seen_at": seen.first,
-                "last_seen_at": seen.last,
+                # The source has not seen it yet: a name it sends replaces the file's, also with an older message.
+                "last_seen_at": batch.oldest if batch.imported else seen.last,
             }
             for account, seen in sorted(batch.seen.items())
         ]
     )
-    sent, newer = stmt.excluded, stmt.excluded.last_seen_at >= ChatIdentity.last_seen_at
+    sent = stmt.excluded
+    # The accounts are those of every chat of the source: a file somebody brought to one of them renames nobody.
+    newer = false() if batch.imported else sent.last_seen_at >= ChatIdentity.last_seen_at
     names = {
         name: case(
             (newer, func.coalesce(sent[name], getattr(ChatIdentity, name))),
@@ -101,12 +108,12 @@ async def _store_accounts(batch: Batch) -> dict[str, _Known]:
 
 
 async def _update_speakers(batch: Batch, known: dict[str, _Known], alive: set[int]) -> bool:
-    """Rename and map the speakers of the batch's accounts; whether anything changed."""
+    """Rename and map the speakers of the batch's accounts, and mark the bots; whether a name or mapping changed."""
     speakers = [batch.speakers[account] for account in known]
     stale = [
         s.speaker_id
-        for s, account in zip(speakers, known.values(), strict=True)
-        if not s.mapped or account.name not in (None, s.label)
+        for s, account, sent in zip(speakers, known.values(), (batch.seen[name] for name in known), strict=True)
+        if not s.mapped or account.name not in (None, s.label) or (sent.is_bot and not s.is_bot)
     ]
     if not stale:
         return False
@@ -121,6 +128,8 @@ async def _update_speakers(batch: Batch, known: dict[str, _Known], alive: set[in
         )
     )
     renamed = _rename(rows, known)
+    for speaker in rows:  # an export file does not say who is a bot
+        speaker.is_bot = speaker.is_bot or batch.seen[speaker.external_user_id or ""].is_bot
     mapped = await _map(batch, [s for s in rows if s.mapped_by is None], known, alive)
     await batch.session.flush()
     return renamed or mapped
@@ -156,7 +165,7 @@ async def _people_of(
     found: dict[int, PersonKey] = {}
     for speaker in speakers:
         user_id = known[speaker.external_user_id or ""].user_id
-        if user_id is not None and user_id in alive:
+        if user_id is not None and user_id in alive and not batch.imported:
             found[speaker.id] = ("user", user_id)
     rest = [s for s in speakers if known[s.external_user_id or ""].user_id is None]
     remembered = await speaker_memory.recall(batch.session, batch.conversation, rest) if rest else {}

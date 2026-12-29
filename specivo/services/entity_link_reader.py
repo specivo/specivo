@@ -346,5 +346,6 @@ def _describe_edge(
         anchor=raw.anchor,
         excerpt=raw.excerpt,
         quote=raw.quote,
+        imported=raw.imported,
         at=raw.at,
     )

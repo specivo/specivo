@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
 from specivo.models.passage_link import LINK_CREATED_FROM
 from specivo.schemas.issue import IssueCreate
 from specivo.services import chat_links, quote_copies
@@ -133,12 +134,17 @@ def _quote(messages: Messages) -> str:
     """The messages as Markdown block quotes, one after the other, cut to the longest a copy may be."""
     words, cut = conversations.cut_quote("\n\n".join(m.text for m in messages if m.text), COPIED_QUOTE_MAX_CHARS)
     lines = [f"> {escape_markdown(line)}" if line else ">" for line in words.splitlines()]
-    return "\n".join([*lines, *(["> …"] if cut else [])])
+    quote = "\n".join([*lines, *(["> …"] if cut else [])])
+    if quote and any(m.imported for m in messages):  # the copy outlives the mark in the chat
+        note = _("From an imported file; the chat itself has not confirmed all of these words:")
+        return f"{note}\n\n{quote}"
+    return quote
+
+
+def _said(message: conversations.chat_excerpts.ChatMessage) -> conversations.QuotePassage:
+    return conversations.QuotePassage(message.number, None, None, message.text, imported=message.imported)
 
 
 def _as_quote(messages: Messages) -> conversations.ExcerptQuote:
-    parts = [
-        conversations.QuotePart(m.number, None, [conversations.QuotePassage(m.number, None, None, m.text)])
-        for m in messages
-    ]
+    parts = [conversations.QuotePart(m.number, None, [_said(m)]) for m in messages]
     return conversations.ExcerptQuote(parts=parts, truncated=False)
