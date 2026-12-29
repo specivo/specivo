@@ -697,7 +697,7 @@ class TestHourlyLimit:
 class TestQueries:
     """Statements per mirrored issue: fixed whatever the notify list, and little over a plain create."""
 
-    _STATEMENTS = 44
+    _STATEMENTS = 43
     # Over a plain create: the delivery row (lock, the committed start, the lock again, the result: 4),
     # lock_timeout (1), $git and its roles (2), the link (claim, issue id, source ref: 3), the assignee
     # check (1), the notify list as watchers (visibility: 3, insert: 1).
