@@ -41,7 +41,7 @@ that waits:
 
 | Button | What it does |
 |---|---|
-| **Create issue** | Makes an issue from the request. The dialog shows the messages of the request, up to 50. **Copy the message into the issue** copies these and no others. It is off for a chat that only its members may open and in a public project, because more people may read the issue. The dialog says beside the box: "Everyone who can see the new issue will read the copied words." Then the subject is empty too, and you write your own |
+| **Create issue** | Makes an issue from the request. The dialog shows the messages of the request, up to 50. **Copy the message into the issue** copies these and no others. It is off for a chat that only its members may open and in a public project, because more people may read the issue. Then the subject is empty too, and you write your own. The dialog says beside the box: "Everyone who can see the new issue will read the copied words." In a chat with hidden text nothing is copied |
 | **Link issue** | Links the message to an issue there is already. With semantic search on, the nearest issues by meaning are listed first |
 | **Assign** | Says who takes care of it. Only people who may open the chat are listed |
 | **No reply needed** | Takes the request off the list. You can write a reason |
