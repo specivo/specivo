@@ -34,6 +34,8 @@ class ChatMessage(NamedTuple):
     text: str
     #: Known only from an export file somebody imported (``file_messages``).
     imported: bool
+    #: Rises with every change of the words.
+    lock_version: int
 
 
 def _in(chat: Conversation) -> tuple[Any, Any]:
@@ -43,7 +45,7 @@ def _in(chat: Conversation) -> tuple[Any, Any]:
 async def messages_by_number(session: AsyncSession, chat: Conversation, numbers: Collection[int]) -> list[ChatMessage]:
     """The messages *numbers* of the chat, by time."""
     rows = await session.execute(
-        select(Passage.id, Passage.number, Passage.text, only_in_file())
+        select(Passage.id, Passage.number, Passage.text, only_in_file(), Passage.lock_version)
         .where(*_in(chat), Passage.number.in_(numbers))
         .order_by(Passage.occurred_at, Passage.number)
     )
@@ -74,7 +76,7 @@ async def message_range(
     if start.thread_id != end.thread_id or until < place:
         raise ValidationError(_("A range ends on a later message of the same thread"), field="last")
     stmt = (
-        select(Passage.id, Passage.number, Passage.text, only_in_file())
+        select(Passage.id, Passage.number, Passage.text, only_in_file(), Passage.lock_version)
         .where(
             *_in(chat),
             Passage.id >= id_lower_bound(start.occurred_at),

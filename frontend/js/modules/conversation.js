@@ -14,7 +14,10 @@
 
    Saying who a person is (_person.html, htmx) relabels their messages: the answer's sp:chat-speaker event. */
 
-import { apiErrorMessage } from '../lib/api-error';
+import {
+    errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, offerSubjectAnew, reachQuote, readPage, send,
+    setAssignee, showError, takeCopying, takeFrom,
+} from '../lib/chat-forms';
 import { announce, writeClipboard } from '../lib/clipboard';
 import { codeLength, codePointsBefore, subjectFrom } from './transcript-select-rules';
 
@@ -29,12 +32,14 @@ const state = {
     menuButton: null,
     i18n: {},
     busy: false,
-    /** Request ids by message: an issue that failed is tried again on the same request. */
-    requests: new Map(),
 };
 
 function t(key, values = {}) {
-    return String(state.i18n[key] || '').replace(/%\((\w+)\)s/g, (_m, name) => String(values[name] ?? ''));
+    return fillIn(state.i18n[key], values);
+}
+
+function errorOf(result) {
+    return errorText(result, state.i18n);
 }
 
 function say(message, error = false) {
@@ -204,41 +209,17 @@ function onMenuKey(event) {
     items[(steps[event.key] + items.length) % items.length].focus();
 }
 
-// ---------------------------------------------------------------------------
-// Requests
-// ---------------------------------------------------------------------------
-
-async function send(method, url, body) {
-    const options = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
-    if (body !== undefined) {
-        options.headers['Content-Type'] = 'application/json';
-        options.body = JSON.stringify(body);
-    }
-    try {
-        const response = await window.spFetch(url, options);
-        const json = (response.headers.get('content-type') || '').includes('json');
-        return { ok: response.ok, status: response.status, data: json ? await response.json() : null };
-    } catch (_e) {
-        return { ok: false, status: 0, data: null };
-    }
-}
-
-function errorOf(result) {
-    if (result.status === 401) return t('signedOut');
-    return result.data ? apiErrorMessage(result.data, t('failed')) : t('failed');
-}
-
 function api(path) {
     return state.box.getAttribute('data-api') + path;
 }
 
-/** Draw message *number* anew, keeping whether its speaker is named; the focus goes to it. */
-async function redraw(number) {
+/** Draw message *number* anew, keeping whether its speaker is named; the focus goes to it. False when it cannot be
+    read, also when more messages answer it than one request may ask for. */
+async function drawAnew(number) {
     // Those that answer the message quote it, so they are read anew with it.
     const answers = Array.from(state.list.querySelectorAll(`[data-sp-chat-reply-to="${number}"]`),
         (reply) => numberOf(reply.closest(MESSAGE)));
     const numbers = Array.from(new Set([number, ...answers]));
-    if (!document.getElementById(`p${number}`)) return;
     let html = '';
     try {
         const asked = new URLSearchParams({ numbers: numbers.join(',') });
@@ -248,14 +229,17 @@ async function redraw(number) {
             credentials: 'same-origin', headers: { 'HX-Request': 'true' },
         });
         if (response.ok && !response.redirected) html = await response.text();
-    } catch (_e) { /* the page is loaded again below */ }
+    } catch (_e) { /* the caller decides what now */ }
     const page = new DOMParser().parseFromString(html, 'text/html');
-    if (!numbers.every((one) => page.getElementById(`p${one}`))) {
-        window.location.reload(); // also when more messages answer it than one request may ask for
-        return;
-    }
+    if (!numbers.every((one) => page.getElementById(`p${one}`))) return false;
     numbers.forEach((one) => replaceMessage(document.getElementById(`p${one}`), page.getElementById(`p${one}`)));
     document.querySelector(`#p${number} [data-sp-chat-menu-toggle]`).focus({ preventScroll: true });
+    return true;
+}
+
+/** Draw message *number* anew if it is on the page, or else the whole page. */
+async function redraw(number) {
+    if (document.getElementById(`p${number}`) && !await drawAnew(number)) window.location.reload();
 }
 
 /** Put *fresh* in the place of *old*, which keeps whether it starts a turn. */
@@ -287,34 +271,35 @@ async function showCopies(copies) {
 // Actions and their dialogs
 // ---------------------------------------------------------------------------
 
-/** Add the element *id* to what describes *field*, or take it away. */
-function describe(field, id, add) {
-    const ids = (field.getAttribute('aria-describedby') || '').split(' ').filter((one) => one && one !== id);
-    if (add) ids.push(id);
-    if (ids.length) field.setAttribute('aria-describedby', ids.join(' '));
-    else field.removeAttribute('aria-describedby');
+/** Put into *dialog* whether an issue copies the words, as the chat is now, with *take*; false when that cannot be
+    read. */
+async function readCopying(dialog, take) {
+    const page = await readPage(state.box.getAttribute('data-issue-copying'));
+    if (!page || !page.querySelector('[data-sp-issue-copying]')) return false;
+    take(page, dialog);
+    return true;
 }
 
-function showError(dialog, message, field = null) {
-    const out = dialog.querySelector('[data-sp-chat-error]');
-    dialog.querySelectorAll('[aria-invalid="true"]').forEach((el) => {
-        el.removeAttribute('aria-invalid');
-        describe(el, out.id, false);
-    });
-    out.textContent = message || '';
-    out.hidden = !message;
-    if (!field) return;
-    field.setAttribute('aria-invalid', 'true');
-    describe(field, out.id, true);
-    field.focus();
+/** Show in *dialog* what message *item* says on the page, and remember which version of it that is. */
+function quoteMessage(dialog, item) {
+    dialog.spVersion = Number(item.getAttribute('data-lock'));
+    const quote = dialog.querySelector('[data-sp-chat-quote]');
+    if (quote) quote.textContent = textOf(item);
+    dialog.querySelector('[data-sp-chat-quote-file]').hidden = !item.hasAttribute('data-from-file');
 }
 
-function setAssignee(dialog, user) {
-    const box = dialog.querySelector('[data-sp-chat-assignee]');
-    if (!box) return;
-    box.querySelector('input[name="assigned_to_id"]').value = user ? user.value : '';
-    box.querySelector('[data-sp-chat-assignee-name]').textContent = user ? user.label : '';
-    box.querySelector('[data-sp-chat-assignee-chosen]').hidden = !user;
+/** The message in the "Create issue" *dialog* as it is now, there and on the page, and what was typed is kept;
+    false when it is the same, or gone, or cannot be read (loading the page again would lose what was typed). */
+async function quoteAnew(dialog) {
+    if (!await drawAnew(dialog.spMessage)) return false;
+    const item = document.getElementById(`p${dialog.spMessage}`);
+    dialog.spOpener = item.querySelector('[data-sp-chat-menu-toggle]');
+    if (item.hasAttribute('data-deleted') || Number(item.getAttribute('data-lock')) === dialog.spVersion) return false;
+    if (!await readCopying(dialog, takeCopying)) return false;
+    quoteMessage(dialog, item);
+    offerSubjectAnew(dialog, subjectFrom(textOf(item)));
+    reachQuote(dialog);
+    return true;
 }
 
 function openDialog(kind, item, opener) {
@@ -323,28 +308,32 @@ function openDialog(kind, item, opener) {
     dialog.querySelector('form').reset();
     dialog.spMessage = numberOf(item);
     dialog.querySelectorAll('[data-sp-chat-number]').forEach((el) => { el.textContent = `#${numberOf(item)}`; });
-    const quote = dialog.querySelector('[data-sp-chat-quote]');
-    if (quote) quote.textContent = words;
-    dialog.querySelector('[data-sp-chat-quote-file]').hidden = !item.hasAttribute('data-from-file');
+    quoteMessage(dialog, item);
     if (kind === 'redact') dialog.querySelector('textarea').value = words;
     if (kind === 'issue') {
-        const copying = dialog.querySelector('[name="copy_quote"]');
-        dialog.querySelector('[name="subject"]').value = copying.disabled ? '' : subjectFrom(words);
+        offerSubject(dialog, subjectFrom(words));
         setAssignee(dialog, null);
     }
     showError(dialog, '');
     dialog.showModal();
+    reachQuote(dialog);
     dialog.spOpener = opener;
     const first = dialog.querySelector('form input:not([type="hidden"]), form select, form textarea');
     if (first) first.focus();
 }
 
-/** The request of message *number*: the open one it has, or a new one. */
-async function requestOf(number) {
-    if (state.requests.has(number)) return { ok: true, id: state.requests.get(number) };
-    const result = await send('POST', api(`passages/${number}/request/`));
-    if (result.ok) state.requests.set(number, result.data.id);
+/** The request of message *number*: the open one it has, so also after an issue that failed, or a new one. With
+    *version* only while the message is at it, so that a refused issue leaves no new request behind. */
+async function requestOf(number, version) {
+    const result = await send('POST', api(`passages/${number}/request/`), version === undefined ? undefined : { lock_version: version });
     return { ...result, id: result.ok ? result.data.id : 0 };
+}
+
+/** Why there is no issue; when the words changed, the open *dialog* shows the new ones. */
+async function issueRefused(dialog, result) {
+    const anew = result.status === 409 && dialog.open && await quoteAnew(dialog);
+    // Closed while the new words were read: nobody sees them there, so the server's words say it.
+    return { error: anew && dialog.open ? t('reworded') : errorOf(result) };
 }
 
 const SUBMIT = {
@@ -355,22 +344,16 @@ const SUBMIT = {
         const result = await send('POST', api(`passages/${number}/links/`), { target });
         return result.ok ? { said: t('linked', { ref: result.data.target_ref }) } : { error: errorOf(result), field };
     },
-    async issue(form, number) {
-        const field = form.elements.namedItem('subject');
-        const subject = field.value.trim();
-        if (!subject) return { error: t('needText'), field };
-        const request = await requestOf(number);
-        if (!request.ok) return { error: errorOf(request) };
-        const body = {
-            subject,
-            tracker_id: Number(form.elements.namedItem('tracker_id').value),
-            copy_quote: form.elements.namedItem('copy_quote').checked,
-        };
-        const assignee = form.elements.namedItem('assigned_to_id').value;
-        if (assignee) body.assigned_to_id = Number(assignee);
+    async issue(form, number, dialog) {
+        const version = dialog.spVersion;
+        const asked = issueBody(form, state.i18n); // all of it now: the form is another message's once this one is closed
+        if (asked.error) return asked;
+        const request = await requestOf(number, version);
+        if (!request.ok) return issueRefused(dialog, request);
+        // The request can hold more messages than the one that was shown.
+        const body = { ...asked.body, numbers: [number], versions: [version] };
         const result = await send('POST', `${state.box.getAttribute('data-requests')}${request.id}/issue/`, body);
-        if (!result.ok) return { error: errorOf(result) };
-        state.requests.delete(number);
+        if (!result.ok) return issueRefused(dialog, result);
         return { said: t('issueCreated', { ref: result.data.issue_ref }) };
     },
     async redact(form, number) {
@@ -394,17 +377,20 @@ const SUBMIT = {
 async function submitDialog(dialog) {
     if (state.busy) return;
     state.busy = true;
+    const number = dialog.spMessage;
     const submit = dialog.querySelector('[type="submit"]');
     submit.setAttribute('aria-disabled', 'true');
     try {
-        const done = await SUBMIT[dialog.getAttribute('data-sp-chat-dialog')](dialog.querySelector('form'), dialog.spMessage);
+        const done = await SUBMIT[dialog.getAttribute('data-sp-chat-dialog')](dialog.querySelector('form'), number, dialog);
         if (done.error) {
-            showError(dialog, done.error, done.field);
+            if (dialog.open) showError(dialog, done.error, done.field);
+            else say(done.error, true); // closed meanwhile: nobody would read it there
             return;
         }
         dialog.spOpener = null; // its message is drawn anew and takes the focus
         dialog.close();
-        await redraw(dialog.spMessage);
+        await redraw(number);
+        document.dispatchEvent(new CustomEvent('sp:request-changed', { detail: {} }));
         await showCopies(done.copies);
         say(done.said);
     } finally {
@@ -422,7 +408,19 @@ async function act(kind, item) {
         say(t(copied ? 'copied' : 'copyFailed'), !copied);
     } else if (kind === 'request') {
         const result = await requestOf(numberOf(item));
+        if (result.ok) document.dispatchEvent(new CustomEvent('sp:request-changed', { detail: {} }));
         say(result.ok ? t('marked') : errorOf(result), !result.ok);
+    } else if (state.busy) {
+        say(t('sending'), true); // its answer belongs to the dialog that was closed
+    } else if (kind === 'issue') {
+        state.busy = true;
+        button.setAttribute('aria-busy', 'true');
+        const read = await readCopying(state.box.querySelector('[data-sp-chat-dialog="issue"]'),
+            (page, dialog) => takeFrom(page, dialog, '[data-sp-issue-copying]'));
+        state.busy = false;
+        button.removeAttribute('aria-busy');
+        if (read) openDialog(kind, item, button);
+        else say(t('failed'), true);
     } else {
         openDialog(kind, item, button);
     }
@@ -442,18 +440,21 @@ function initMenu() {
     state.menu.addEventListener('keydown', onMenuKey);
 }
 
+/** A request was linked to an issue by its mark, not by the menu: its message shows that. */
+function initLinkedRequests() {
+    document.addEventListener('sp:request-changed', (event) => {
+        if (event.detail.message) redraw(event.detail.message);
+    });
+}
+
 function initDialogs() {
     state.box.querySelectorAll('[data-sp-chat-dialog]').forEach((dialog) => {
         dialog.querySelector('form').addEventListener('submit', (event) => {
             event.preventDefault();
             submitDialog(dialog);
         });
-        dialog.addEventListener('sp-chat-assignee-pick', (event) => setAssignee(dialog, event.detail));
-        const clear = dialog.querySelector('[data-sp-chat-assignee-clear]');
-        if (clear) clear.addEventListener('click', () => {
-            setAssignee(dialog, null);
-            document.getElementById('sp-chat-issue-assignee').focus();
-        });
+        initAssignee(dialog);
+        initSubject(dialog);
     });
     const text = document.getElementById('sp-chat-redact-text');
     if (!text) return;
@@ -574,4 +575,5 @@ export function initConversation() {
     initHash();
     initMenu();
     initDialogs();
+    initLinkedRequests();
 }

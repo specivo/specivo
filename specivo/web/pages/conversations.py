@@ -51,7 +51,7 @@ from specivo.web.conversation_form import (
     settings_update,
     text_of,
 )
-from specivo.web.conversation_pages_base import chat_rights, nav, render
+from specivo.web.conversation_pages_base import SearchWords, chat_rights, nav, render
 from specivo.web.conversation_view import source_label
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.history_import_view import import_problem
@@ -84,12 +84,12 @@ _revisions = conversations.RevisionReader()
 
 
 def _list_filters(
-    q: str = Query("", max_length=200),
+    q: SearchWords = "",
     status: str = Query("", max_length=12),
     client: str = Query("", max_length=12),
 ) -> conversations.ConversationFilters:
     return conversations.ConversationFilters(
-        q=q.strip() or None,
+        q=q or None,
         status=status if status in STATUSES else None,
         client_id=(posted_id(client) or 0) if client.strip() else None,
     )
@@ -127,7 +127,7 @@ async def conversation_list(
     """The project's chats the reader may open, latest activity first."""
     await find_project(db, project.key, user, request=request)
     rows, total = await chat_pages.list_rows(db, project, user, filters, paging.offset, paging.limit)
-    rights = await chat_rights(db, request, user, project)
+    rights = await chat_rights(db, user, project)
     query = _list_query(filters)
     return render(
         request,
@@ -160,9 +160,9 @@ def _messages_ask(
     after: int | None = Query(None, ge=1, le=MAX_DB_INT),
     at: int | None = Query(None, ge=1, le=MAX_DB_INT),
     thread: int | None = Query(None, ge=1, le=_MAX_BIGINT),
-    q: str = Query("", max_length=200),
+    q: SearchWords = "",
 ) -> MessagesAsk:
-    return MessagesAsk(before=before, after=after, at=at, thread=thread, q=" ".join(q.split()))
+    return MessagesAsk(before=before, after=after, at=at, thread=thread, q=q)
 
 
 async def _history(page: OpenChat, message: int | None, paging: Paging) -> dict[str, Any]:
@@ -213,10 +213,13 @@ async def _tab(page: OpenChat, tab: str, ask: MessagesAsk, message: int | None, 
         return {}
     rights = await page.rights()
     copies = await chat_quote_copies.copies_of_hidden(page.db, page.chat, page.user) if rights.manage else None
+    messages = await page.messages(ask)
     return {
-        **await page.messages(ask),
+        **messages,
         **await page.people(0, chat_pages.PEOPLE_PANEL),
         **await page.issue_choices(rights),
+        **await page.waiting(rights, [row.message.number for row in messages["rows"]]),
+        **await page.suggested(rights),
         "quote_copies": copies,
     }
 

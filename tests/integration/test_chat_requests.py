@@ -412,7 +412,7 @@ async def test_links_made_before_a_message_is_marked_or_reopened_count(
 ) -> None:
     issue = await add_issue(db_session, world, "gate")
     request = await one_request(client, world, source, "First", "Second")
-    assert (await act(client, world, "author", request, "dismiss")).status_code == 200
+    request = (await act(client, world, "author", request, "dismiss")).json()
     await link_to(client, db_session, world, source, 2, issue.display_key)
     assert (await listed(client, world))[0]["status"] == "dismissed"
     reopened = (await act(client, world, "author", request, "reopen")).json()

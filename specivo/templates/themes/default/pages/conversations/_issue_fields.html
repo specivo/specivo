@@ -1,0 +1,19 @@
+{# The fields of "Create issue" about words of a chat: the dialog of a message and that of a request.
+   `field_id` starts the ids, `testid` the test ids. #}
+<div class="form-group">
+  <label class="form-label" for="{{ field_id }}-tracker">{% trans %}Tracker{% endtrans %}</label>
+  <select id="{{ field_id }}-tracker" name="tracker_id" class="form-input" data-testid="{{ testid }}-tracker">
+    {% for t in trackers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+  </select>
+</div>
+<div class="form-group">
+  <label class="form-label" for="{{ field_id }}-subject">{% trans %}Subject{% endtrans %}</label>
+  <input type="text" id="{{ field_id }}-subject" name="subject" class="form-input" maxlength="255" required data-testid="{{ testid }}-subject">
+  {{ field_error(field_id ~ "-subject") }}
+</div>
+<div class="form-group" data-sp-chat-assignee>
+  <label class="form-label" for="{{ field_id }}-assignee">{% trans %}Assignee (optional){% endtrans %}</label>
+  {{ chosen_person(field_id ~ "-assignee", _("the assignee"), testid ~ "-assignee") }}
+  {{ pick_combobox(field_id ~ "-assignee", _("Members"), _("Search members"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", "sp-chat-assignee-pick", testid=testid ~ "-assignee", described_by=field_id ~ "-assignee-current") }}
+</div>
+{% include "pages/conversations/_issue_copying.html" %}

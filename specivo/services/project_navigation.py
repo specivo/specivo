@@ -16,13 +16,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from specivo.services.permission_service import Permission, projects_granting
+from sqlalchemy import select
+
+from specivo.models.project import EnabledModule
+from specivo.services.api_key_scope import acts_as_admin, project_in_scope
+from specivo.services.enabled_module_cache import projects_with_module
+from specivo.services.permission_service import Permission, projects_granting, user_memberships
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.project import Project
     from specivo.models.user import User
+
+
+_CHATS = "conversations"
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +44,32 @@ class ProjectNavigation:
     project_id: int
     meetings: bool
     conversations: bool = False
+
+
+async def links_to_own_requests(session: AsyncSession, user: User) -> bool:
+    """Whether the sidebar of every page links "My client requests": *user* may see chats in some project.
+
+    The module is on in a project whose role grants ``view_conversations``, or in any project for an
+    administrator. It says nothing about the chats there: one that hides from *user*, or none at all, makes no
+    difference. The answer comes from the memberships and modules every page has read; only an administrator
+    who is in no such project costs a query. A public project whose non-members may see chats does not put
+    the entry there; the page opens all the same.
+    """
+    if user.is_anonymous:
+        return False
+    admin = acts_as_admin(user)
+    held = await user_memberships(session, user)
+    granting = {
+        project_id
+        for project_id, roles in held.items()
+        if project_in_scope(project_id) and (admin or any(role.grants(Permission.VIEW_CONVERSATIONS) for role in roles))
+    }
+    if await projects_with_module(session, granting, _CHATS):
+        return True
+    if not admin:
+        return False
+    anywhere = select(EnabledModule.project_id).where(EnabledModule.name == _CHATS).limit(1)
+    return await session.scalar(anywhere) is not None
 
 
 async def project_navigation(session: AsyncSession, user: User, project: Project) -> ProjectNavigation:

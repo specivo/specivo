@@ -37,6 +37,7 @@ from tests.integration.mcp_meeting_world import content_lines, use_test_session 
 from tests.integration.meeting_world import World, call, forget_audit_throttle
 from tests.integration.request_world import (
     act,
+    as_now,
     build_request_world,
     client_says,
     listed,
@@ -136,7 +137,7 @@ async def test_an_imported_message_can_be_marked_by_hand(
     assert resp.status_code == 200, resp.text
     [request] = await listed(client, world)
     assert (await act(client, world, "author", request, "dismiss")).status_code == 200
-    assert (await act(client, world, "author", request, "reopen")).status_code == 200
+    assert (await act(client, world, "author", await as_now(client, world, request), "reopen")).status_code == 200
     # A deletion next to it recalculates; the marked one stays, and the chat's own reply answers it.
     await bot_sends(client, world, source, client_says("4", 4))
     await bot_sends(client, world, source, {"type": "delete", "external_id": "4"})

@@ -1,0 +1,88 @@
+{# Report "Requests": how the requests of clients are handled, by client and by assignee
+   (`report`: schemas.conversation_report.ConversationRequestReport; None when the period is refused). #}
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "pages/conversations/_macros.html" import sections with context %}
+{% block title %}{% trans %}Request report{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% macro number(value) %}<td class="sp-aiu-num">{% if value %}{{ value }}{% else %}<span class="sp-text-muted">0</span>{% endif %}</td>{% endmacro %}
+{% macro time_cell(value) %}<td class="sp-aiu-num">{% if value is not none %}{{ hours(value) }}{% else %}<span class="sp-text-muted"><span aria-hidden="true">–</span><span class="sp-visually-hidden">{% trans %}None{% endtrans %}</span></span>{% endif %}</td>{% endmacro %}
+{% macro cells(row) %}{{ number(row.open) }}{{ number(row.overdue) }}{{ time_cell(row.oldest_open_hours) }}{{ number(row.answered) }}{{ number(row.linked) }}{{ number(row.dismissed) }}{{ time_cell(row.median_answer_hours) }}{% endmacro %}
+
+{% macro report_table(title, id, first, rows, param, total=none) %}
+<section class="sp-report-section">
+  <h2 class="sp-chat-section-title" id="{{ id }}">{{ title }}</h2>
+  <div class="sp-table-scroll sp-report-scroll" role="region" aria-labelledby="{{ id }}" tabindex="0">
+    <table class="sp-table sp-report-table" aria-labelledby="{{ id }}" data-testid="{{ id }}">
+      <thead>
+        <tr>
+          <th rowspan="2" scope="col" class="sp-report-corner">{{ first }}</th>
+          <th colspan="3" scope="colgroup">{% trans %}Now{% endtrans %}</th>
+          <th colspan="4" scope="colgroup">{% trans %}Begun in the period{% endtrans %}</th>
+        </tr>
+        <tr>
+          <th scope="col" class="sp-aiu-num">{% trans %}Open{% endtrans %}</th>
+          <th scope="col" class="sp-aiu-num">{% trans %}Overdue{% endtrans %}</th>
+          <th scope="col" class="sp-aiu-num">{% trans %}Oldest waits{% endtrans %}</th>
+          <th scope="col" class="sp-aiu-num">{% trans %}Answered{% endtrans %}</th>
+          <th scope="col" class="sp-aiu-num">{% trans %}Issue linked{% endtrans %}</th>
+          <th scope="col" class="sp-aiu-num">{% trans %}No reply needed{% endtrans %}</th>
+          <th scope="col" class="sp-aiu-num">{% trans %}Median time to reply{% endtrans %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        {% set who = row[param] %}
+        <tr>
+          <th scope="row">{% if who and who.id is none %}{{ who.name }}{% elif who %}<a href="{{ inbox_url | prefixed }}?{{ param }}={{ who.id }}">{{ who.name }}</a>{% elif param == "client" %}{% trans %}No client{% endtrans %}{% else %}{% trans %}Nobody assigned{% endtrans %}{% endif %}</th>
+          {{ cells(row) }}
+        </tr>
+        {% endfor %}
+        {% if total %}<tr class="sp-report-total"><th scope="row">{% trans %}All{% endtrans %}</th>{{ cells(total) }}</tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endmacro %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Chats"), "url": base ~ "/projects/" ~ project.key ~ "/conversations/"},
+  {"label": _("Request report")}
+]) }}
+<div class="page-header"><div>
+  <h1>{% trans %}Request report{% endtrans %}</h1>
+  <p class="sp-meeting-lead">{% trans %}How fast clients get a reply. It counts only the chats you may open; times are working hours of the project.{% endtrans %}</p>
+</div></div>
+{{ sections("request-report") }}
+
+<form method="get" action="{{ report_url | prefixed }}" class="sp-form-row sp-meeting-filters" data-testid="report-period">
+  {% for name, label in [("from", _("From")), ("to", _("To"))] %}
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-report-{{ name }}">{{ label }}</label>
+    <input type="date" id="sp-report-{{ name }}" name="{{ name }}" class="filter-input" value="{{ period[name] }}"{% if error and error_field == name %} aria-invalid="true" aria-describedby="sp-report-error"{% endif %} data-testid="report-{{ name }}">
+  </div>
+  {% endfor %}
+  <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Show{% endtrans %}</button>
+</form>
+{% if error %}<p class="form-error" id="sp-report-error" role="alert" data-testid="report-error">{{ error }}</p>{% endif %}
+
+{% if report %}
+{% if not report.clients %}
+<p class="sp-meeting-none" data-testid="report-empty">{% trans %}No client request was open or began in this period.{% endtrans %}</p>
+{% else %}
+{{ report_table(_("By client"), "report-clients", _("Client"), report.clients, "client", report.total) }}
+{% if chart %}
+<div class="card sp-aiu-chart-card">
+  <h2 class="sp-aiu-chart-title">{% trans %}How requests of the period ended{% endtrans %}</h2>
+  <div class="sp-spend-chart" role="img" aria-label="{{ _('Requests of the period by client: answered, issue linked, no reply needed. The table above holds the numbers.') }}" data-sp-spend-chart='{{ chart | tojson }}' data-testid="report-chart"></div>
+</div>
+{% endif %}
+{{ report_table(_("By assignee"), "report-assignees", _("Assignee"), report.assignees, "assignee") }}
+<p class="form-hint">{% trans zone=report.timezone %}Days are counted in %(zone)s, the time zone of the project's working hours.{% endtrans %}</p>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block chart_js %}{% if chart %}<script src="{{ base }}/static/dist/js/{{ versioned['spend-chart.min.js'] }}" defer></script>{% endif %}{% endblock %}

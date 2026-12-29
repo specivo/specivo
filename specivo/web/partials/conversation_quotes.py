@@ -1,12 +1,12 @@
-"""htmx partial: the Meetings block of an issue or a wiki page, the quotes of the meetings linked to it.
+"""htmx partial: the Conversations block of an issue or a wiki page, the quotes of the meetings and chats linked to it.
 
-``GET /partials/issues/{ref}/meeting-quotes/`` and
-``GET /partials/projects/{key}/wiki/{slug}/meeting-quotes/`` answer the
+``GET /partials/issues/{ref}/conversation-quotes/`` and
+``GET /partials/projects/{key}/wiki/{slug}/conversation-quotes/`` answer the
 block, loaded by the page after it is shown. The quotes are read as the REST
-quote routes read them (``passage_link_reads.quotes_for``): only of meetings
-the reader may open, the meeting's rule in the same SQL statement. When the
+quote routes read them (``conversation_quotes.quotes_for_item``): only of
+conversations the reader may open. When the
 reader has none, the answer is empty, so the placeholder is swapped for
-nothing and the page holds no Meetings block at all: no heading, no count,
+nothing and the page holds no Conversations block at all: no heading, no count,
 no "restricted" hint. An item the reader may not see, an anonymous visitor
 and a signed-out reader get the same empty answer. ``page`` past the first
 answers the next quotes only (the block's "Show more quotes").
@@ -22,11 +22,11 @@ from fastapi.responses import HTMLResponse, Response
 
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
-from specivo.services import passage_link_reads
+from specivo.services import conversation_quotes
 from specivo.services.entity_link_types import wiki_ref
 from specivo.services.meeting_link_service import resolve_target
+from specivo.web.conversation_quote_view import QUOTE_FULL_CHARS, quote_views
 from specivo.web.deps import get_current_user_optional, get_templates
-from specivo.web.meeting_citation_view import QUOTE_FULL_CHARS, quote_views
 from specivo.web.pagination import Paging, fixed_page_params
 
 if TYPE_CHECKING:
@@ -55,22 +55,22 @@ async def _block(request: Request, db: AsyncSession, ref: str, paging: Paging, p
         item = await resolve_target(db, reader, ref)
     except NotFoundError, PermissionDeniedError, ValidationError:
         return _nothing()
-    quotes, total = await passage_link_reads.quotes_for(
+    quotes, total = await conversation_quotes.quotes_for_item(
         db, item, reader, offset=paging.offset, limit=paging.limit, max_chars=QUOTE_FULL_CHARS
     )
     if not quotes:
         return _nothing()
-    # quotes_for reads PAGE links and may drop one whose words are gone: the next page starts after all PAGE.
+    # The service reads PAGE links and may drop one whose words are gone: the next page starts after all PAGE.
     more = paging.offset + paging.limit < total
     response = get_templates().TemplateResponse(
         request,
-        "pages/meetings/_quotes_block.html",
+        "pages/conversations/_quotes_block.html",
         context={
             "views": quote_views(quotes),
             "total": total,
             "offset": paging.offset,
             "next_url": paging.href(path, page=paging.page + 1) if more else "",
-            "block_id": "sp-meeting-quotes",
+            "block_id": "sp-conversation-quotes",
             "user": reader,
         },
     )
@@ -78,22 +78,22 @@ async def _block(request: Request, db: AsyncSession, ref: str, paging: Paging, p
     return response
 
 
-@router.get("/issues/{issue_ref}/meeting-quotes/", response_class=HTMLResponse)
-async def issue_meeting_quotes(
+@router.get("/issues/{issue_ref}/conversation-quotes/", response_class=HTMLResponse)
+async def issue_conversation_quotes(
     issue_ref: str, request: Request, db: AsyncSession = DB_SESSION, paging: Paging = Depends(_PAGING)
 ) -> Response:
-    """The Meetings block of an issue; empty when the reader has no quote to see."""
-    return await _block(request, db, issue_ref, paging, f"/partials/issues/{quote(issue_ref)}/meeting-quotes/")
+    """The Conversations block of an issue; empty when the reader has no quote to see."""
+    return await _block(request, db, issue_ref, paging, f"/partials/issues/{quote(issue_ref)}/conversation-quotes/")
 
 
-@router.get("/projects/{project_key}/wiki/{slug}/meeting-quotes/", response_class=HTMLResponse)
-async def page_meeting_quotes(
+@router.get("/projects/{project_key}/wiki/{slug}/conversation-quotes/", response_class=HTMLResponse)
+async def page_conversation_quotes(
     project_key: str,
     slug: str,
     request: Request,
     db: AsyncSession = DB_SESSION,
     paging: Paging = Depends(_PAGING),
 ) -> Response:
-    """The Meetings block of a wiki page; empty when the reader has no quote to see."""
-    path = f"/partials/projects/{quote(project_key)}/wiki/{quote(slug)}/meeting-quotes/"
+    """The Conversations block of a wiki page; empty when the reader has no quote to see."""
+    path = f"/partials/projects/{quote(project_key)}/wiki/{quote(slug)}/conversation-quotes/"
     return await _block(request, db, wiki_ref(project_key.upper(), slug), paging, path)

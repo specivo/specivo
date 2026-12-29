@@ -1,0 +1,6 @@
+{# What a chat's page shows of its requests, read anew after a change (chat-requests.js puts each part in place). #}
+<div data-sp-markers>
+  {% for number, view in waiting.items() %}<div data-for="{{ number }}">{% include "pages/conversations/_request_marker.html" %}</div>{% endfor %}
+</div>
+<div data-sp-chat-suggestions>{% include "pages/conversations/_suggestions.html" %}</div>
+<div data-sp-chat-ask>{% include "pages/conversations/_suggest_ask.html" %}</div>

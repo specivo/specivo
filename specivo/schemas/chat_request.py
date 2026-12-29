@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from specivo.conversations.api import EXCERPT_MAX_PARTS
 from specivo.conversations.schemas.conversation import MessageRedactOut
 from specivo.conversations.schemas.request import RequestOut, SuggestionOut
 from specivo.schemas.passage_link import LinkType, QuoteCopiesOut, TargetType
@@ -23,6 +24,15 @@ class ChatLinkCreate(BaseModel):
     last: int | None = Field(
         default=None, gt=0, le=_MAX_INT, description="The last message of a range, by time, in the same thread"
     )
+
+
+class RequestLinkCreate(BaseModel):
+    """``POST .../conversation-requests/{id}/link/``: link the request's first message to an issue."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target: str = Field(min_length=1, max_length=300, description="ACME-12")
+    lock_version: int
 
 
 class ChatLinkOut(BaseModel):
@@ -46,6 +56,12 @@ class RequestIssueCreate(BaseModel):
     client's messages into the description, where every reader of the issue
     sees them; it defaults to true only for a chat open to its project and an
     issue in that same project when that is not public.
+
+    Only messages the caller has read are copied: ``numbers`` names them, and
+    the issue is linked to them. A request of one message needs no ``numbers``;
+    copying from one of several does (422). A client may also edit a message
+    meanwhile: with ``versions`` the issue is made only while every message
+    still reads as it did.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -57,6 +73,24 @@ class RequestIssueCreate(BaseModel):
     assigned_to_id: int | None = Field(default=None, gt=0, le=_MAX_INT)
     priority_id: int | None = Field(default=None, gt=0, le=_MAX_INT)
     copy_quote: bool | None = None
+    numbers: list[Annotated[int, Field(gt=0, le=_MAX_INT)]] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=EXCERPT_MAX_PARTS,
+        description="The messages of the request the issue is made from; the first ones of it when left out",
+    )
+    versions: list[int] | None = Field(
+        default=None,
+        description=(
+            "The lock_version of each message in numbers, in the same order, as you read it: 409 when one was edited, "
+            "hidden or deleted since. Without it the messages are copied as they read when the issue is made, even "
+            "when that is not what you read"
+        ),
+    )
+    lock_version: int | None = Field(
+        default=None,
+        description="409 when the request has changed since, as when it got another message (an edit does not count)",
+    )
 
     @field_validator("subject")
     @classmethod
@@ -64,6 +98,12 @@ class RequestIssueCreate(BaseModel):
         if not value.strip():
             raise ValueError("subject must not be empty or whitespace only")
         return value.strip()
+
+    @model_validator(mode="after")
+    def _one_version_each(self) -> Self:
+        if self.versions is not None and len(self.versions) != len(self.numbers or ()):
+            raise ValueError("versions needs one entry for each entry of numbers")
+        return self
 
 
 class RequestIssueOut(BaseModel):

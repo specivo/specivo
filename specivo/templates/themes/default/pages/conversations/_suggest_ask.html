@@ -1,0 +1,9 @@
+{# Below the messages of a chat: ask for suggestions about its requests, or how an agent makes some (`suggestions`). #}
+{% if suggestions and suggestions.can_ask %}
+<div class="sp-request-ask"><button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-suggest-run data-testid="suggest-run">{% trans %}Suggest requests with AI{% endtrans %}</button></div>
+{% elif suggestions %}
+<details class="sp-request-ask sp-request-explain" data-testid="suggest-explain">
+  <summary>{% trans %}Suggest requests with AI{% endtrans %}</summary>
+  <p>{% trans %}This project has no AI provider. An agent connected over MCP can read the chat instead and suggest which messages are requests; its suggestions wait here for you.{% endtrans %}</p>
+</details>
+{% endif %}

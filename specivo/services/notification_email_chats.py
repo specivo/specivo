@@ -123,7 +123,7 @@ async def _of_user(
             project_name=project.name,
             chat_ref=ref,
             chat_title=chat.title or ref,
-            url=absolute_url(chat_url(project.key, chat.number)),
+            url=absolute_url(chat_url(project.key, chat.number, counts.first)),
             counts=counts,
         )
     return out

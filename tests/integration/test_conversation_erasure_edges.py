@@ -192,7 +192,15 @@ async def test_what_repeats_the_issue_and_what_only_looks_like_it(
     request = await one_request(client, world, source, said, "New")
     title = f"{said[:40]}…"
     made = await act(
-        client, world, "author", request, "issue", subject=title, tracker_id=world.tracker_id, copy_quote=True
+        client,
+        world,
+        "author",
+        request,
+        "issue",
+        subject=title,
+        tracker_id=world.tracker_id,
+        copy_quote=True,
+        numbers=[1, 2],
     )
     assert made.status_code == 201, made.text
     issue_id = made.json()["issue_id"]
@@ -241,7 +249,15 @@ async def test_an_issue_that_may_still_repeat_the_words_is_to_be_checked(
     request = await one_request(client, world, source, said, "Please tell nobody about any of it")
     made = [
         await act(
-            client, world, "author", request, "issue", subject="Keys", tracker_id=world.tracker_id, copy_quote=True
+            client,
+            world,
+            "author",
+            request,
+            "issue",
+            subject="Keys",
+            tracker_id=world.tracker_id,
+            copy_quote=True,
+            numbers=[1, 2],
         )
     ]
     issue_id = made[0].json()["issue_id"]

@@ -758,6 +758,7 @@ EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/projects/{}/conversation-requests/{}/dismiss/"): REQUEST_REASON,
     ("POST", "/api/v1/projects/{}/conversation-requests/{}/reopen/"): REQUEST_REASON,
     ("POST", "/api/v1/projects/{}/conversation-requests/{}/issue/"): REQUEST_REASON,
+    ("POST", "/api/v1/projects/{}/conversation-requests/{}/link/"): REQUEST_REASON,
     ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/"): SUGGESTION_REASON,
     ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/run/"): SUGGESTION_REASON,
     ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/{}/accept/"): SUGGESTION_REASON,

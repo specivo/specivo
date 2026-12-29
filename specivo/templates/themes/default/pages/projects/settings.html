@@ -31,6 +31,7 @@
     <button type="button" class="filter-tab" :class="{ active: tab === 'webhooks' }" aria-pressed="false" :aria-pressed="tab === 'webhooks' ? 'true' : 'false'" @click="tab = 'webhooks'">{% trans %}Webhooks{% endtrans %}</button>
     <button type="button" class="filter-tab" :class="{ active: tab === 'repositories' }" aria-pressed="false" :aria-pressed="tab === 'repositories' ? 'true' : 'false'" @click="tab = 'repositories'">{% trans %}Repositories{% endtrans %}</button>
     {% if speech_settings %}<button type="button" class="filter-tab" :class="{ active: tab === 'meetings' }" aria-pressed="false" :aria-pressed="tab === 'meetings' ? 'true' : 'false'" @click="tab = 'meetings'" data-testid="settings-tab-meetings">{% trans %}Meetings{% endtrans %}</button>{% endif %}
+    {% if request_settings %}<button type="button" class="filter-tab" :class="{ active: tab === 'requests' }" aria-pressed="false" :aria-pressed="tab === 'requests' ? 'true' : 'false'" @click="tab = 'requests'" data-testid="settings-tab-requests">{% trans %}Client requests{% endtrans %}</button>{% endif %}
   </div>
 
   <!-- General tab -->
@@ -1817,6 +1818,7 @@
 
   <!-- Meetings tab: the speech service -->
   {% if speech_settings %}{% include "pages/projects/_speech_settings.html" %}{% endif %}
+  {% if request_settings %}{% include "pages/projects/_request_settings.html" %}{% endif %}
 
   <!-- Search tab -->
 

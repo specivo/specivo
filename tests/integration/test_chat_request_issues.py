@@ -95,7 +95,7 @@ async def test_the_words_are_copied_when_asked_for(
     client: AsyncClient, world: World, db_session: AsyncSession, source: dict
 ) -> None:
     request = await one_request(client, world, source, FIRST, SECOND)
-    made = await act(client, world, "author", request, "issue", **_new(world, copy_quote=True))
+    made = await act(client, world, "author", request, "issue", **_new(world, copy_quote=True, numbers=[1, 2]))
     assert made.json()["quote_copied"] is True
     text = await _description(db_session, made.json()["issue_id"])
     assert text.splitlines() == ["> The \\*gate\\* is shut since 7731", ">", "> \\# Please open it"]
@@ -232,7 +232,9 @@ async def test_deleting_the_chat_takes_its_links(
 async def _copied(client: AsyncClient, world: World, source: dict, **fields: object) -> dict:
     """An issue with the words of a request of two messages, 1 and 2; message 3 is in no issue."""
     request = await one_request(client, world, source, FIRST, SECOND)
-    made = await act(client, world, "author", request, "issue", **_new(world, copy_quote=True, **fields))
+    made = await act(
+        client, world, "author", request, "issue", **_new(world, copy_quote=True, numbers=[1, 2], **fields)
+    )
     assert made.json()["quote_copied"] is True, made.text
     await sent(client, world, source, client_says("q3", 9, thread="5"))
     return made.json()

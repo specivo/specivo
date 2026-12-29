@@ -3,7 +3,7 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs, pagination %}
 {% from "components/filter_combobox.html" import filter_combobox %}
-{% from "pages/conversations/_macros.html" import status_badge, access_badge %}
+{% from "pages/conversations/_macros.html" import status_badge, access_badge, sections with context %}
 
 {% block title %}{% trans %}Chats{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
@@ -27,6 +27,8 @@
   <div class="page-header-actions">{{ connect_button() }}</div>
   {% endif %}
 </div>
+
+{{ sections("chats") }}
 
 {% if not rows and not filtered and paging.page == 1 %}
 <div class="sp-meeting-empty" data-testid="chats-empty">
@@ -72,7 +74,7 @@
       </div>
     </div>
     <div class="sp-meeting-row-badges">
-      {% if row.open_requests %}<span class="sp-meeting-badge sp-meeting-badge-scheduled" data-testid="chat-open-requests">{% trans count=row.open_requests %}{{ count }} open request{% pluralize %}{{ count }} open requests{% endtrans %}</span>{% endif %}
+      {% if row.open_requests %}<a class="sp-meeting-badge sp-meeting-badge-scheduled sp-chat-requests-link" href="{{ base }}/projects/{{ project.key }}/conversation-requests/?chat={{ chat.number }}" data-testid="chat-open-requests">{% trans count=row.open_requests %}{{ count }} open request{% pluralize %}{{ count }} open requests{% endtrans %}</a>{% endif %}
       {{ access_badge(chat.access) }}
       {{ status_badge(chat.status) }}
     </div>

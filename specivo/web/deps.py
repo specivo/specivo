@@ -372,6 +372,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
 
     from specivo.web.clients_navigation import clients_navigation_context
     from specivo.web.project_navigation import project_navigation_context
+    from specivo.web.requests_navigation import requests_navigation_context
 
     templates = Jinja2Templates(
         directory=str(TEMPLATES_DIR / "default"),
@@ -381,6 +382,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
             _search_engine_context,
             project_navigation_context,
             clients_navigation_context,
+            requests_navigation_context,
         ],
     )
     templates.env.loader = ChoiceLoader(loaders)
@@ -713,6 +715,9 @@ async def get_current_user_optional(
     from specivo.web.clients_navigation import load_clients_navigation
 
     await load_clients_navigation(request, db, user_obj)
+    from specivo.web.requests_navigation import load_requests_navigation
+
+    await load_requests_navigation(request, db, user_obj)
     return user_obj
 
 

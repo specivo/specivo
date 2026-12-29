@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from specivo.web.clients_navigation import load_clients_navigation
 from specivo.web.deps import load_active_timer, load_header_notifications
+from specivo.web.requests_navigation import load_requests_navigation
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -24,3 +25,4 @@ async def load_for_answer(request: Request, db: AsyncSession, user: User) -> Non
     await load_active_timer(request, db, user, answer=True)
     await load_header_notifications(request, db, user, answer=True)
     await load_clients_navigation(request, db, user, answer=True)
+    await load_requests_navigation(request, db, user, answer=True)

@@ -87,9 +87,14 @@ async def act(client: AsyncClient, world: World, who: str, request: dict, action
     """PATCH the request, or POST *action* on it."""
     method = "POST" if action else "PATCH"
     path = listing(world, f"{request['id']}/{f'{action}/' if action else ''}")
-    if action in ("", "dismiss"):
+    if action in ("", "dismiss", "reopen", "link"):
         body.setdefault("lock_version", request["lock_version"])
     return await call(client, world, who, method, path, json=body)
+
+
+async def as_now(client: AsyncClient, world: World, request: dict) -> dict:
+    """The request after what happened to it since: with the version the next action needs."""
+    return next(r for r in await listed(client, world) if r["id"] == request["id"])
 
 
 async def in_chat(db: AsyncSession, world: World, source: dict, tail: str) -> str:
