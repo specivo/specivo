@@ -33,6 +33,7 @@ from sqlalchemy import delete, false, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from specivo.conversations import access
+from specivo.conversations.models.conversation import Conversation
 from specivo.core.config import get_settings
 from specivo.models.notification import Notification, NotificationPreference
 from specivo.models.project import EnabledModule
@@ -53,6 +54,7 @@ from tests.integration.chat_leak_world import (
     build_chat_leak_world,
 )
 from tests.integration.chat_leak_writes import STALE_WRITES, WRITES, ChatWrite, fingerprint, send_kwargs
+from tests.integration.conversation_search_world import NOW
 from tests.integration.ingest_world import send
 from tests.integration.leak_harness import (
     MISSING_NUMBER,
@@ -214,6 +216,8 @@ async def test_the_same_writes_succeed_inside(
     assert not problems, report(problems)
 
 
+#: After the message of the open chat, at minute 240.
+LATER = timedelta(hours=5)
 #: What messages 1 to 5 of the chat say, beside their markers.
 SAID = ("export fails", "Never mind", "Noted, thank you", "Can you look at it", "gate code")
 
@@ -245,10 +249,14 @@ async def test_the_list_of_answered_requests_without_an_issue_tells_of_no_restri
 
 
 async def test_a_client_with_an_open_and_a_restricted_chat_has_the_figures_of_the_open_one(
-    client: AsyncClient, chats: ChatLeakWorld
+    client: AsyncClient, db_session: AsyncSession, chats: ChatLeakWorld
 ) -> None:
     """The report as a whole changes with the chats, as it leaves out a client all of whose chats are hidden."""
     surface = next(s for s in SURFACES if s.id == "reports.client_activity")
+    # The restricted chat spoke last, so that its time in the row would show.
+    later = update(Conversation).where(Conversation.id == chats.chat_ids[0]).values(last_message_at=NOW + LATER)
+    await db_session.execute(later)
+    await db_session.commit()
 
     async def row(name: str) -> dict[str, Any]:
         [reader] = [r for r in READERS if r.name == name]
@@ -261,7 +269,9 @@ async def test_a_client_with_an_open_and_a_restricted_chat_has_the_figures_of_th
     outside = {name: await row(name) for name in ("manager", "project_member")}
     async with changed(chats, chats.removal()):
         assert {name: await row(name) for name in outside} == outside
-    assert all(inside["client_messages"] > seen["client_messages"] == 1 for seen in outside.values())
+    for seen in outside.values():
+        assert inside["client_messages"] > seen["client_messages"] == 1
+        assert datetime.fromisoformat(inside["last_message_at"]) > datetime.fromisoformat(seen["last_message_at"])
 
 
 async def test_a_dialog_that_came_too_late_tells_nothing(client: AsyncClient, chats: ChatLeakWorld) -> None:
