@@ -445,6 +445,24 @@ async def test_what_a_confirmation_needs(
     assert (await ask(client, world, external_participant_ids=[999_999_999])).status_code == 404
 
 
+async def test_a_preview_is_audited_with_ids_only(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    await sent(client, world, source, _dana("m1", f"My {MARK} words", 1))
+    body = await preview(client, world, accounts=[account(source, CLIENT)], block=True)
+    [row] = await _audit(db_session, "conversation_erasure_previewed")
+    assert (row.user_id, row.resource_id) == (world.user("admin").id, body["id"])
+    assert row.details == {
+        "accounts": 1,
+        "external_participant_ids": [],
+        "block": True,
+        "status": "preview",
+        "counts": {},
+    }
+    assert (await ask(client, world, accounts=[account(source, "nobody")])).status_code == 404
+    assert len(await _audit(db_session, "conversation_erasure_previewed")) == 1
+
+
 async def test_a_linked_account_is_a_user(
     client: AsyncClient, world: World, db_session: AsyncSession, source: dict
 ) -> None:
@@ -459,7 +477,7 @@ async def test_only_an_administrator_at_a_browser(
 ) -> None:
     await sent(client, world, source, _dana("m1", "One", 1))
     body = await preview(client, world, accounts=[account(source, CLIENT)])
-    phrase = {"phrase": body["confirm_phrase"]}
+    phrase = {"phrase": body["confirm_phrase"], "fingerprint": body["fingerprint"]}
     picked = {"accounts": [account(source, CLIENT)]}
     routes = (
         ("POST", ERASURES, picked),

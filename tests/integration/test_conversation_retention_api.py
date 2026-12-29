@@ -109,6 +109,29 @@ async def test_a_held_chat_is_not_deleted(client: AsyncClient, world: World, db_
     assert (await call(client, world, "deleter", "DELETE", chat(world, number))).status_code == 204
 
 
+async def test_who_is_not_told_of_holds_gets_a_refusal_without_one(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """They may delete, and may not manage the project: neither the code nor the words give the hold away."""
+    await _keepers(db_session, world, "author")
+    role = await db_session.scalar(select(Role).where(Role.name.like("% Deleter")))
+    assert role is not None
+    role.permissions = [*role.permissions, "delete_conversations"]
+    await db_session.commit()
+    number = await _a_chat(client, world, "deleter")
+    meeting = (await create_meeting(client, world, "author"))["number"]
+    for held, url in (
+        (chat(world, number, "legal-hold/"), chat(world, number)),
+        (f"{world.base}{meeting}/legal-hold/", f"{world.base}{meeting}/"),
+    ):
+        assert (await call(client, world, "author", "PUT", held)).status_code == 200
+        refused = await call(client, world, "deleter", "DELETE", url)
+        assert (refused.status_code, refused.json()["errors"][0]["code"]) == (409, "conflict"), refused.text
+        assert "hold" not in refused.text
+        assert (await call(client, world, "author", "DELETE", held)).status_code == 200
+        assert (await call(client, world, "deleter", "DELETE", url)).status_code == 204
+
+
 async def test_a_held_meeting_is_not_deleted(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
     await _keepers(db_session, world, "deleter")
     number = (await create_meeting(client, world, "deleter"))["number"]

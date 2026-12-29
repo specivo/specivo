@@ -185,9 +185,15 @@ members, so its place in the list changes no role picker.
 ## The Conversation bot role
 
 **Conversation bot** is meant for the account of a chat bot: it may send messages to conversations
-and read none (see [Chat sources](../integrations/chat-sources.md)). It is not offered when adding
-members, so make a role of your own with only **Send messages to conversations** for the account. The
-built-in role cannot be deleted.
+and read none (see [Chat sources](../integrations/chat-sources.md)). An account that Specivo makes for a
+bot gets this role by itself. The role is not offered when adding members, so for an account you add by
+hand, make a role of your own with only **Send messages to conversations**.
+
+Nobody can change, rename or delete the built-in role, because every bot would get what is added to it. If a
+bot has to do more, make a role for that bot and give it to its account.
+
+If the role was changed before it was locked, the next start of Specivo sets it back and writes a
+`role_updated` row to the [audit log](audit-log.md).
 
 ## Deleting a role
 
@@ -195,7 +201,7 @@ The **Delete role** button is at the bottom of the role page. It is greyed out, 
 when the role:
 
 - is built-in (Non member);
-- is the Automation or the Conversation bot role;
+- is the Automation, the Issue mirror or the Conversation bot role;
 - is held by any project membership. The page lists those projects with links to their settings;
   give the members another role (or remove them) first.
 

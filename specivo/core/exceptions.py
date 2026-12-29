@@ -15,6 +15,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger(__name__)
 
+#: What PostgreSQL says to a NUL character: in text (``character_not_in_repertoire``), in ``jsonb``
+#: (``untranslatable_character``).
+_UNSTORABLE_TEXT = ("22021", "22P05")
+
 
 class AppError(Exception):
     """Base application error with structured error code."""
@@ -379,6 +383,8 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
 
     An int path id the driver refused to encode for its column (out of the column's integer range)
     is answered as an unknown id: the 404 of :func:`app_error_handler` (``specivo.core.path_ids``).
+    Text with a NUL character, in a search or a form field, is refused with 422 ``invalid_text``:
+    PostgreSQL takes it in no text column and no comparison.
 
     A cancelled statement (SQLSTATE 57014) gets a 503 with the code
     ``statement_timeout``: a page in the app's layout for a browser, a short
@@ -387,18 +393,23 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
     database error is re-raised, so it reaches the catch-all handler (and the
     test client) exactly as it did without this handler.
     """
+    from specivo.core.i18n import gettext as _
     from specivo.core.middleware import ANONYMOUS_READER_STATE_KEY
     from specivo.core.path_ids import path_id_overflow
     from specivo.core.statement_timeout import (
         anonymous_timeout_ms,
         current_class,
         current_timeout_ms,
+        has_sqlstate,
         is_statement_timeout,
     )
 
     if path_id_overflow(request, exc):
         # An int path id its column cannot hold: the unknown id's 404 (specivo.core.path_ids).
         return await app_error_handler(request, NotFoundError())
+    if has_sqlstate(exc, *_UNSTORABLE_TEXT):
+        message = _("The text holds a character that can't be stored")
+        return await app_error_handler(request, AppError(code="invalid_text", message=message, status_code=422))
     if not is_statement_timeout(exc):
         raise exc
     # The limit that fired: an anonymous visitor's reads run under the stricter anonymous one.

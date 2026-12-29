@@ -182,11 +182,16 @@ def apply_to_transaction(session: Any, transaction: Any, connection: Any) -> Non
 
 def is_statement_timeout(exc: BaseException) -> bool:
     """Whether *exc* (a SQLAlchemy ``DBAPIError`` or the driver's error) is a cancelled statement."""
+    return has_sqlstate(exc, QUERY_CANCELED)
+
+
+def has_sqlstate(exc: BaseException, *codes: str) -> bool:
+    """Whether *exc*, or an error it came from, carries one of the SQLSTATE *codes*."""
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if getattr(current, "sqlstate", None) == QUERY_CANCELED or getattr(current, "pgcode", None) == QUERY_CANCELED:
+        if getattr(current, "sqlstate", None) in codes or getattr(current, "pgcode", None) in codes:
             return True
         current = getattr(current, "orig", None) or getattr(current, "__cause__", None)
     return False

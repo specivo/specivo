@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import pagination %}
+{% from "pages/admin/_conversations_macros.html" import refused %}
+
+{# One client: the projects the reader may see and the chats they may open. Nothing says that there are others. #}
+
+{% block title %}{{ client.name }} - {% trans %}Clients{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set crumb = client.name %}
+{% include "pages/clients/_crumbs.html" %}
+<header class="sp-conv-lead-row">
+  <div class="sp-im-source-head">
+    <h1 class="sp-page-h1 sp-conv-name">{{ client.name }}</h1>
+    {% if client.archived_at %}<span class="sp-im-chip sp-im-chip-quiet" data-testid="client-archived">{% trans %}Archived{% endtrans %}</span>{% endif %}
+  </div>
+  {% if client.can_manage %}
+  <div class="sp-conv-buttons">
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}/clients/{{ client.key }}/edit/" data-testid="client-edit">{% trans %}Edit{% endtrans %}</a>
+    <form method="post" action="{{ base }}/clients/{{ client.key }}/archive/">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="lock_version" value="{{ client.lock_version }}">
+      <input type="hidden" name="archived" value="{{ '0' if client.archived_at else '1' }}">
+      <button type="submit" class="sp-btn sp-btn-ghost" data-testid="client-archive">{% if client.archived_at %}{% trans %}Restore{% endtrans %}{% else %}{% trans %}Archive{% endtrans %}{% endif %}</button>
+    </form>
+  </div>
+  {% endif %}
+</header>
+{% if notice %}<div class="flash flash-success" role="status" data-testid="client-notice">
+  {%- if notice == "created" %}{% trans %}Client created.{% endtrans %}
+  {%- elif notice == "archived" %}{% trans %}Client archived. It keeps its chats, but nobody can choose it any more.{% endtrans %}
+  {%- elif notice == "restored" %}{% trans %}Client restored.{% endtrans %}
+  {%- else %}{% trans %}Client saved.{% endtrans %}{% endif -%}
+</div>{% endif %}
+{% if problem %}{{ refused(problem, "client-problem") }}{% endif %}
+{% if not client.has_home %}<div class="flash flash-warning sp-conv-flash" role="status" data-testid="client-no-home">{% trans %}The home project was deleted, so only an administrator can change this client.{% endtrans %}{% if client.can_manage %} <a href="{{ base }}/clients/{{ client.key }}/projects/">{% trans %}Choose another home project{% endtrans %}</a>{% endif %}</div>{% endif %}
+
+{% if client.notes %}<section class="sp-im-block" aria-labelledby="client-notes-title"><h2 class="sp-card-h3 sp-conv-h" id="client-notes-title">{% trans %}Notes{% endtrans %}</h2><p class="sp-conv-notes-text" data-testid="client-notes-text">{{ client.notes }}</p></section>{% endif %}
+
+<section class="sp-im-block" aria-labelledby="client-projects-title">
+  <div class="sp-conv-title-row">
+    <h2 class="sp-card-h3 sp-conv-h" id="client-projects-title">{% trans %}Projects{% endtrans %}</h2>
+    {% if client.can_manage %}<a href="{{ base }}/clients/{{ client.key }}/projects/" data-testid="client-change-projects">{% trans %}Change projects{% endtrans %}</a>{% endif %}
+  </div>
+  {% if client.projects %}
+  <ul class="sp-pick-rows" data-testid="client-projects-list">
+    {% for project in client.projects %}
+    <li class="sp-pick-row" data-testid="client-project" data-project="{{ project.key }}">
+      <span class="sp-pick-name"><a href="{{ base }}/projects/{{ project.key }}/">{{ project.name }}</a> <span class="sp-pick-note">{{ project.key }}</span></span>
+      {% if project.key == client.home_project %}<span class="sp-im-chip sp-im-chip-info">{% trans %}Home{% endtrans %}</span>{% endif %}
+      {% if project.dedicated %}<span class="sp-im-chip sp-im-chip-quiet">{% trans %}Dedicated{% endtrans %}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="sp-text-muted">{% trans %}No project is linked.{% endtrans %}</p>{% endif %}
+</section>
+
+<section class="sp-im-block" aria-labelledby="client-chats-title" data-testid="client-chats">
+  <h2 class="sp-card-h3 sp-conv-h" id="client-chats-title">{% trans count=total %}Chats you can open ({{ count }}){% pluralize %}Chats you can open ({{ count }}){% endtrans %}</h2>
+  {% if chats %}
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-im-table">
+      <thead><tr><th scope="col">{% trans %}Chat{% endtrans %}</th><th scope="col">{% trans %}Project{% endtrans %}</th><th scope="col">{% trans %}Last message{% endtrans %}</th></tr></thead>
+      <tbody>
+        {% for chat in chats %}
+        <tr data-testid="client-chat">
+          <td class="sp-im-main"><a href="{{ chat.url | prefixed }}">{{ chat.title or _("Chat without a title") }}</a>{% if chat.status == "archived" %} <span class="sp-im-chip sp-im-chip-quiet">{% trans %}Archived{% endtrans %}</span>{% elif chat.status == "paused" %} <span class="sp-im-chip sp-im-chip-warn">{% trans %}Paused{% endtrans %}</span>{% endif %}</td>
+          <td data-label="{{ _('Project') }}">{{ chat.project_key }}</td>
+          <td data-label="{{ _('Last message') }}">{% if chat.last_message_at %}{{ chat.last_message_at | localdt(user.timezone) }}{% else %}<span class="sp-text-muted">{% trans %}None yet{% endtrans %}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="sp-text-muted" data-testid="client-no-chats">{% trans %}No chat of this client is open to you.{% endtrans %}</p>{% endif %}
+  {{ pagination(total, paging, clients_url ~ client.key ~ "/") }}
+</section>
+{% endblock %}

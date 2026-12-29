@@ -585,6 +585,7 @@ The rows name the client by its id only, never by name, and never hold its notes
 | `chat_account_unlinked` | the user who removed the link, or an administrator | the same; `by` is `user` or `administrator` |
 | `conversation_deleted` | whoever deleted the chat | `kind`, `number`, `access`, `status` |
 | `chat_account_do_not_record_changed` | the bot that passed on what a person asked for, or an administrator | `identity_id`, `source_id`, `do_not_record`, `by` (`user` or `administrator`) |
+| `conversation_erasure_previewed` | the administrator who asked what an [erasure](configuration.md#erasure-requests) would change | the same as for the next one |
 | `conversation_erasure_requested` | the administrator who confirmed an [erasure](configuration.md#erasure-requests) | `accounts` (how many), `external_participant_ids`, `block`, `status`, `counts` |
 | `conversation_erasure_completed` | nobody: the job that erased the person, or gave up | the same, with the final `counts`, `status` (`done` or `failed`), `error`, `confirmed_by_id` and `autonomous` |
 | `conversation_legal_hold_set`, `conversation_legal_hold_cleared` | the person or agent who set a [legal hold](configuration.md#legal-hold) on a chat or a meeting's transcript, or cleared it | `kind`, `number`, `access`, `status` |

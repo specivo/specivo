@@ -85,6 +85,7 @@
 .sp-roles-unused { display: inline-flex; margin-left: var(--sp-space-xs); padding: 0 6px; border-radius: 10px; background: var(--sp-bg-input); color: var(--sp-text-muted); font-size: var(--sp-font-size-xs); font-weight: 400; }
 
 .sp-roles-danger { border-color: var(--sp-danger-subtle); }
+.sp-roles-held { margin: 0; padding: 0; list-style: none; }
 .sp-roles-projects { margin: 0 0 var(--sp-space-md); padding-left: 1.2em; font-size: var(--sp-font-size-sm); }
 
 @media (max-width: 640px) {

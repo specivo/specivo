@@ -150,6 +150,10 @@ async def test_the_api_preview_says_replacement_deletes_history(client: AsyncCli
     preview = await call(client, world, "author", "POST", f"{world.base}{number}/transcript/preview/", files=files)
     assert preview.status_code == 200 and preview.json()["deletes_history_on_replace"] is True
     assert len((await _history(client, world, number))["items"]) == 1
+    # The same with a legal hold, which this reader may not know of.
+    await _set_hold(client, world, number)
+    held = await call(client, world, "author", "POST", f"{world.base}{number}/transcript/preview/", files=files)
+    assert held.json() == preview.json()
 
 
 async def test_a_held_transcript_keeps_its_history(

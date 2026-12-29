@@ -11,8 +11,13 @@ What happens inside the conversations is the conversations package's
   (:mod:`~specivo.services.erased_copies`) in the same transaction as the
   words they came from, while both are still known. A run that is stopped
   leaves whole batches behind, and the next one goes on;
-- the audit rows ``conversation_erasure_requested`` and
-  ``conversation_erasure_completed``: ids and counts, never a name or a word.
+- the audit rows ``conversation_erasure_previewed``, ``conversation_erasure_requested``
+  and ``conversation_erasure_completed``: ids and counts, never a name or a word.
+
+A preview has a fingerprint of everything it found, and the confirmation names
+it: when it would erase something else, or another warning came up, nothing
+starts and they get a new preview. Only what the person wrote meanwhile in the
+chats of the preview goes without one.
 
 A legal hold on any of the conversations refuses the whole erasure. Whoever
 may manage the project is told which conversation it is, anybody else only
@@ -21,8 +26,11 @@ that there is one.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
-from collections.abc import Callable, Collection, Iterable
+import re
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -49,6 +57,7 @@ from specivo.models.user import User
 from specivo.schemas.conversation_erasure import (
     ErasureAccountIn,
     ErasureAccountOut,
+    ErasureConfirmIn,
     ErasureCopyOut,
     ErasureParticipantOut,
     ErasurePreviewConversation,
@@ -74,6 +83,12 @@ LISTED = 500
 #: Failed tries in a row before the job gives up.
 MAX_ATTEMPTS = 5
 MANAGE_PROJECT = "manage_project"
+#: The states a request can be confirmed in.
+_CONFIRMABLE = ("preview", "failed")
+#: The database compares with no larger message number.
+_LAST_NUMBER = 2**31 - 1
+#: A digest, then the last message seen of each chat, by the chat's id.
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}\.(?:[0-9]{1,18}:[0-9]{1,10}(?:,[0-9]{1,18}:[0-9]{1,10})*)?")
 
 _erasure = conversations.erasure
 _subjects = conversations.erasure_subject
@@ -91,40 +106,105 @@ def confirm_phrase(request_id: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User) -> ErasurePreviewOut:
+async def preview(
+    session: AsyncSession, data: ErasureRequestCreate, admin: User, http_request: Any = None
+) -> ErasurePreviewOut:
     """Store the request, and say whom it means and what it would change."""
+    return await _preview(session, await store(session, data, admin, http_request))
+
+
+async def store(
+    session: AsyncSession, data: ErasureRequestCreate, admin: User, http_request: Any = None
+) -> conversations.ErasureRequest:
+    """Store the request as a preview; refused when it names nobody there is, or an account of a user."""
     accounts = await _picked_accounts(session, data.accounts)
-    participants = await _participants(session, set(data.external_participant_ids))
+    participants = await participants_by_ids(session, set(data.external_participant_ids))
     if len(participants) != len(set(data.external_participant_ids)):
         raise NotFoundError(_("External participant not found"))
     request = await _erasure.open_request(
         session, {a.id for a in accounts}, {p.id for p in participants}, keep_block=data.block, actor=admin
     )
+    _erasure.refuse_linked(await _erasure.subject_of(session, request))
+    await _log(session, AuditEvent.CONVERSATION_ERASURE_PREVIEWED, request, admin.id, http_request)
+    return request
+
+
+async def shown(session: AsyncSession, request_id: int) -> ErasurePreviewOut:
+    """The preview of a request that can be confirmed, made again from what is there now.
+
+    Of one that failed: whom and what it still has to erase.
+    """
+    request = await _erasure.find_request(session, request_id)
+    if request is None or request.status not in _CONFIRMABLE:
+        raise _not_found()
+    return await _preview(session, request)
+
+
+async def _look(
+    session: AsyncSession, request: conversations.ErasureRequest, seen: Mapping[int, int] | None = None
+) -> tuple[Any, Any, list[Any], str]:
+    """Whom the request means, what belongs with them and is not picked, what it would touch, and its fingerprint.
+
+    The one place both the preview and the confirmation ask. *seen*: the messages the preview knew of
+    (:mod:`specivo.conversations.services.erasure_findings`), to get the fingerprint it would have now.
+    """
     subject = await _erasure.subject_of(session, request)
-    _erasure.refuse_linked(subject)
-    found = await _subjects.speakers(session, subject)
-    listed = await _listed_in(session, subject.participants)
-    unmapped = await _subjects.unmapped(session, {*found, *listed})
     connected = await _subjects.connected(session, subject)
-    chats = await conversations.conversations_by_ids(session, sorted({*found, *listed}))
-    keys = await _project_keys(session, {chat.project_id for chat in chats.values()})
+    listed = await _listed_in(session, subject.participants)
+    findings = await conversations.erasure_findings.look(session, subject, listed, seen)
+    facts = [
+        sorted(account.id for account in subject.accounts),
+        sorted(subject.participants),
+        sorted(account.id for account in connected.accounts),
+        sorted(connected.participants),
+        sorted(connected.kept_speakers),
+        [one.facts for one in findings],
+    ]
+    digest = hashlib.sha256(json.dumps(facts).encode()).hexdigest()
+    last = ",".join(f"{one.conversation.id}:{one.seen}" for one in findings if one.seen is not None)
+    return subject, connected, findings, f"{digest}.{last}"
+
+
+def _seen_by(fingerprint: str) -> dict[int, int] | None:
+    """The last message of each chat the preview with this *fingerprint* saw; None when it is none."""
+    if not _FINGERPRINT.fullmatch(fingerprint):
+        return None
+    pairs = (pair.split(":") for pair in fingerprint.partition(".")[2].split(",") if pair)
+    return {int(chat): min(int(number), _LAST_NUMBER) for chat, number in pairs}
+
+
+async def _is_what_was_shown(session: AsyncSession, request: conversations.ErasureRequest, fingerprint: str) -> bool:
+    """Whether the erasure is the one the preview showed, but for what the person wrote in its chats since."""
+    seen = _seen_by(fingerprint)
+    if seen is None:
+        return False
+    *_found, now = await _look(session, request, seen)
+    return now.partition(".")[0] == fingerprint.partition(".")[0]
+
+
+async def _preview(session: AsyncSession, request: conversations.ErasureRequest) -> ErasurePreviewOut:
+    participants = await participants_by_ids(session, request.subject["external_participants"])
+    subject, connected, findings, fingerprint = await _look(session, request)
+    _erasure.refuse_linked(subject)
+    keys = await _project_keys(session, {one.conversation.project_id for one in findings})
     rows = [
         ErasurePreviewConversation(
-            project_key=keys.get(chat.project_id),
-            kind=chat.kind,
-            number=chat.number,
-            passages=await _subjects.count(session, chat, found.get(chat.id, ())),
-            unmapped_speakers=unmapped.get(chat.id, 0),
-            merged_in=await _subjects.merged_in(session, chat, found.get(chat.id, ())),
-            given_away=len(await _subjects.given_away(session, chat, found.get(chat.id, ()))),
-            replaced_history=await _erasure.replaced_history(session, chat),
-            legal_hold=chat.legal_hold,
+            project_key=keys.get(one.conversation.project_id),
+            kind=one.conversation.kind,
+            number=one.conversation.number,
+            passages=one.passages,
+            unmapped_speakers=one.unmapped_speakers,
+            merged_in=one.merged_in,
+            given_away=one.given_away,
+            replaced_history=one.replaced_history,
+            legal_hold=one.conversation.legal_hold,
         )
-        for chat in sorted(chats.values(), key=lambda c: (c.project_id, c.kind, c.number))
+        for one in findings
     ]
     return ErasurePreviewOut(
         id=request.id,
-        status="preview",
+        status=cast("Any", request.status),
+        fingerprint=fingerprint,
         expires_at=request.created_at + PREVIEW_LIFETIME,
         confirm_phrase=confirm_phrase(request.id),
         block=request.keep_block,
@@ -134,8 +214,8 @@ async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User
         passage_count=sum(row.passages for row in rows),
         conversations=rows[:LISTED],
         connected_accounts=[_account_out(account) for account in connected.accounts],
-        connected_participants=await _participants(session, connected.participants),
-        kept_speakers=connected.kept_speakers,
+        connected_participants=await participants_by_ids(session, connected.participants),
+        kept_speakers=len(connected.kept_speakers),
     )
 
 
@@ -159,7 +239,8 @@ def _account_out(account: conversations.ChatIdentity) -> ErasureAccountOut:
     )
 
 
-async def _participants(session: AsyncSession, ids: Collection[int]) -> list[ErasureParticipantOut]:
+async def participants_by_ids(session: AsyncSession, ids: Collection[int]) -> list[ErasureParticipantOut]:
+    """The external participants with these ids, each with its project. For administrators: not a read check."""
     if not ids:
         return []
     rows = await session.execute(
@@ -187,15 +268,19 @@ async def _project_keys(session: AsyncSession, ids: Collection[int]) -> dict[int
 
 
 async def confirm(
-    session: AsyncSession, request_id: int, phrase: str, admin: User, http_request: Any = None
+    session: AsyncSession, request_id: int, answer: ErasureConfirmIn, admin: User, http_request: Any = None
 ) -> ErasureReportOut:
-    """Start the erasure; also one that failed. It cannot be undone or stopped."""
+    """Start the erasure; also one that failed. It cannot be undone or stopped.
+
+    409 ``preview_changed`` with a new preview in the details when it would erase something else than the
+    preview named by *answer* showed.
+    """
     request = await _erasure.locked_request(session, request_id)
     if request is None:
         raise _not_found()
-    if request.status not in ("preview", "failed"):
+    if request.status not in _CONFIRMABLE:
         raise AppError(code="erasure_started", message=_("This erasure was confirmed already"), status_code=409)
-    if phrase.strip() != confirm_phrase(request_id):
+    if answer.phrase.strip() != confirm_phrase(request_id):
         raise AppError(
             code="wrong_phrase",
             message=_("Type the phrase of the preview exactly as shown"),
@@ -206,7 +291,7 @@ async def confirm(
         raise AppError(code="preview_expired", message=_("Ask for a new preview first"), status_code=409)
     listed = await _listed_in(session, request.subject["external_participants"])
     try:
-        held = await _erasure.confirm(session, request, admin, listed)
+        held = await _start(session, request, answer.fingerprint, admin, listed)
     except NotFoundError, PermissionDeniedError:
         await audit_throttle.write(
             session,
@@ -224,6 +309,38 @@ async def confirm(
     await _log(session, AuditEvent.CONVERSATION_ERASURE_REQUESTED, request, admin.id, http_request)
     _pending.append(session, request.id)
     return await _report(session, request)
+
+
+class _PreviewChangedError(Exception):
+    """Undoes the start of an erasure that is not the one that was shown."""
+
+
+async def _start(
+    session: AsyncSession,
+    request: conversations.ErasureRequest,
+    fingerprint: str,
+    admin: User,
+    listed: Collection[int],
+) -> list[conversations.Conversation]:
+    """Start it if it is what the preview showed (409 with a new one); returns the holds that keep it from starting.
+
+    Compared once the conversations are locked: nothing comes in between.
+    """
+    try:
+        async with session.begin_nested():
+            held = await _erasure.confirm(session, request, admin, listed)
+            if not held and not await _is_what_was_shown(session, request, fingerprint):
+                raise _PreviewChangedError
+            return held
+    except _PreviewChangedError:
+        await session.refresh(request)
+    fresh = await _preview(session, request)
+    raise AppError(
+        code="preview_changed",
+        message=_("What would be erased has changed since you looked. Read it again, then confirm."),
+        status_code=409,
+        details={"preview": fresh.model_dump(mode="json")},
+    )
 
 
 async def _on_hold(session: AsyncSession, held: Collection[conversations.Conversation], admin: User) -> AppError:

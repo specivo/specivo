@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "components/pick_list.html" import pick_list %}
+{% from "pages/admin/_conversations_macros.html" import refused %}
+
+{# Administration → Conversations → a new erasure request: who the person is. Nothing is erased yet. #}
+
+{% block title %}{% trans %}New erasure request{% endtrans %} - {% trans %}Conversations{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set crumb = _("New request") %}
+{% include "pages/admin/_conversations_head.html" %}
+<h2 class="sp-im-source-name sp-conv-title">{% trans %}Whom to erase{% endtrans %}</h2>
+<p class="sp-im-lead">{% trans %}Pick everything that is this one person: their accounts in every chat source, and the entries of people without an account in every project. The next page shows what would be erased. Nothing is erased before you confirm it there.{% endtrans %}</p>
+
+{% if form.error %}{{ refused(_("Nothing was stored. Check the marked field."), "erasure-new-problem") }}{% endif %}
+<form class="card sp-card-pad sp-im-card sp-conv-form" method="post" action="{{ base }}/admin/conversations/erasure/" novalidate data-testid="erasure-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {{ pick_list("people", "erasure-people", base ~ "/admin/conversations/erasure/people/", {
+       "label": _("Accounts and people"), "list": _("Accounts and people"), "placeholder": _("Search by name, user name or id"),
+       "hint": _("Somebody with a Specivo account is not erased this way.")
+     }, chosen, "erasure-people", error=form.error) }}
+  <div class="form-group">
+    <label class="sp-im-check">
+      <input type="checkbox" name="block" value="1" class="sp-checkbox-accent-pointer"{% if form.block %} checked{% endif %} aria-describedby="erasure-block-hint" data-testid="erasure-block">
+      {% trans %}Never store anything from these accounts again{% endtrans %}
+    </label>
+    <p class="form-hint" id="erasure-block-hint">{% trans %}Without this, the person is recorded like anybody new when they write again.{% endtrans %}</p>
+  </div>
+  <div class="sp-conv-buttons">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="erasure-preview">{% trans %}Show what would be erased{% endtrans %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}/admin/conversations/erasure/">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+</form>
+{% endblock %}

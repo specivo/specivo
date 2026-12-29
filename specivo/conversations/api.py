@@ -21,9 +21,11 @@ here (:func:`register_ports`).
   :mod:`~specivo.conversations.services.connect_codes`), a source's chats and
   cursors (:mod:`~specivo.conversations.services.source_chats`), batches of
   messages (:mod:`~specivo.conversations.services.ingest`) and the hooks after
-  one (:func:`register_after_ingest`, :func:`register_after_change`).
+  one (:func:`register_after_ingest`, :func:`register_after_change`); how many
+  chats a source feeds (:mod:`~specivo.conversations.services.source_facts`).
 - **The recording notice** (:mod:`~specivo.conversations.services.notice_texts`):
-  its texts, and the one a bot posts (:func:`notice_for_source`).
+  its texts, the one a bot posts (:func:`notice_for_source`), and how many chats
+  were told what (:mod:`~specivo.conversations.services.notice_counts`).
 - **Transcripts**: import, review, redaction, speakers, history.
 - **What core reads of passages** (:mod:`~specivo.conversations.services.passage_reads`):
   by number or id, the text of a range, the latest time, the people mapped,
@@ -73,10 +75,13 @@ here (:func:`register_ports`).
 - **Retention** (:mod:`~specivo.conversations.services.retention`): how long
   conversations are kept, what the next run deletes, the run itself
   (:func:`apply_retention`), what core clears with a transcript
-  (:func:`register_expired`), and legal holds (:func:`set_legal_hold`).
+  (:func:`register_expired`), and legal holds (:func:`set_legal_hold`,
+  :func:`conversations_on_hold`).
 - **Erasure** of a person (:mod:`~specivo.conversations.services.erasure`,
   :mod:`~specivo.conversations.services.erasure_subject`): the request, the
-  steps of its job, and who is not recorded again.
+  steps of its job, and who is not recorded again; what it would touch
+  (:mod:`~specivo.conversations.services.erasure_findings`); the requests and accounts to pick
+  from (:mod:`~specivo.conversations.services.erasure_reads`).
 - **Older history** of a chat from an export file
   (:mod:`~specivo.conversations.services.history_import`): the preview, the
   import and the steps of its job.
@@ -95,6 +100,7 @@ from specivo.conversations.access import (
     MODULE,
     ConversationKey,
     audit_hidden_write,
+    chats_of_client,
     conversation_not_found,
     format_ref,
     may_write,
@@ -128,6 +134,7 @@ from specivo.conversations.models.request import REASON_MAX as REQUEST_REASON_MA
 from specivo.conversations.models.request import Request as ChatRequest
 from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.conversations.models.source import MODE_BACKFILL
+from specivo.conversations.models.source import Source as ChatSource
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
     EVENT_TRANSCRIPT_IMPORT_REFUSED,
@@ -185,15 +192,19 @@ from specivo.conversations.services import (
     chat_facts,
     chat_people,
     erasure,
+    erasure_findings,
+    erasure_reads,
     erasure_subject,
     file_messages,
     history_import,
     history_import_rows,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
+    notice_counts,
     notice_texts,
     request_calendar,
     request_suggestions,
     retention,
+    source_facts,
 )
 from specivo.conversations.services import graph_reads as chat_graph
 from specivo.conversations.services import request_list as chat_request_list
@@ -258,6 +269,8 @@ from specivo.conversations.services.ingest_hooks import (
     register_after_change,
     register_after_ingest,
 )
+from specivo.conversations.services.legal_hold import PERMISSION as PERMISSION_LEGAL_HOLD
+from specivo.conversations.services.legal_hold import held as conversations_on_hold
 from specivo.conversations.services.legal_hold import set_hold as set_legal_hold
 from specivo.conversations.services.link_codes import create as create_link_code
 from specivo.conversations.services.message_deletion import delete_message, hidden_numbers
@@ -390,7 +403,12 @@ __all__ = [
     "ErasureRequest",
     "ERASED_PLACEHOLDER",
     "erasure",
+    "erasure_findings",
+    "erasure_reads",
     "erasure_subject",
+    "notice_counts",
+    "source_facts",
+    "conversations_on_hold",
     "HistoryImport",
     "history_import",
     "history_import_rows",
@@ -457,12 +475,14 @@ __all__ = [
     "retention",
     "set_legal_hold",
     "PERMISSION_DELETE",
+    "PERMISSION_LEGAL_HOLD",
     "PERMISSION_MANAGE",
     "AfterChange",
     "AfterIngest",
     "Audience",
     "IngestedMessage",
     "MODE_BACKFILL",
+    "ChatSource",
     "SourceService",
     "connect_code_state",
     "create_connect_code",
@@ -500,6 +520,7 @@ __all__ = [
     "visible_conversation_ids",
     "visible_conversations_clause",
     "visible_ids_of_client",
+    "chats_of_client",
     "ORIGIN_MEETING_ROSTER",
     "PARTITION_MONTHS_AHEAD",
     "PASSAGE_HAS_LINKS",

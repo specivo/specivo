@@ -306,8 +306,8 @@ class People(Protocol):
         """The person each service account among *user_ids* works for; one that works for nobody is left out."""
         ...
 
-    async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
-        """Whether *user_id* is an active service account."""
+    async def may_be_bot(self, session: AsyncSession, user_id: int) -> bool:
+        """Whether *user_id* can be the account of a source: an active service account, and no administrator."""
         ...
 
     async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
