@@ -174,7 +174,7 @@ the numbers of the messages and who asked, but do not repeat what was written.
 
 | Call | Purpose |
 |---|---|
-| `POST /api/v1/projects/ACME/conversations/chat/7/passages/18/request/` | Mark message 18 as a request. It waits from now on |
+| `POST /api/v1/projects/ACME/conversations/chat/7/passages/18/request/` | Mark message 18 as a request. It waits from now on. Send the `lock_version` of the message as you read it, if you like: the answer is `409` when the message was edited or hidden since |
 | `PATCH /api/v1/projects/ACME/conversation-requests/{id}/` with `assignee_id` and `lock_version` | Say who takes care of it; `null` for nobody. The person must be able to open the chat, and [is notified](#who-a-request-is-assigned-to) |
 | `POST …/conversation-requests/{id}/dismiss/` with `lock_version` and, if you like, a `reason` | Nothing is needed. Everybody who may open the chat can read the reason |
 | `POST …/conversation-requests/{id}/reopen/` with `lock_version` | An answered or dismissed request waits again, from now on |
