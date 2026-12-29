@@ -131,8 +131,8 @@ Sometimes a secret is said out loud. **Redacting** hides part of a passage, or a
 
 An issue created from passages with **Copy the quote into the issue** holds the words as they were
 said, in its description and its history. An issue created from passages without the quote may hold
-them too: the dialog fills its subject from the selection, and you may have typed or pasted them
-into it. Two more kinds of item may hold them:
+them too: you may have typed or pasted them into its subject, and before Specivo 0.23.0 the dialog
+filled the subject from the selection even when the quote was not copied. Two more kinds of item may hold them:
 
 - an issue made from an **action item**: its subject is the action item's text, which may be the
   transcript's words. Every issue made from an action item counts, with or without passages behind
@@ -173,7 +173,7 @@ once, and it tells you which issues and decisions hold a copy:
   issue created with the quote, or into an issue not created from this meeting's passages: anyone can
   type any text. Those issues are listed only for the passages they were created from, or not at all.
 - Once a meeting has a redaction, new issues created from its passages get only the link, never the
-  words, and the dialog no longer fills the subject from them (see [Selecting passages](meeting-passages.md#selecting-passages)).
+  words, and the dialog does not offer them as the subject (see [Selecting passages](meeting-passages.md#selecting-passages)).
 
 Only an instance administrator can undo a redaction (see
 [Undoing a redaction](#undoing-a-redaction)). A redaction is made through the REST API from a signed-in session
