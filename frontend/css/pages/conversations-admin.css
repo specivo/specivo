@@ -52,6 +52,7 @@
 .sp-conv-notes p + p { margin-top: var(--sp-space-xs); }
 /* Without a note there is no column for notes. */
 .sp-conv-noted:not(:has(.sp-conv-notes p)) .sp-conv-notes { display: none; }
+.sp-conv-account-state { display: block; font-size: var(--sp-font-size-sm); font-weight: 400; color: var(--sp-warning-text); }
 .sp-conv-stop { color: var(--sp-danger-text); font-weight: 600; }
 .sp-conv-notes-text { max-width: 70ch; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--sp-font-size-sm); line-height: 1.55; }
 

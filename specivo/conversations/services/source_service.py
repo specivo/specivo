@@ -83,16 +83,7 @@ class SourceService:
         """Change only what *data* names; 409 when it names an older version. A paused source takes only deletions."""
         if data.service_account_id is not None:
             await self._usable_account(session, data.service_account_id, actor)
-        # Waits for the calls being stored for it, which hold it shared: a pause is final once this returns.
-        source = await session.scalar(
-            select(Source)
-            .where(Source.id == source_id)
-            .with_for_update(key_share=True)
-            .execution_options(populate_existing=True)
-        )
-        if source is None:
-            raise NotFoundError(_("Source not found"))
-        actor = await access.recheck_instance_admin(session, actor)
+        source, actor = await self._locked(session, source_id, actor)
         if source.lock_version != data.lock_version:
             raise ConflictError(_("The source was changed by someone else; reload it and try again"))
         wanted: dict[str, Any] = {name: getattr(data, name) for name in _FIELDS if name in data.model_fields_set}
@@ -111,11 +102,41 @@ class SourceService:
         await self._audit(session, source, actor, event, changed=changed)
         return source
 
+    async def lock_with_account(self, session: AsyncSession, source_id: int, actor: User) -> Source:
+        """The source, for making its account a key: it keeps that account until the transaction ends.
+
+        *actor* is asked again under the lock whether they still administer the instance.
+        """
+        account_id = (await self.get(session, source_id)).service_account_id
+        # Users before the source, as everywhere: a delete of the account takes them in this order too.
+        await ports.people().lock_users(session, {actor.id} | ({account_id} if account_id is not None else set()))
+        source, _actor = await self._locked(session, source_id, actor)
+        if source.service_account_id != account_id:
+            raise ConflictError(_("The source was changed by someone else; reload it and try again"))
+        return source
+
+    async def _locked(self, session: AsyncSession, source_id: int, actor: User) -> tuple[Source, User]:
+        """The source under its row lock, and *actor* as an administrator still.
+
+        Waits for the calls being stored for it, which hold it shared: a pause is final once this returns.
+        """
+        source = await session.scalar(
+            select(Source)
+            .where(Source.id == source_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        if source is None:
+            raise NotFoundError(_("Source not found"))
+        return source, await access.recheck_instance_admin(session, actor)
+
     async def _usable_account(self, session: AsyncSession, user_id: int, actor: User) -> None:
-        """422 unless *user_id* is an active service account; it and *actor* stay until the transaction ends."""
+        """422 unless *user_id* can be a bot's account; it and *actor* stay until the transaction ends."""
         await ports.people().lock_users(session, {user_id, actor.id})
-        if not await ports.people().is_service_account(session, user_id):
-            raise ValidationError(_("Choose an active service account"), field="service_account_id")
+        if not await ports.people().may_be_bot(session, user_id):
+            raise ValidationError(
+                _("Choose an active service account that is not an administrator"), field="service_account_id"
+            )
 
     async def _audit(self, session: AsyncSession, source: Source, actor: User, event: str, **details: Any) -> None:
         state = {

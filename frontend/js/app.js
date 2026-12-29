@@ -30,6 +30,7 @@ import { initContextCopy } from './modules/context-copy';
 import { initCalendarFeeds } from './modules/calendar-feeds';
 import { initMailSourceReveal } from './modules/mail-source-reveal';
 import { initFormOutcome } from './modules/form-outcome';
+import { initSubmitOnce } from './modules/submit-once';
 import { initLinkGraphLoader } from './modules/link-graph-loader';
 import { initBoardLanes } from './modules/board-lanes';
 import { initBoardDnd } from './modules/board-dnd';
@@ -70,6 +71,7 @@ document.addEventListener('DOMContentLoaded', function () {
     initCalendarFeeds();
     initMailSourceReveal();
     initFormOutcome();
+    initSubmitOnce();
     initLinkGraphLoader();
     initBoardLanes();
     initBoardDnd();

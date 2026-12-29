@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.source import Source
-from specivo.core.exceptions import ConflictError
+from specivo.core.exceptions import ConflictError, PermissionDeniedError
 from specivo.models.auth import ApiKey
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule
@@ -26,6 +26,7 @@ from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services import account_admin
+from specivo.services.conversation_bots import NewKey
 from specivo.testing.no_ai import AiGuard
 from tests.integration.admin_pages_world import ADMIN, Browser, frame_is_whole, value_of
 from tests.integration.browser_session import replayed_headers, token_headers
@@ -361,6 +362,7 @@ async def test_another_key_opens_more_projects_and_is_shown_once(
     page = await browser.page("admin", url)
     assert raw_key not in page
     assert f"{world.other.key}" in page
+    assert 'data-testid="source-wide"' not in page
 
 
 async def test_a_source_without_an_account_gets_no_key(
@@ -382,6 +384,137 @@ async def test_a_source_without_an_account_gets_no_key(
     assert (source.name, source.service_account_id) == ("Quay bot", account.id)
 
 
+async def test_a_locked_account_goes_on_sending_and_the_page_says_so(
+    client: AsyncClient, world: World, db_session: AsyncSession, browser: Browser
+) -> None:
+    """A lock stops passwords, not keys: only a deactivated or deleted account sends nothing."""
+    made = await browser.post("admin", SOURCES, **_form(world))
+    bot = {"Authorization": f"Bearer {_key_in(made.text)}"}
+    source = (await db_session.scalars(select(Source))).one()
+    account = await db_session.get_one(User, source.service_account_id)
+    url = f"{SOURCES}{source.id}/"
+    chat = f"/api/v1/conversation-sources/{source.id}/chats/-100200/"
+
+    async def connects() -> int:
+        body = {"title": "Berth plan", "type": "group", "connect_code": await make_code(client, world)}
+        return (await client.put(chat, json=body, headers=bot)).status_code
+
+    async def shown(page: str, testid: str) -> str:
+        found = re.search(rf'data-testid="{testid}">(.*?)</dd>', page, re.DOTALL)
+        assert found
+        return found[1]
+
+    account.status = "locked"
+    await db_session.commit()
+    assert await connects() in (200, 201)
+    page = await browser.page("admin", url)
+    facts = await shown(page, "source-service-account")
+    assert f'href="/admin/users/{account.id}/">harbour-bot<' in facts
+    assert "Locked: its API keys still work. Revoke them, or deactivate the account." in facts
+    assert world.project.key in await shown(page, "source-sends-to")
+    assert "nobody can send" not in page
+    assert 'data-testid="source-key-form"' not in page
+    listed = await browser.page("admin", SOURCES)
+    assert "harbour-bot" in listed
+    assert "Locked, can still send" in listed
+
+    account.status = "deactivated"
+    await db_session.commit()
+    assert await connects() == 401
+    page = await browser.page("admin", url)
+    assert "Deactivated: nobody can send" in await shown(page, "source-service-account")
+    assert "No project" in await shown(page, "source-sends-to")
+    assert "Deactivated: nobody can send" in await browser.page("admin", SOURCES)
+
+    source.service_account_id = None
+    await db_session.commit()
+    assert "None: nobody can send" in await shown(await browser.page("admin", url), "source-service-account")
+    assert "None: nobody can send" in await browser.page("admin", SOURCES)
+
+
+async def test_an_administrator_is_no_bot(world: World, db_session: AsyncSession, browser: Browser) -> None:
+    source = await _made(world, db_session, browser)
+    robot = world.user("autonomous")
+    robot.is_admin = True
+    await db_session.commit()
+    assert (await browser.get("admin", f"{SOURCES}accounts/?q={robot.login}")).json() == []
+    refused = await browser.post(
+        "admin", SOURCES, **_form(world, account="existing", service_account_id=str(robot.id), projects=[])
+    )
+    assert refused.status_code == 422
+    assert "is not an administrator" in refused.text
+    url = f"{SOURCES}{source.id}/"
+    form = await _settings(browser, source, service_account_id=str(robot.id))
+    assert (await browser.post("admin", url, **form)).status_code == 422
+
+    # One that became an administrator later: said, and no further key.
+    account = await db_session.get_one(User, source.service_account_id)
+    account.is_admin = True
+    await db_session.commit()
+    page = await browser.page("admin", url)
+    assert "is an administrator, and no bot should be one" in page
+    assert 'data-testid="source-key-form"' not in page
+    keys = await _count(db_session, ApiKey)
+    assert (await browser.post("admin", url + "key/")).status_code == 422
+    assert await _count(db_session, ApiKey) == keys
+
+
+async def test_a_form_sent_twice_counts_once(world: World, db_session: AsyncSession, browser: Browser) -> None:
+    robot = world.user("autonomous")
+    form = _form(world, account="existing", service_account_id=str(robot.id), projects=[])
+    form["form_token"] = value_of(await browser.page("admin", SOURCES + "new/"), "form_token")
+    # A refused form comes back with a token of its own, so it can be sent again once it is right.
+    refused = await browser.post("admin", SOURCES, **{**form, "name": ""})
+    assert value_of(refused.text, "form_token") != form["form_token"]
+    where = await browser.saved("admin", SOURCES, **form)
+    twice = await browser.post("admin", SOURCES, **form)
+    assert twice.status_code == 422
+    assert "sent already" in twice.text
+    assert await _count(db_session, Source) == 1
+
+    url = where.split("?")[0]
+    token = value_of(await browser.page("admin", url), "form_token")
+    keys = await _count(db_session, ApiKey)
+    data = {"projects": [world.project.key], "form_token": token}
+    # Refused, then right: the page of before, reached by going back, is as good as new.
+    assert (await browser.post("admin", url + "key/", **{**data, "projects": ["NOSUCH"]})).status_code == 422
+    assert (await browser.post("admin", url + "key/", **data)).status_code == 201
+    twice = await browser.post("admin", url + "key/", **data)
+    assert twice.status_code == 422
+    assert "sent already" in twice.text
+    assert await _count(db_session, ApiKey) == keys + 1
+
+
+async def test_a_key_is_made_by_who_is_an_administrator_still(
+    world: World, db_session: AsyncSession, browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asked again once the source is locked: the page let them in a moment before."""
+    source = await _made(world, db_session, browser)
+    keys = await _count(db_session, ApiKey)
+
+    async def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionDeniedError("Admin access required")
+
+    monkeypatch.setattr("specivo.conversations.access.recheck_instance_admin", refuse)
+    refused = await browser.post("admin", f"{SOURCES}{source.id}/key/", projects=[world.other.key])
+    assert refused.status_code == 403
+    assert 'data-testid="source-key-form"' not in refused.text
+    assert await _count(db_session, ApiKey) == keys
+
+
+async def test_a_nul_character_is_refused(world: World, db_session: AsyncSession, browser: Browser) -> None:
+    for url in (SOURCES + "projects/", SOURCES + "accounts/", ADMIN + "erasure/people/"):
+        assert (await browser.get("admin", url + "?q=a%00b")).status_code == 422, url
+    for changes in ({"name": "Quay\x00bot"}, {"login": "quay\x00bot"}, {"projects": ["QUAY\x00"]}):
+        assert (await browser.post("admin", SOURCES, **_form(world, **changes))).status_code == 422, changes
+    assert await _count(db_session, Source) == 0
+
+
+async def test_the_raw_key_is_in_no_repr(world: World) -> None:
+    key = NewKey(1, "Quay bot", "quay-bot", "spv_secret", [], only_sends=True)
+    assert "spv_secret" not in repr(key)
+
+
 async def test_a_key_that_can_do_more_is_not_said_to_only_send(
     world: World, db_session: AsyncSession, browser: Browser
 ) -> None:
@@ -390,6 +523,9 @@ async def test_a_key_that_can_do_more_is_not_said_to_only_send(
     form = _form(world, account="existing", service_account_id=str(robot.id), projects=[])
     await browser.saved("admin", SOURCES, **form)
     source = (await db_session.scalars(select(Source))).one()
+    page = await browser.page("admin", f"{SOURCES}{source.id}/")
+    assert page.index('data-testid="source-wide"') < page.index('data-testid="source-key-wide"')
+    assert page.index('data-testid="source-key-wide"') < page.index('data-testid="source-new-key"')
     resp = await browser.post("admin", f"{SOURCES}{source.id}/key/", projects=[world.project.key])
     assert resp.status_code == 201, resp.text
     assert 'data-testid="source-minted-wide"' in resp.text

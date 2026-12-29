@@ -12,8 +12,8 @@ package's (``conversations.api.SourceService``).
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,8 +21,10 @@ from sqlalchemy import exists, or_, select
 
 from specivo.conversations import api as conversations
 from specivo.conversations.schemas.source import SourceCreate, SourceKind, SourceName, SourceSettings
+from specivo.core.account_status import may_use_api_key
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.core.sql_like import containing
 from specivo.core.utils import utcnow
 from specivo.models.project import EnabledModule, Project
@@ -32,7 +34,14 @@ from specivo.services import account_admin, conversation_partitions
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.browser_session import require_browser_session
-from specivo.services.permission_service import Permission, get_user_roles, projects_granting
+from specivo.services.conversation_ports import bot_accounts
+from specivo.services.permission_service import (
+    Permission,
+    ResolvedRole,
+    get_user_roles,
+    projects_granting,
+    user_memberships,
+)
 from specivo.services.project_service import Principal, ProjectService
 from specivo.services.security_audit_service import MemberAction, SecurityAuditService
 
@@ -73,10 +82,24 @@ class NewKey:
     source_id: int
     source_name: str
     login: str
-    raw_key: str
+    raw_key: str = field(repr=False)
     projects: list[Project]
     #: Whether sending messages is all the account may do in the projects.
     only_sends: bool
+
+
+@dataclass(frozen=True, slots=True)
+class BotAccount:
+    """The account a source has, in whatever state it is."""
+
+    account: User
+    #: Whether its API keys work: a lock stops passwords only (``core.account_status``).
+    keys_work: bool
+    #: Whether the source can get another key for it: it is active, and no administrator.
+    takes_keys: bool
+    #: Whether it may do more than send messages, in any project.
+    does_more: bool
+    sends_to: list[Project]
 
 
 def _takes_chats() -> ColumnElement[bool]:
@@ -102,13 +125,12 @@ async def projects_to_pick(session: AsyncSession, q: str, offset: int, limit: in
 
 
 async def accounts_to_pick(session: AsyncSession, q: str, offset: int, limit: int) -> list[User]:
-    """Active service accounts by name. For administrators."""
+    """Accounts a source can be given, by name: active service accounts, no administrators. For administrators."""
     pattern = containing(q)
     rows = await session.scalars(
         select(User)
         .where(
-            User.is_service_account,
-            User.status == "active",
+            *bot_accounts(),
             or_(User.login.ilike(pattern, escape="\\"), User.display_name.ilike(pattern, escape="\\")),
         )
         .order_by(User.login)
@@ -119,9 +141,35 @@ async def accounts_to_pick(session: AsyncSession, q: str, offset: int, limit: in
 
 
 async def active_account(session: AsyncSession, user_id: int | None) -> User | None:
-    """The service account with this id, while it is active. For administrators."""
-    account = await session.get(User, user_id) if user_id is not None else None
-    return account if account is not None and account.is_service_account and account.status == "active" else None
+    """The service account with this id, while a source can be given it. For administrators."""
+    if user_id is None:
+        return None
+    account: User | None = await session.scalar(
+        select(User).where(User.id == user_id, *bot_accounts()).execution_options(populate_existing=True)
+    )
+    return account
+
+
+async def accounts_by_ids(session: AsyncSession, ids: Iterable[int | None]) -> dict[int, User]:
+    """The accounts with these ids, whatever their state. For administrators."""
+    wanted = {uid for uid in ids if uid is not None}
+    return {account.id: account for account in await session.scalars(select(User).where(id_in(User.id, wanted)))}
+
+
+async def account_of(session: AsyncSession, user_id: int | None) -> BotAccount | None:
+    """What the account of a source can do now; None when there is none any more. For administrators."""
+    account = (await accounts_by_ids(session, [user_id])).get(user_id or 0)
+    if account is None:
+        return None
+    keys_work = may_use_api_key(account)
+    held = await user_memberships(session, account)
+    return BotAccount(
+        account=account,
+        keys_work=keys_work,
+        takes_keys=await active_account(session, user_id) is not None,
+        does_more=account.is_admin or _more_than_sending(role for roles in held.values() for role in roles),
+        sends_to=await sends_to(session, account) if keys_work else [],
+    )
 
 
 async def project_names(session: AsyncSession, keys: Collection[str]) -> dict[str, str]:
@@ -141,12 +189,16 @@ async def sends_to(session: AsyncSession, account: User) -> list[Project]:
     return [project for project in projects if project.id in granted]
 
 
+def _more_than_sending(roles: Iterable[ResolvedRole]) -> bool:
+    return not {permission for role in roles for permission in role.permissions} <= {Permission.INGEST_CONVERSATIONS}
+
+
 async def _only_sends(session: AsyncSession, account: User, projects: Collection[Project]) -> bool:
     """Whether *account* holds nothing but ``ingest_conversations`` in *projects*."""
     if account.is_admin:
         return False
     roles = [role for project in projects for role in await get_user_roles(session, account, project)]
-    return {permission for role in roles for permission in role.permissions} <= {Permission.INGEST_CONVERSATIONS}
+    return not _more_than_sending(roles)
 
 
 async def named_projects(session: AsyncSession, keys: Sequence[str]) -> list[Project]:
@@ -211,12 +263,13 @@ async def mint_key(
     """Another key for the source's account, which may also send to the projects *keys* from now on.
 
     It is limited to every project the account may send to. The keys it has keep working until somebody ends them.
+    *admin* is asked again once the source is locked.
     """
     require_browser_session(admin.id, in_request=False)
-    source = await _sources.get(session, source_id)
+    source = await _sources.lock_with_account(session, source_id, admin)
     account = await active_account(session, source.service_account_id)
     if account is None:
-        raise ValidationError(_("The source has no active service account. Choose one first."), field="projects")
+        raise ValidationError(_("The source has no account that can get a key. Choose one first."), field="projects")
     added = await named_projects(session, keys)
     return await _give_key(session, source, account, added, admin, request)
 

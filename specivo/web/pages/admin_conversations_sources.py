@@ -19,6 +19,7 @@ The logic is ``conversation_bots`` and the conversations ``SourceService``.
 
 from __future__ import annotations
 
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -33,6 +34,7 @@ from specivo.core.exceptions import AppError, ConflictError
 from specivo.core.i18n import gettext as _
 from specivo.services import conversation_bots
 from specivo.services.conversation_bots import BotSourceCreate, NewKey
+from specivo.web import form_once
 from specivo.web.deps import redirect_to
 from specivo.web.meeting_form import posted_id
 from specivo.web.page_answers import MAX_SUGGESTIONS, PageRequest, field_errors, suggestions, text_of, texts_of
@@ -66,6 +68,7 @@ class SourceForm:
     on_source_delete: str = "purge"
     default_access: str = "members"
     lock_version: str = ""
+    form_token: str = ""
     errors: dict[str, str] = field(default_factory=dict)
 
     def settings(self) -> dict[str, Any]:
@@ -88,7 +91,7 @@ def _messages() -> dict[str, str]:
         "kind": _("Choose one of the options"),
         "name": _("Give the source a name of at most 100 characters, on one line"),
         "login": _("Use 3 to 100 lower-case letters, digits, hyphens and underscores"),
-        "service_account_id": _("Choose an active service account"),
+        "service_account_id": _("Choose an active service account that is not an administrator"),
         "projects": _("Choose 1 to %(count)s projects the bot sends to") % {"count": conversation_bots.MAX_PROJECTS},
         "on_source_delete": _("Choose one of the options"),
         "default_access": _("Choose one of the options"),
@@ -107,6 +110,7 @@ def _posted(data: FormData) -> SourceForm:
         on_source_delete=text_of(data, "on_source_delete", 20),
         default_access=text_of(data, "default_access", 20),
         lock_version=text_of(data, "lock_version", 20),
+        form_token=text_of(data, form_once.FIELD, 100),
     )
 
 
@@ -161,7 +165,7 @@ async def suggest_accounts(
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_SUGGESTIONS)] = 20,
 ) -> Response:
-    """Active service accounts."""
+    """Active service accounts that are no administrators."""
     return suggestions(map(_account_row, await conversation_bots.accounts_to_pick(page.db, q, offset, limit)))
 
 
@@ -175,7 +179,8 @@ async def sources_page(page: AdminPage, paging: Annotated[Paging, Depends(LIST_P
     """Every source with what it feeds."""
     rows, total = await _service.list_all(page.db, paging.offset, paging.limit)
     facts = await conversations.source_facts.facts(page.db, [row.id for row in rows])
-    listed = [(source, facts[source.id]) for source in await _service.to_out(page.db, rows, page.user)]
+    accounts = await conversation_bots.accounts_by_ids(page.db, [row.service_account_id for row in rows])
+    listed = [(row, facts[row.id], accounts.get(row.service_account_id or 0)) for row in rows]
     context = {"sources": listed, "total": total, "paging": paging, "app_address": absolute_url("/")}
     return await render(page, "conversations_sources.html", "sources", context)
 
@@ -186,6 +191,7 @@ async def _new_page(page: PageRequest, form: SourceForm, status_code: int = 200)
         "form": form,
         "chosen_account": _choice(_account_row(chosen)) if chosen is not None else None,
         "chosen_projects": await _picked_projects(page, form.projects),
+        "form_token": form_once.new_token(),
         "crumb": _("New source"),
     }
     return await render(page, "conversations_source_new.html", "sources", context, status_code)
@@ -215,12 +221,20 @@ async def create_source(page: AdminPage) -> Response:
     data = _parsed(BotSourceCreate, form, {**values, "settings": form.settings()})
     if data is None:
         return await _new_page(page, form, 422)
-    minted = await page.attempt(
-        lambda: conversation_bots.create_with_account(page.db, data, page.user, page.request), form.refuse
-    )
+
+    async def create() -> NewKey:
+        async with _first_time(page, form):
+            return await conversation_bots.create_with_account(page.db, data, page.user, page.request)
+
+    minted = await page.attempt(create, form.refuse)
     if minted is None:
         return await _new_page(page, form, 422)
     return await _source_page(page, minted.source_id, Shown(minted=minted, notice="created"), 201)
+
+
+def _first_time(page: PageRequest, form: SourceForm) -> AbstractAsyncContextManager[None]:
+    message = _("This form was sent already. Look for the source in the list before you send it again.")
+    return form_once.once(page.user.id, form.form_token, message)
 
 
 async def _create_for_account(page: PageRequest, form: SourceForm) -> Response:
@@ -229,7 +243,12 @@ async def _create_for_account(page: PageRequest, form: SourceForm) -> Response:
     data = _parsed(SourceCreate, form, values)
     if data is None:
         return await _new_page(page, form, 422)
-    source = await page.attempt(lambda: conversation_bots.create_for_account(page.db, data, page.user), form.refuse)
+
+    async def create() -> conversations.ChatSource:
+        async with _first_time(page, form):
+            return await conversation_bots.create_for_account(page.db, data, page.user)
+
+    source = await page.attempt(create, form.refuse)
     if source is None:
         return await _new_page(page, form, 422)
     return redirect_to(f"{SOURCES}{source.id}/?notice=created", 303)
@@ -263,16 +282,15 @@ async def _source_page(page: PageRequest, source_id: int, shown: Shown, status_c
     row = await _service.get(page.db, source_id)
     source = (await _service.to_out(page.db, [row], page.user))[0]
     form = shown.form or _form_of(source)
-    account = await conversation_bots.active_account(page.db, source.service_account_id)
     chosen = await conversation_bots.active_account(page.db, posted_id(form.service_account_id))
     context = {
         "source": source,
         "facts": (await conversations.source_facts.facts(page.db, [source.id]))[source.id],
         "form": form,
         "key_form": shown.key_form,
-        "account": account,
+        "bot": await conversation_bots.account_of(page.db, source.service_account_id),
+        "form_token": form_once.new_token(),
         "chosen_account": _choice(_account_row(chosen)) if chosen is not None else None,
-        "sends_to": await conversation_bots.sends_to(page.db, account) if account is not None else [],
         "chosen_projects": await _picked_projects(page, shown.key_form.projects),
         "minted": shown.minted,
         "notice": shown.notice if shown.notice in _NOTICES else "",
@@ -294,7 +312,7 @@ async def update_source(source_id: int, page: AdminPage) -> Response:
     await _service.get(page.db, source_id)
     form = _posted(await page.request.form())
     values = {"lock_version": posted_id(form.lock_version), "name": form.name, "settings": form.settings()}
-    if form.service_account_id:  # none picked, as when the account is locked: the source keeps the one it has
+    if form.service_account_id:  # none, as when the account can no longer be picked: it stays
         values["service_account_id"] = posted_id(form.service_account_id)
     data = _parsed(SourceUpdate, form, values)
     if data is not None:
@@ -321,15 +339,19 @@ async def change_source_status(source_id: int, page: AdminPage) -> Response:
 async def make_source_key(source_id: int, page: AdminPage) -> Response:
     """Another API key for the source's account, shown this once."""
     await _service.get(page.db, source_id)
-    projects = texts_of(await page.request.form(), "projects")
+    data = await page.request.form()
+    projects = texts_of(data, "projects")
     key_form = KeyForm(projects)
 
     def refuse(exc: AppError) -> None:
         key_form.error = exc.message
 
-    minted = await page.attempt(
-        lambda: conversation_bots.mint_key(page.db, source_id, projects, page.user, page.request), refuse
-    )
+    async def mint() -> NewKey:
+        message = _("This form was sent already and made a key. If you did not see it, revoke it and make another.")
+        async with form_once.once(page.user.id, text_of(data, form_once.FIELD, 100), message):
+            return await conversation_bots.mint_key(page.db, source_id, projects, page.user, page.request)
+
+    minted = await page.attempt(mint, refuse)
     if minted is None:
         return await _source_page(page, source_id, Shown(key_form=key_form), 422)
     return await _source_page(page, source_id, Shown(minted=minted), 201)

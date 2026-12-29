@@ -20,6 +20,19 @@
 {% else %}<span class="sp-im-chip sp-im-chip-ok" data-status="active">{% trans %}Active{% endtrans %}</span>{% endif %}
 {%- endmacro %}
 
+{# What keeps the account of a source from sending, or only seems to. A lock stops no API key. #}
+{% macro account_state(account, short=false) -%}
+{% if not account %}<span class="sp-text-muted">{% trans %}None: nobody can send{% endtrans %}</span>
+{%- elif account.status == "deactivated" %} <span class="sp-conv-account-state" data-state="deactivated">{% trans %}Deactivated: nobody can send{% endtrans %}</span>
+{%- elif account.status == "locked" %} <span class="sp-conv-account-state" data-state="locked">{% if short %}{% trans %}Locked, can still send{% endtrans %}{% else %}{% trans %}Locked: its API keys still work. Revoke them, or deactivate the account.{% endtrans %}{% endif %}</span>
+{%- endif %}
+{%- endmacro %}
+
+{# The account of a source may do more than a bot has to. #}
+{% macro does_more(account, keys_work, testid) -%}
+<p class="flash flash-warning sp-conv-flash" data-testid="{{ testid }}">{% if account.is_admin %}{% trans login=account.login %}%(login)s is an administrator, and no bot should be one. Choose another account.{% endtrans %}{% if keys_work %} {% trans %}The API keys it has keep working until you revoke them.{% endtrans %}{% endif %}{% else %}{% trans login=account.login %}%(login)s may do more than send messages, and so may its API keys. For a bot, use an account with the role “Conversation bot” and nothing else.{% endtrans %}{% endif %}</p>
+{%- endmacro %}
+
 {% macro erasure_status(status) -%}
 {% if status == "preview" %}<span class="sp-im-chip sp-im-chip-quiet" data-status="preview">{% trans %}Not confirmed{% endtrans %}</span>
 {% elif status == "running" %}<span class="sp-im-chip sp-im-chip-info" data-status="running">{% trans %}Running{% endtrans %}</span>

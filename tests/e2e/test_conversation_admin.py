@@ -76,6 +76,13 @@ def test_a_bot_connects_with_what_the_page_showed_and_a_person_is_erased(
     expect(page.get_by_test_id("source-service-account")).to_have_text(f"bot-{key.lower()}")
     assert raw_key not in page.content()
 
+    # A double click makes one more key, and shows it.
+    with page.expect_navigation():
+        page.get_by_test_id("source-new-key").dblclick()
+    expect(page.get_by_test_id("source-minted-key")).to_have_value(re.compile("^spv_"))
+    account = "(SELECT service_account_id FROM conv.sources WHERE id = $1)"
+    assert db_value(f"SELECT count(*) FROM api_keys WHERE user_id = {account}", bot.source_id) == 2
+
     # The bot works with it.
     code = api_client.post(f"/api/v1/projects/{key}/conversations/connect-codes/", json={"access": "project"})
     assert code.status_code == 201, code.text

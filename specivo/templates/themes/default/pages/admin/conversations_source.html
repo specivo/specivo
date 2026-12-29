@@ -2,7 +2,7 @@
 {% from "components/choice_field.html" import choice_field %}
 {% from "components/pick_list.html" import pick_list %}
 {% from "pages/admin/_inbound_mail_macros.html" import reveal_field %}
-{% from "pages/admin/_conversations_macros.html" import bot_needs, field_error, invalid, kind_name, refused, source_settings, source_status %}
+{% from "pages/admin/_conversations_macros.html" import account_state, bot_needs, does_more, field_error, invalid, kind_name, refused, source_settings, source_status %}
 
 {# Administration → Conversations → one source. An API key appears in the answer to its making only. #}
 
@@ -38,12 +38,13 @@
 
 <section class="sp-im-health" aria-label="{{ _('Facts') }}">
   <dl class="sp-im-facts">
-    <div><dt>{% trans %}Service account{% endtrans %}</dt><dd data-testid="source-service-account">{% if account %}<a href="{{ base }}/admin/users/{{ account.id }}/">{{ account.login }}</a>{% else %}{% trans %}None that is active: nobody can send{% endtrans %}{% endif %}</dd></div>
-    <div><dt>{% trans %}Sends to{% endtrans %}</dt><dd data-testid="source-sends-to">{% if sends_to %}{{ sends_to | map(attribute="key") | join(", ") }}{% else %}{% trans %}No project{% endtrans %}{% endif %}</dd></div>
+    <div><dt>{% trans %}Service account{% endtrans %}</dt><dd data-testid="source-service-account">{% if bot %}<a href="{{ base }}/admin/users/{{ bot.account.id }}/">{{ bot.account.login }}</a>{% endif %}{{ account_state(bot.account if bot else none) }}</dd></div>
+    <div><dt>{% trans %}Sends to{% endtrans %}</dt><dd data-testid="source-sends-to">{% if bot and bot.sends_to %}{{ bot.sends_to | map(attribute="key") | join(", ") }}{% else %}{% trans %}No project{% endtrans %}{% endif %}</dd></div>
     <div><dt>{% trans %}Chats{% endtrans %}</dt><dd data-testid="source-chats">{{ facts.chats }}{% if facts.archived %} {% trans count=facts.archived %}({{ count }} archived){% pluralize %}({{ count }} archived){% endtrans %}{% endif %}</dd></div>
     <div><dt>{% trans %}Last messages received{% endtrans %}</dt><dd>{% if facts.last_ingest_at %}{{ facts.last_ingest_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd></div>
   </dl>
 </section>
+{% if bot and bot.does_more and not minted %}{{ does_more(bot.account, bot.keys_work, "source-wide") }}{% endif %}
 
 <div class="sp-im-grid">
   <section class="card sp-card-pad sp-im-card" aria-labelledby="source-settings-title">
@@ -79,16 +80,18 @@
       </form>
     </section>
 
-    {% if account %}
+    {% if bot and bot.takes_keys %}
     <section class="card sp-card-pad sp-im-card" aria-labelledby="source-newkey-title">
       <h3 class="sp-card-h3 sp-conv-h" id="source-newkey-title">{% trans %}New API key{% endtrans %}</h3>
-      <p class="sp-text-muted sp-im-card-lead">{% trans login=account.login %}A key was shown once, when it was made. A new one is limited to every project %(login)s sends to. The older keys keep working until you revoke them on the page of the account.{% endtrans %}</p>
-      <form method="post" action="{{ base }}/admin/conversations/sources/{{ source.id }}/key/" data-testid="source-key-form">
+      <p class="sp-text-muted sp-im-card-lead">{% trans login=bot.account.login %}A key was shown once, when it was made. A new one is limited to every project %(login)s sends to. The older keys keep working until you revoke them on the page of the account.{% endtrans %}</p>
+      <form method="post" action="{{ base }}/admin/conversations/sources/{{ source.id }}/key/" data-sp-submit-once data-testid="source-key-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="form_token" value="{{ form_token }}">
         {{ pick_list("projects", "source-projects", base ~ "/admin/conversations/sources/projects/", {
              "label": _("More projects it sends to (optional)"), "list": _("Projects"), "placeholder": _("Search projects"),
              "hint": _("The account gets the role “Conversation bot” there.")
            }, chosen_projects, "source-projects", error=key_form.error) }}
+        {% if bot.does_more %}<p class="flash flash-warning sp-conv-flash" data-testid="source-key-wide">{% trans login=bot.account.login %}The key may do whatever %(login)s may do in these projects, not only send messages.{% endtrans %}</p>{% endif %}
         <button type="submit" class="sp-btn sp-btn-ghost" data-testid="source-new-key">{% trans %}Make API key{% endtrans %}</button>
       </form>
     </section>

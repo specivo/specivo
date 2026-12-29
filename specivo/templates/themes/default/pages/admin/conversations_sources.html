@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import pagination %}
-{% from "pages/admin/_conversations_macros.html" import bot_needs, kind_name, source_status %}
+{% from "pages/admin/_conversations_macros.html" import account_state, bot_needs, kind_name, source_status %}
 
 {# Administration → Conversations → Sources (specivo.web.pages.admin_conversations_sources). #}
 
@@ -28,11 +28,11 @@
         </tr>
       </thead>
       <tbody>
-        {% for source, facts in sources %}
+        {% for source, facts, account in sources %}
         <tr data-testid="source-row" data-source="{{ source.id }}">
           <td class="sp-im-main"><a href="{{ base }}/admin/conversations/sources/{{ source.id }}/">{{ source.name }}</a></td>
           <td data-label="{{ _('Kind') }}">{{ kind_name(source.kind) }}</td>
-          <td data-label="{{ _('Service account') }}">{% if source.service_account %}{{ source.service_account.login }}{% else %}<span class="sp-text-muted">{% trans %}None: nobody can send{% endtrans %}</span>{% endif %}</td>
+          <td data-label="{{ _('Service account') }}">{% if account %}{{ account.login }}{% endif %}{{ account_state(account, short=true) }}</td>
           <td data-label="{{ _('Status') }}">{{ source_status(source.status) }}</td>
           <td data-label="{{ _('Chats') }}" data-testid="source-chats">{{ facts.chats }}{% if facts.archived %} <span class="sp-text-muted">{% trans count=facts.archived %}({{ count }} archived){% pluralize %}({{ count }} archived){% endtrans %}</span>{% endif %}</td>
           <td data-label="{{ _('Last messages received') }}" class="sp-nowrap">{% if facts.last_ingest_at %}{{ facts.last_ingest_at | localdt(user.timezone) }}{% else %}<span class="sp-text-muted">{% trans %}Never{% endtrans %}</span>{% endif %}</td>

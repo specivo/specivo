@@ -12,8 +12,9 @@
 <h2 class="sp-im-source-name sp-conv-title">{% trans %}New source{% endtrans %}</h2>
 {% if form.errors %}{{ refused(form.errors.form or _("Nothing was saved. Check the marked fields."), "source-problem") }}{% endif %}
 
-<form class="card sp-card-pad sp-im-card sp-conv-form" method="post" action="{{ base }}/admin/conversations/sources/" novalidate data-testid="source-form" x-data="{ account: '{{ form.account }}' }">
+<form class="card sp-card-pad sp-im-card sp-conv-form" method="post" action="{{ base }}/admin/conversations/sources/" novalidate data-sp-submit-once data-testid="source-form" x-data="{ account: '{{ form.account }}' }">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="form_token" value="{{ form_token }}">
   <div class="form-group">
     <label class="form-label" for="source-kind">{% trans %}Kind{% endtrans %}</label>
     <select class="form-input" id="source-kind" name="kind"{{ invalid(form, "kind", "source-kind") }} data-testid="source-kind">
