@@ -54,6 +54,7 @@ sprint, wiki) that the rest of this guide uses.
 | Link commits and pull requests from GitHub, GitLab, Gitea or Forgejo to issues | [Repository integrations](integrations/repositories.md) |
 | Notify another system when issues or wiki pages change | [Outgoing webhooks](integrations/webhooks.md) |
 | Connect a Specivo Speech service for recordings and transcripts | [Speech service connection](integrations/speech-service.md) |
+| Read and search the chats with your clients | [Chats of a project](integrations/chats.md) |
 | Record a Telegram group chat in a project | [Connect a Telegram chat](integrations/telegram.md) |
 | Send a group chat to a project with a bot service | [Chat sources](integrations/chat-sources.md) |
 | See which messages of clients still wait for an answer | [Requests in chats](integrations/client-requests.md) |

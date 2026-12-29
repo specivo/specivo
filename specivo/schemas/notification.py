@@ -60,7 +60,7 @@ class NotificationProjectOut(_FromView):
 
 class NotificationSubjectOut(_FromView):
     """What the notification is about: an issue, a meeting (``ref`` ``meeting:ACME/12``), a chat
-    (``conversation``, ``chat:ACME/7``; no page yet, so an empty ``url``), a recurring pattern,
+    (``conversation``, ``chat:ACME/7``), a recurring pattern,
     or an administration page (``admin``, an incoming mail alert)."""
 
     type: Literal["issue", "meeting", "conversation", "recurring_pattern", "admin"] = "issue"

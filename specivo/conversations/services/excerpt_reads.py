@@ -248,6 +248,22 @@ async def ids_covering(session: AsyncSession, conversation_id: int, kind: str, n
     return set(rows)
 
 
+async def ids_of_passages(session: AsyncSession, conversation_id: int, numbers: Iterable[int]) -> set[int]:
+    """The excerpts of the conversation with a part that starts or ends on one of the passages *numbers*."""
+    wanted = sorted(set(numbers))
+    if not wanted:
+        return set()
+    rows = await session.scalars(
+        select(ExcerptPart.excerpt_id)
+        .where(
+            ExcerptPart.conversation_id == conversation_id,
+            or_(ExcerptPart.passage_number.in_(wanted), ExcerptPart.end_passage_number.in_(wanted)),
+        )
+        .distinct()
+    )
+    return set(rows)
+
+
 async def part_positions(session: AsyncSession, ids: Iterable[int]) -> dict[int, list[tuple[int, int]]]:
     """The reading positions each part of the excerpts *ids* runs over: ``[(first, last), ...]`` in part order.
 

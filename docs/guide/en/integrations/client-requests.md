@@ -5,8 +5,9 @@ wrote until staff answer, the messages are linked to an issue, or somebody says 
 It uses the order and the times of the messages only: no AI is needed for it. If you like, an AI can
 [suggest](#suggestions-of-an-ai) what looks like a request, and a person decides.
 
-Requests work in every chat that a [chat source](chat-sources.md) sends. For now you work with them
-through the REST API.
+Requests work in every chat that a [chat source](chat-sources.md) sends. You can mark a
+message as a request on [the page of the chat](chats.md#what-you-can-do-with-a-message). Everything else
+goes through the REST API for now.
 
 ## What becomes a request
 
@@ -94,7 +95,7 @@ Every five minutes Specivo looks for requests that wait too long, and sends a
   agent gets one only if the person it works for may open the chat too. An administrator without a role
   in the project is not told.
 - One notification covers all overdue requests of a chat. It names the chat, never what was written.
-  It cannot open the chat yet, because chats have no page of their own so far.
+  Click it to open the chat.
 - When somebody answers, links or dismisses a request, it leaves the notification. After the last one
   the notification is **Done**.
 - After a reminder that came late, for example because the server was down, the second one comes a full

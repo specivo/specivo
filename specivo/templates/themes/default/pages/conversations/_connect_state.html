@@ -1,0 +1,19 @@
+{# What became of a connect code: the chat it connected, or that it is no good any more. #}
+{% if state == "connected" %}
+<div class="sp-import-body" data-testid="connect-done">
+  <p tabindex="-1" role="status" data-sp-connect-focus><strong>{% trans %}Connected.{% endtrans %}</strong> {{ chat_title or _("The chat") }}</p>
+  <p>{% trans %}New messages appear on the chat's page. Next, say who the people in the chat are.{% endtrans %}</p>
+</div>
+<footer class="sp-import-footer">
+  <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-connect">{% trans %}Close{% endtrans %}</button>
+  <a class="sp-btn sp-btn-primary" href="{{ chat_url | prefixed }}" data-testid="connect-open">{% trans %}Open the chat{% endtrans %}</a>
+</footer>
+{% else %}
+<div class="sp-import-body" data-testid="connect-expired">
+  <p tabindex="-1" role="status" data-sp-connect-focus>{% trans %}The code does not work any more: it expired, or it was used without connecting a chat you may open. Get a new one.{% endtrans %}</p>
+</div>
+<footer class="sp-import-footer">
+  <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-connect">{% trans %}Close{% endtrans %}</button>
+  <button type="button" class="sp-btn sp-btn-primary" data-sp-connect-again data-testid="connect-again">{% trans %}Get a new code{% endtrans %}</button>
+</footer>
+{% endif %}

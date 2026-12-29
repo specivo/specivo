@@ -19,9 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core import notification_templates as tpl
+from specivo.core.app_url import absolute_url
+from specivo.core.i18n import gettext as _
 from specivo.models.notification import Notification, NotificationCategory
 from specivo.models.user import User
 from specivo.services.channels.base import NotificationPayload
+from specivo.services.conversation_urls import chat_url
 from specivo.services.notification_email_payload import render_email
 from specivo.services.notification_preferences import resolve_channels
 from specivo.services.notification_render_chats import CHAT_SUBJECT, Counts, counts_of, still_held, visible_chats
@@ -40,6 +43,7 @@ class ChatMail:
     project_name: str
     chat_ref: str
     chat_title: str
+    url: str
     counts: Counts
 
     def payload(self) -> NotificationPayload:
@@ -51,6 +55,8 @@ class ChatMail:
             "chat_title": self.chat_title,
             "chat_ref": self.chat_ref,
             "project_name": self.project_name,
+            "url": self.url,
+            "link_label": _("Open the chat"),
         }
         return NotificationPayload(
             event_type=CHAT_SUBJECT,
@@ -117,6 +123,7 @@ async def _of_user(
             project_name=project.name,
             chat_ref=ref,
             chat_title=chat.title or ref,
+            url=absolute_url(chat_url(project.key, chat.number)),
             counts=counts,
         )
     return out

@@ -508,7 +508,15 @@ SOURCE_REASON = (
     "a bot service's own calls about chats, which return no message: test_chat_sources.py, test_chat_ingest.py"
 )
 REPORT_REASON = "counts of chats, not of meetings: swept in test_conversation_reports.py"
+PAGE_REASON = "pages and fragments of chats, not of meetings: every one is swept in test_chat_pages_privacy.py"
 EXEMPT_READS: dict[tuple[str, str], str] = {
+    ("GET", "/projects/{}/conversations/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/clients/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/connect/{}/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/messages/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/people/choices/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/members/choices/"): PAGE_REASON,
     ("GET", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/passages/"): CHAT_REASON,

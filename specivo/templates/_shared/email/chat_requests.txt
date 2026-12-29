@@ -2,3 +2,6 @@
 
 {{ chat_title }}
 {{ project_name }} · {{ chat_ref }}
+{% if url %}
+{{ link_label }}: {{ url }}
+{% endif %}

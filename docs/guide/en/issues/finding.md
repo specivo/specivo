@@ -137,8 +137,8 @@ of one speaker count as one result; in a chat, a pause of more than five minutes
 **From an imported file** next to the time means that somebody
 [imported](../integrations/chat-sources.md#import-older-history) at least a part of it and the chat
 itself has not confirmed it.
-A meeting result opens the transcript at that passage. Chats have no page of their own yet, so
-their results are not links.
+A meeting result opens the transcript at that passage, and a chat result opens the chat at
+that message.
 
 You find only what you may open: a chat that is limited to its members appears in nobody else's
 results or counts. Redacted and deleted words are gone from search at once. Visitors who are not

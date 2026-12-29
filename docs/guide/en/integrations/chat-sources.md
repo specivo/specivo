@@ -72,7 +72,8 @@ the project too. Otherwise calls are refused with `403 on_behalf_of_not_permitte
 A chat is connected with a code, so nobody can add the bot to a group and send its messages to your
 project.
 
-1. A person with **Manage conversations** makes a code for the project:
+1. A person with **Manage conversations** makes a code for the project, on [the page of its
+   chats](chats.md#connect-a-chat) or with:
 
     ```bash
     curl -X POST https://specivo.example.com/api/v1/projects/ACME/conversations/connect-codes/ \
@@ -208,7 +209,8 @@ counts as one of:
 
 With a link you prove that a chat account is yours:
 
-1. Signed in to Specivo, make a code. An API key cannot do this, so use a login
+1. Signed in to Specivo, make a code: in your profile, under **Linked chat accounts**, click **Link an
+   account**. You can also use the API. An API key cannot do this, so use a login
    token, which `POST /api/v1/auth/login/` returns, or a browser session:
 
     ```bash

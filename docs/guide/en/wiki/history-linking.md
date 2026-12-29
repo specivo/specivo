@@ -195,7 +195,7 @@ project's AI provider found in its issues and pages (see
 meetings held for a version or sprint (see
 [Meetings in the link graph](../projects/meeting-passages.md#meetings-in-the-link-graph)). It also
 shows the chats whose messages are linked to the item, as speech bubbles: "discussed in", or
-"requested in" for an issue that a client asked for there. A chat has no page yet, so clicking it opens nothing.
+"requested in" for an issue that a client asked for there. Click a chat to open its page.
 A chat usually covers many topics, so the graph shows the chat, and its client
 when **Clients** is ticked, but not the other issues discussed in it.
 Several quotes from one meeting or chat are one line in the picture, with their number ("2 quotes") in

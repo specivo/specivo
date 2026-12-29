@@ -1,0 +1,89 @@
+{# The chats of a project the reader may open (`rows`: services.chat_pages.ChatRow), latest activity first.
+   Titles, clients and sources are plain text, escaped. #}
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs, pagination %}
+{% from "components/filter_combobox.html" import filter_combobox %}
+{% from "pages/conversations/_macros.html" import status_badge, access_badge %}
+
+{% block title %}{% trans %}Chats{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% macro connect_button() %}
+<button type="button" class="sp-btn sp-btn-primary" data-open-modal="sp-connect" data-testid="chat-connect">{% trans %}Connect a chat{% endtrans %}</button>
+{% endmacro %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Chats")}
+]) }}
+
+<div class="page-header">
+  <div>
+    <h1>{% trans %}Chats{% endtrans %}</h1>
+    <p class="sp-meeting-lead">{% trans %}Conversations with clients that a bot records into this project.{% endtrans %}</p>
+  </div>
+  {% if rights.manage and (rows or filtered or paging.page > 1) %}
+  <div class="page-header-actions">{{ connect_button() }}</div>
+  {% endif %}
+</div>
+
+{% if not rows and not filtered and paging.page == 1 %}
+<div class="sp-meeting-empty" data-testid="chats-empty">
+  <h2>{% trans %}No chats yet{% endtrans %}</h2>
+  <p>{% trans %}A bot in a group chat records what is written there from the moment it is connected. Earlier messages are not read.{% endtrans %}</p>
+  <p>{% trans %}The bot posts a notice in the chat that the conversation is recorded, and pins it where it may. Tell the people in the chat before you connect it.{% endtrans %}</p>
+  {% if rights.manage %}{{ connect_button() }}
+  {% else %}<p>{% trans %}You see here the chats you may open. People who manage the project's chats connect new ones and add members.{% endtrans %}</p>{% endif %}
+</div>
+{% else %}
+<form method="get" action="{{ list_url | prefixed }}" class="sp-form-row sp-meeting-filters sp-chat-list-filters" data-testid="chat-filters">
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-chat-q">{% trans %}Title{% endtrans %}</label>
+    <input type="search" id="sp-chat-q" name="q" class="filter-input" maxlength="200" value="{{ filters.q or '' }}">
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-chat-state">{% trans %}State{% endtrans %}</label>
+    <select id="sp-chat-state" name="status" class="filter-select">
+      {% set labels = {"pending": _("Waiting for the bot"), "active": _("Active"), "paused": _("Paused"), "archived": _("Archived")} %}
+      <option value="">{% trans %}Any state{% endtrans %}</option>
+      {% for name in statuses %}<option value="{{ name }}"{% if filters.status == name %} selected{% endif %}>{{ labels[name] }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-chat-client">{% trans %}Client{% endtrans %}</label>
+    {{ filter_combobox("client", _("Client"), _("Any client"), (list_url | prefixed) ~ "clients/", "choice", chip=client_chip, input_id="sp-chat-client") }}
+  </div>
+  <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button>
+  {% if filtered %}<a class="sp-meeting-clear" href="{{ list_url | prefixed }}">{% trans %}Clear filters{% endtrans %}</a>{% endif %}
+</form>
+
+{% if rows %}
+<ol class="sp-meeting-list" data-testid="chat-list">
+  {% for row in rows %}
+  {% set chat = row.chat %}
+  <li class="sp-chat-row" data-testid="chat-row" data-number="{{ chat.number }}">
+    <div class="sp-meeting-row-main">
+      <a class="sp-meeting-row-title" href="{{ list_url | prefixed }}chat/{{ chat.number }}/">{{ chat.title or _("Chat %(number)s") % {"number": chat.number} }}</a>
+      <div class="sp-meeting-row-meta">
+        {% if chat.client %}<span class="sp-meeting-location" data-testid="chat-row-client">{{ chat.client.name }}</span>{% endif %}
+        <span class="sp-meeting-location">{% if row.source %}{{ source_label(row.source.kind) }}{% else %}{% trans %}Kept by hand{% endtrans %}{% endif %}</span>
+        <span>{% if chat.last_message_at %}{% trans when=chat.last_message_at | localdt(user.timezone) %}Last message %(when)s{% endtrans %}{% else %}{% trans %}No messages yet{% endtrans %}{% endif %}</span>
+      </div>
+    </div>
+    <div class="sp-meeting-row-badges">
+      {% if row.open_requests %}<span class="sp-meeting-badge sp-meeting-badge-scheduled" data-testid="chat-open-requests">{% trans count=row.open_requests %}{{ count }} open request{% pluralize %}{{ count }} open requests{% endtrans %}</span>{% endif %}
+      {{ access_badge(chat.access) }}
+      {{ status_badge(chat.status) }}
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% elif not paging.past_end(total) %}
+<p class="sp-meeting-none" data-testid="chats-none">{% trans %}No chats match these filters.{% endtrans %}</p>
+{% endif %}
+{{ pagination(total, paging, list_url, query=filter_query) }}
+{% endif %}
+
+{% if rights.manage %}{% include "pages/conversations/_connect.html" %}{% endif %}
+{% endblock %}

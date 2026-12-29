@@ -115,7 +115,7 @@ class CalendarItem:
     ``end`` instants and the ``timezone`` they were planned in. ``ref`` is
     the item's ref in the item-ref grammar (``ACME-12``) when its kind has
     one (``version:ACME/1.4.0``, ``pattern:ACME/3`` for plans), else None;
-    ``url`` is None when the item has no web page. ``source_id`` is the id of the row
+    ``url`` is always set. ``source_id`` is the id of the row
     behind it (issue, version, sprint, pattern), ``updated_at`` and
     ``lock_version`` its last change, for feeds that need stable UIDs and
     sequence numbers.
@@ -123,7 +123,7 @@ class CalendarItem:
 
     kind: str
     title: str
-    url: str | None
+    url: str
     project_key: str
     start: date | datetime
     end: date | datetime | None = None

@@ -28,7 +28,7 @@ class CalendarItemOut(BaseModel):
         "version:ACME/1.4.0, sprint:ACME/Sprint 12 or "
         "pattern:ACME/3 (a recurring task's pattern); null for a meeting series' occurrence that has no meeting yet"
     )
-    url: str | None
+    url: str
     title: str
     project: str
     date: dt.date = Field(description="The day the item is listed on, in your time zone")

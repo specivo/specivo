@@ -64,8 +64,12 @@ def _path_key(request: Request) -> str | None:
 
 async def load_project_navigation(request: Request, db: AsyncSession, user: User, project: Project) -> None:
     """Work out *project*'s sidebar entries for *user*, once per full page load and project."""
-    if not renders_full_page(request):
-        return
+    if renders_full_page(request):
+        await load_navigation_for_answer(request, db, user, project)
+
+
+async def load_navigation_for_answer(request: Request, db: AsyncSession, user: User, project: Project) -> None:
+    """:func:`load_project_navigation` for a request that is no page load but answers with a page: a refused form."""
     known = getattr(request.state, PROJECT_NAVIGATION_STATE_KEY, None)
     if isinstance(known, ProjectNavigation) and known.project_id == project.id:
         return

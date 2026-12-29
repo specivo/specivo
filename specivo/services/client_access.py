@@ -16,6 +16,8 @@
 
 The client of a chat or of an external participant is shown to whoever may
 open that chat or see that person: :func:`client_refs` is not a read check.
+An id that came with a request is resolved with :func:`named_to` or
+:func:`choosable`, never with it: names could be read by trying ids.
 """
 
 from __future__ import annotations
@@ -214,6 +216,32 @@ async def client_refs(session: AsyncSession, project_id: int, client_ids: Iterab
         .where(ClientProject.project_id == project_id, id_in(Client.id, wanted))
     )
     return {row.id: ClientRefOut.model_validate(row) for row in rows}
+
+
+async def named_to(session: AsyncSession, reader: User, project: Project, client_id: int) -> ClientRefOut | None:
+    """The client of *project* with this id, when *reader* may know it; None else, as for an id nobody has.
+
+    They may when they see the project's clients (:func:`viewable`, an agent's person too), or when a chat they
+    may open is held with it.
+    """
+    ref = (await client_refs(session, project.id, {client_id})).get(client_id)
+    if ref is None or await viewable(session, reader, [project]):
+        return ref
+    held_with = conversations.ConversationFilters(client_id=client_id)
+    _chats, total = await conversations.ConversationService().list_for_reader(
+        session, project.id, reader, held_with, offset=0, limit=1
+    )
+    return ref if total else None
+
+
+async def choosable(
+    session: AsyncSession, actor: User, project_id: int, client_id: int, current: int | None = None
+) -> ClientRefOut | None:
+    """The client *actor* chose for a chat of the project, to show it again: the chat's *current* one, or one they
+    may choose (:func:`may_choose`). None for any other id, whether a client has it or not."""
+    if client_id != current and not await may_choose(session, actor, project_id, client_id, current):
+        return None
+    return (await client_refs(session, project_id, {client_id})).get(client_id)
 
 
 async def attended(session: AsyncSession, client_id: int, project_ids: Iterable[int]) -> conversations.ClientAttendance:

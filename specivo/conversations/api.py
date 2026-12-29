@@ -13,7 +13,9 @@ here (:func:`register_ports`).
   visibility clause, refs, and the checks of a write.
 - **Chats** (:mod:`~specivo.conversations.services.chat_service`,
   :mod:`~specivo.conversations.services.message_list`): the list, create,
-  change, members, delete; messages by time or number, and their redaction.
+  change, members, delete; messages by time or number, a page's window of
+  them, and their redaction; what a chat's page says about it
+  (:mod:`~specivo.conversations.services.chat_facts`).
 - **Ingest**: sources and connect codes
   (:mod:`~specivo.conversations.services.source_service`,
   :mod:`~specivo.conversations.services.connect_codes`), a source's chats and
@@ -185,10 +187,12 @@ from specivo.conversations.services import activity as chat_activity
 from specivo.conversations.services import (
     chat_accounts,
     chat_excerpts,
+    chat_facts,
     chat_people,
     erasure,
     erasure_reads,
     erasure_subject,
+    file_messages,
     history_import,
     history_import_rows,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
@@ -206,6 +210,7 @@ from specivo.conversations.services import request_report as chat_request_report
 from specivo.conversations.services import requests as chat_requests
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
 from specivo.conversations.services.connect_codes import create as create_connect_code
+from specivo.conversations.services.connect_codes import state_of as connect_code_state
 from specivo.conversations.services.conversation_service import by_ids as conversations_by_ids
 from specivo.conversations.services.conversation_service import (
     create,
@@ -232,6 +237,7 @@ from specivo.conversations.services.excerpt_reads import by_ids as excerpts_by_i
 from specivo.conversations.services.excerpt_reads import homes as excerpt_homes
 from specivo.conversations.services.excerpt_reads import ids_covering as excerpts_covering
 from specivo.conversations.services.excerpt_reads import ids_ending_on as excerpts_ending_on
+from specivo.conversations.services.excerpt_reads import ids_of_passages as excerpts_of_passages
 from specivo.conversations.services.excerpt_reads import of_conversation as excerpts_of_conversation
 from specivo.conversations.services.excerpt_reads import order_columns as excerpt_order
 from specivo.conversations.services.excerpt_reads import part_positions as excerpt_part_positions
@@ -265,7 +271,14 @@ from specivo.conversations.services.legal_hold import held as conversations_on_h
 from specivo.conversations.services.legal_hold import set_hold as set_legal_hold
 from specivo.conversations.services.link_codes import create as create_link_code
 from specivo.conversations.services.message_deletion import delete_message, hidden_numbers
-from specivo.conversations.services.message_list import MessageFilters, list_messages, speaker_labels
+from specivo.conversations.services.message_list import (
+    MessageFilters,
+    MessageWindow,
+    WindowAsk,
+    list_messages,
+    read_window,
+    speaker_labels,
+)
 from specivo.conversations.services.message_list import redact as redact_message
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
 from specivo.conversations.services.orphan_sweep import PROJECT_GONE as FINDING_PROJECT_GONE
@@ -467,6 +480,7 @@ __all__ = [
     "MODE_BACKFILL",
     "ChatSource",
     "SourceService",
+    "connect_code_state",
     "create_connect_code",
     "ingest_batch_group",
     "ingest_events",
@@ -485,6 +499,9 @@ __all__ = [
     "Grant",
     "Journal",
     "MessageFilters",
+    "MessageWindow",
+    "WindowAsk",
+    "read_window",
     "audit_hidden_write",
     "conversation_not_found",
     "conversation_reader_ids",
@@ -598,6 +615,8 @@ __all__ = [
     "notice_for_source",
     "notice_texts",
     "chat_excerpts",
+    "chat_facts",
+    "file_messages",
     "chat_graph",
     "chat_people",
     "chat_request_list",
@@ -652,6 +671,7 @@ __all__ = [
     "excerpts_covering",
     "excerpts_ending_on",
     "excerpts_of_conversation",
+    "excerpts_of_passages",
     "move_excerpt_to_passage",
     "register_excerpts_removed",
     "update_excerpt",

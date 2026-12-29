@@ -145,6 +145,28 @@ async def floor_without_hold(session: AsyncSession, conversation: Conversation) 
     return max((floor for floor in (live, conversation.retention_floor) if floor is not None), default=None)
 
 
+@dataclass(frozen=True, slots=True)
+class DaysPreview:
+    """What a chat loses with other days: the messages sent before *floor* (None: nothing expires)."""
+
+    floor: datetime | None
+    messages: int
+
+
+async def preview_days(session: AsyncSession, conversation: Conversation, days: int | None) -> DaysPreview:
+    """What a run deletes of the conversation when it is kept for *days*.
+
+    A legal hold does not change the answer: the messages go once it is lifted, and whoever may not know of the
+    hold must not learn of it here.
+    """
+    current = await rules(session, {conversation.project_id})
+    floor = current.floor(conversation.kind, conversation.project_id, days, datetime.now(UTC))
+    if floor is None:
+        return DaysPreview(None, 0)
+    found = await present(session, conversation.kind, None, id_lower_bound(floor), {conversation.id})
+    return DaysPreview(floor, found.get(conversation.id, 0))
+
+
 def too_old() -> AppError:
     """422 for a transcript of a meeting older than meetings are kept."""
     return AppError(

@@ -1,0 +1,70 @@
+{# The Messages tab: search, the messages in a scrolling region that opens at the last one, and the facts and
+   people beside them (on a narrow screen the facts stand below and the people have their own tab). #}
+{% from "pages/conversations/_macros.html" import quote_copies as copies_note %}
+{% set whole = not ask.thread and not ask.q %}
+<div class="sp-chat" data-sp-chat data-api="{{ base }}/api/v1/projects/{{ project.key }}/conversations/chat/{{ chat_number }}/"
+     data-requests="{{ base }}/api/v1/projects/{{ project.key }}/conversation-requests/"
+     data-messages="{{ chat_url | prefixed }}messages/" data-page="{{ chat_url | prefixed }}"
+     data-i18n='{{ {
+       "copied": _("Link copied."),
+       "copyFailed": _("The link could not be copied. Copy it from the message's time."),
+       "linked": _("Linked to %(ref)s."),
+       "marked": _("Marked as a request."),
+       "issueCreated": _("Issue %(ref)s created."),
+       "redacted": _("Text hidden."),
+       "replyTo": _("In reply to %(name)s"),
+       "olderLoaded": _("Older messages loaded."),
+       "newerLoaded": _("Newer messages loaded."),
+       "deleted": _("Message deleted."),
+       "needTarget": _("Enter an issue key such as ACME-12, or a page as wiki:ACME/page-name."),
+       "needText": _("This field is required."),
+       "needWords": _("Select the words to hide in the text."),
+       "signedOut": _("You are signed out. Sign in in another tab, then try again."),
+       "failed": _("That did not work. Try again."),
+       "loadFailed": _("The messages could not be loaded. Try again.")
+     } | tojson }}'>
+
+  <form method="get" action="{{ chat_url | prefixed }}" class="sp-form-row sp-transcript-search" role="search" aria-label="{{ _('This chat') }}" data-testid="chat-search">
+    {% if ask.thread %}<input type="hidden" name="thread" value="{{ ask.thread }}">{% endif %}
+    <div class="sp-form-field sp-transcript-search-field">
+      <label class="filter-label" for="sp-chat-search">{% if ask.thread %}{% trans %}Search this thread{% endtrans %}{% else %}{% trans %}Search this chat{% endtrans %}{% endif %}</label>
+      <input type="search" id="sp-chat-search" name="q" class="filter-input" maxlength="200" value="{{ ask.q }}" data-testid="chat-search-input">
+    </div>
+    <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Search{% endtrans %}</button>
+    {% if not whole %}<a class="sp-transcript-clear" href="{{ chat_url | prefixed }}" data-testid="chat-whole">{% trans %}Back to the whole chat{% endtrans %}</a>{% endif %}
+  </form>
+
+  {% if lost %}<div class="sp-meeting-note" role="status" data-testid="chat-lost">{% trans number=lost %}Message %(number)s is not here any more. These are the last messages.{% endtrans %}</div>{% endif %}
+  <p class="sp-review-message" role="status" aria-live="polite" data-sp-chat-status data-testid="chat-message-status"></p>
+  <div data-sp-chat-copies tabindex="-1">
+    {% if quote_copies and (quote_copies.issues or quote_copies.hidden_count) %}{{ copies_note(quote_copies) }}{% endif %}
+  </div>
+
+  {% if rows %}<a class="sp-chat-skip" href="#sp-chat-after">{% trans %}Skip the messages{% endtrans %}</a>{% endif %}
+  <h2 class="{% if whole %}sp-visually-hidden{% else %}sp-meeting-panel-title{% endif %}" id="sp-chat-heading">
+    {%- if ask.q %}{% trans q=ask.q %}Messages with "%(q)s"{% endtrans %}{% elif ask.thread %}{% trans %}Thread{% endtrans %}{% else %}{% trans %}Messages{% endtrans %}{% endif -%}
+  </h2>
+  {% if rows %}
+  <div class="sp-chat-scroll {{ 'sp-chat-scroll-start' if from_start else '' }}" id="sp-chat-scroll" role="region" aria-label="{{ _('Messages of the chat') }}" tabindex="0" data-testid="chat-scroll">
+    <ol class="sp-transcript-list sp-chat-list" role="list" data-sp-chat-list data-testid="chat-messages">
+      {% include "pages/conversations/_messages.html" %}
+    </ol>
+  </div>
+  <span id="sp-chat-after" tabindex="-1"></span>
+  {% elif ask.q %}
+  <p class="sp-meeting-none" data-testid="chat-no-match">{% trans %}No message has these words.{% endtrans %}</p>
+  {% elif ask.thread %}
+  <p class="sp-meeting-none" data-testid="chat-no-thread">{% trans %}No messages in this thread.{% endtrans %}</p>
+  {% else %}
+  <div class="sp-meeting-empty" data-testid="chat-empty">
+    <h2>{% trans %}No messages yet{% endtrans %}</h2>
+    <p>
+      {%- if out.status == "pending" %}{% trans %}The bot has not started to record. It first posts the notice in the chat.{% endtrans %}
+      {%- elif out.status != "active" %}{% trans %}Nothing is recorded while the chat is paused or archived.{% endtrans %}
+      {%- elif facts.expired %}{% trans %}The messages that were here are older than the chat keeps them and were deleted.{% endtrans %}
+      {%- else %}{% trans %}What people write in the chat from now on appears here.{% endtrans %}{% endif -%}
+    </p>
+  </div>
+  {% endif %}
+  {% include "pages/conversations/_actions.html" %}
+</div>
