@@ -111,7 +111,7 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, admin_reaches, project_in_scope
-from specivo.services.enabled_module_cache import clear_module_cache, projects_with_module
+from specivo.services.enabled_module_cache import clear_module_cache, modules_of, projects_with_module, remember_modules
 from specivo.services.project_key_cache import clear_project_key_cache
 
 logger = logging.getLogger(__name__)
@@ -305,20 +305,24 @@ async def _memberships(session: AsyncSession, user: User) -> dict[int, tuple[Res
     in, deduplicated per project. A membership that carries no roles still
     counts and maps to an empty tuple. Read once for all projects: a page
     checks permissions in its project, filters issues across every project the
-    user is in and lists people, and all of that reads these rows.
+    user is in and lists people, and all of that reads these rows. It brings
+    the projects' modules along (``enabled_module_cache``): most permissions
+    are asked for with their module, and the sidebar asks in every project.
     """
     cache = _role_cache(session)
     key = ("memberships", user.id)
     if key not in cache:
         rows = await session.execute(
-            select(Member.project_id, Role)
+            select(Member.project_id, Role, modules_of(Member.project_id))
             .select_from(Member)
             .outerjoin(MemberRole, MemberRole.member_id == Member.id)
             .outerjoin(Role, Role.id == MemberRole.role_id)
             .where(member_principal_clause(user.id))
         )
         by_project: dict[int, dict[int, ResolvedRole]] = {}
-        for project_id, role in rows:
+        for project_id, role, modules in rows:
+            if project_id not in by_project:
+                remember_modules(session, project_id, modules)
             roles = by_project.setdefault(project_id, {})
             if role is not None and role.id not in roles:
                 roles[role.id] = ResolvedRole.of(role)
