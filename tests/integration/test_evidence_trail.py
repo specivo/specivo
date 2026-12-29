@@ -19,6 +19,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError
 from specivo.core.utils import utcnow
@@ -27,12 +28,16 @@ from specivo.models.agent_session import AgentSession
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
+from specivo.models.project import EnabledModule
+from specivo.models.role import Role
 from specivo.models.search_impression import SearchImpression
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.wiki import WikiContent
 from specivo.services import evidence_trail
 from specivo.services.evidence_trail_writes import resolve
 from specivo.services.journal_service import JournalService
+from specivo.services.permission_service import clear_role_cache
+from specivo.testing.factories.meeting import MeetingFactory
 from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.decision_world import World, build_world, call
 from tests.integration.leak_world import cookies_of
@@ -345,9 +350,26 @@ async def test_steps_naming_what_the_reader_cannot_see_collapse_without_a_count(
     assert manager.hidden
 
 
+async def _meeting_of_recorder(db: AsyncSession, world: World, number: int) -> None:
+    """Meeting *number* of the project, written by Recorder, who may read meetings."""
+    db.add(EnabledModule(project_id=world.project.id, name="meetings"))
+    role = await db.scalar(select(Role).where(Role.name == "EVTR Recorder"))
+    role.permissions = [*role.permissions, "view_meetings"]
+    author_id = world.user("recorder").id
+    talk = await conversations.create(
+        db, kind=conversations.KIND_MEETING, project_id=world.project.id, number=number, author_id=author_id
+    )
+    db.add(
+        MeetingFactory.build(project_id=world.project.id, number=number, author_id=author_id, conversation_id=talk.id)
+    )
+    await db.flush()
+    clear_role_cache(db)
+
+
 async def test_meeting_steps_show_only_to_the_person_and_admins(
     db_session: AsyncSession, world: World, steps: Steps
 ) -> None:
+    await _meeting_of_recorder(db_session, world, 4)
     steps.add(
         2,
         "resource_access",
@@ -372,6 +394,7 @@ async def test_steps_outside_the_project_show_only_to_the_person_and_admins(
         {"tool": "search", "query": "database", "mode": "keyword", "result_count": 1},
         project_id=world.project.id,
     )
+    await _meeting_of_recorder(db_session, world, 5)
     # A meeting ref in a key other than ``ref`` is still a meeting step.
     steps.add(1, "tag_added", {"tool": "tag", "target_ref": "meeting:EVTR/5"}, project_id=world.project.id)
     await steps.comment()

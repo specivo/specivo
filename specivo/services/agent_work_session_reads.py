@@ -1257,26 +1257,28 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     An issue in a project outside the authenticating API key's project limit
     counts as one the reader cannot see, whatever the account may see. A row
     naming a wiki page (``wiki:KEY/slug``) of a project whose wiki the reader
-    may not read is left out too (``audit_hidden_pages``). ``None`` when the
-    reader sees every issue and every wiki.
+    may not read is left out too (``audit_hidden_pages``), and one about a chat
+    or meeting they may not open (``audit_hidden_conversations``). ``None``
+    when the reader sees everything.
     """
     from specivo.services.api_key_scope import scope_clause
+    from specivo.services.audit_hidden_conversations import hidden_conversations_clause
     from specivo.services.audit_hidden_pages import hidden_pages_clause
     from specivo.services.audit_issue_refs import names_issue_clause
     from specivo.services.issue_service import IssueService
 
     pages = await hidden_pages_clause(session, viewer)
+    talks = await hidden_conversations_clause(session, viewer)
     clause = await IssueService().visible_issues_clause(session, viewer)
     # The key's limit is part of the visibility clause already; applied here too, so a project-free row
     # (``whoami``) can never name an issue outside the key's projects if that clause changes.
     limit = scope_clause(Issue.project_id)
     if limit is not None:
         clause = limit if clause is None else and_(clause, limit)
-    if clause is None:
-        return pages
     # COALESCE: the visibility clause is NULL, not false, for a row with NULL columns (no assignee).
-    issues = not_(names_issue_clause(not_(func.coalesce(clause, false()))))
-    return issues if pages is None else and_(issues, pages)
+    issues = None if clause is None else not_(names_issue_clause(not_(func.coalesce(clause, false()))))
+    kept = [part for part in (issues, pages, talks) if part is not None]
+    return and_(*kept) if kept else None
 
 
 __all__ = [
