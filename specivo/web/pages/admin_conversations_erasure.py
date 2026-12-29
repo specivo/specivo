@@ -122,7 +122,11 @@ async def create_erasure(page: AdminPage) -> Response:
 
 @dataclass(slots=True)
 class Refusal:
-    """Why the erasure did not start: at the phrase or for the whole request, with the holds in the way."""
+    """Why the erasure did not start: at the phrase or for the whole request, with the holds in the way.
+
+    The page keeps a phrase that has to be corrected. After any other refusal it asks for it anew: what
+    the page shows then may be something else, and one click must not erase it.
+    """
 
     phrase: str = ""
     problem: str = ""
@@ -134,7 +138,7 @@ class Refusal:
         if exc.field == "phrase":
             self.phrase = exc.message
             return
-        self.problem = exc.message
+        self.problem, self.typed = exc.message, ""
         details = exc.details or {}
         self.held, self.held_total = details.get("held", []), details.get("total", 0)
 

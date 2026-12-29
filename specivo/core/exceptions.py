@@ -408,6 +408,8 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
         # An int path id its column cannot hold: the unknown id's 404 (specivo.core.path_ids).
         return await app_error_handler(request, NotFoundError())
     if has_sqlstate(exc, *_UNSTORABLE_TEXT):
+        # Without the error: it quotes the statement and what was sent.
+        logger.warning("Text that cannot be stored: %s %s", request.method, _route_label(request))
         message = _("The text holds a character that can't be stored")
         return await app_error_handler(request, AppError(code="invalid_text", message=message, status_code=422))
     if not is_statement_timeout(exc):
