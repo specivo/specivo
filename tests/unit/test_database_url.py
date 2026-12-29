@@ -83,3 +83,11 @@ def test_settings_refuse_a_tls_file_option_without_echoing_the_url() -> None:
 def test_libpq_only_options_are_refused(option: str) -> None:
     with pytest.raises(DatabaseUrlError, match="does not support"):
         normalize_database_url(f"{BASE}?sslmode=require&{option}")
+
+
+def test_settings_name_the_replica_url_when_rejecting_its_tls_option() -> None:
+    with pytest.raises(ValidationError) as caught:
+        Settings(secret_key=SECRET, database_replica_url=f"{BASE}?sslrootcert=/certs/ca.pem")
+    error = caught.value.errors(include_input=False)[0]
+    assert error["loc"] == ("database_replica_url",)
+    assert "DATABASE_REPLICA_URL holds sslrootcert=" in error["msg"]

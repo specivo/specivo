@@ -14,14 +14,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import recipient_timezone
 from specivo.mcp.client_context import agent_session_id_var
+from specivo.mcp.tool_audit import log_tool_row
 from specivo.mcp.untrusted import content, one_line
-from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
@@ -88,16 +88,7 @@ async def _log_tool(
     row = _tool_row(user, event_type, log_details, project_id)
     if event_id is not None:
         row.event_id = event_id
-    session.add(row)
-    agent_session_id = agent_session_id_var.get()
-    if agent_session_id is not None:
-        await session.execute(
-            update(AgentSession)
-            .where(AgentSession.id == agent_session_id)
-            .values(tool_call_count=AgentSession.tool_call_count + 1)
-            .execution_options(synchronize_session=False)
-        )
-    await session.flush()
+    await log_tool_row(session, row)
 
 
 def _tool_row(user: User, event_type: str | AuditEvent, details: dict, project_id: int | None) -> SecurityAuditLog:

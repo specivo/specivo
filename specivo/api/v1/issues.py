@@ -21,7 +21,7 @@ from specivo.core.constants import (
     ISSUE_LIST_CURSOR_MAX_LENGTH,
     ISSUE_LIST_MAX_OFFSET,
 )
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.exceptions import (
     AnonymousAccessDeniedError,
     NotFoundError,
@@ -310,7 +310,7 @@ async def list_issues(  # noqa: PLR0913
     ),
     saved_filter_id: int | None = Query(default=None),
     current_user: User = Depends(get_reader, scope="function"),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> IssueListResponse:
     """List issues for a project with optional filtering, sorting, and pagination.
 

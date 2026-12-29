@@ -74,6 +74,7 @@ from specivo.core import secret_box
 from specivo.core.after_commit import has_uncommitted_work
 from specivo.core.config import get_settings
 from specivo.core.constants import MAX_QUERY_CHARS
+from specivo.core.database import identity_session
 from specivo.core.statement_timeout import RequestClass, current_class
 from specivo.models.search import EmbeddingModel
 from specivo.services.embedding_service import EmbeddingService
@@ -234,7 +235,10 @@ async def release_read_connection(session: AsyncSession) -> bool:
     if session.in_nested_transaction() or _holds_writes(session):
         return False
     await session.commit()
-    return True
+    # MCP search still holds the primary authentication and bookkeeping
+    # transaction while its read phase uses a separate replica session.
+    primary = identity_session(session)
+    return primary is session or not primary.in_transaction()
 
 
 def connection_release(session: AsyncSession) -> BeforeWait:

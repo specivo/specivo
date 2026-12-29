@@ -133,7 +133,7 @@ async def specivo_list_issues(  # noqa: PLR0913
     follow, the last line is 'Next page: cursor=...': pass that cursor (same
     sort and filters) for the next page.
     """
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _list_issues(
             session,
             user,

@@ -40,7 +40,7 @@ from specivo.conversations.schemas.conversation import (
 from specivo.conversations.schemas.source import ConnectCodeCreate, ConnectCodeOut
 from specivo.conversations.schemas.transcript_review import PassageRedactIn, PassageRedactionOut, PassageRevisionOut
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.rate_limit import rate_limit
 from specivo.core.security import get_current_user
 from specivo.models.user import User
@@ -120,7 +120,7 @@ async def list_conversations(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[ConversationListItem]:
     """The project's chats and mail conversations the caller may open, latest activity first."""
     project = await find_project(db, project_key, current_user, request=request)
@@ -170,6 +170,7 @@ async def get_chat(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> ConversationOut:
+    # Chat history import clients poll this endpoint for the job's progress.
     project, chat = await find_chat(db, project_key, number, current_user, request=request)
     return await _chats.to_out(db, project.key, chat, current_user)
 
@@ -272,7 +273,7 @@ async def list_people(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[ChatPersonOut]:
     """Who wrote in the chat, in the order of their first messages, and who each of them is.
 
@@ -312,7 +313,7 @@ async def list_messages(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[MessageOut]:
     """The chat's messages by time (or by number); redacted text reads ``[redacted]``, a deleted
     message ``[deleted]``.
@@ -332,7 +333,7 @@ async def list_revisions(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[PassageRevisionOut]:
     """The history of the chat's messages, oldest first."""
     response.headers["Cache-Control"] = _NO_STORE  # may carry redacted text for an administrator

@@ -239,7 +239,7 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
     and that nothing links yet. Accept or dismiss one with
     specivo_link_suggestion.
     """
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _get_links(
             session,
             user,
@@ -443,7 +443,7 @@ async def specivo_context_pack(
     item with its excerpt in a content block below it. Follow up with
     ``specivo_show_issue`` or ``specivo_read_wiki``.
     """
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _context_pack(session, user, ref, budget_tokens, sections, as_of, format)
 
 
@@ -499,5 +499,5 @@ async def specivo_resolve_refs(
     through the issue, comment or page it belongs to. A meeting changes with
     its transcript too. Read-only; at most 100 refs per call.
     """
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _resolve_refs(session, user, refs, since)

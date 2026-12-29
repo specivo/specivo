@@ -182,6 +182,8 @@ After that there is no way back except your backup.
 
 ## Upgrading to 0.23.0
 
+Read routing stays as before unless you configure a [read replica](configuration.md#read-replica).
+
 ### Comments of mirrored GitHub issues (migration `0242`)
 
 Repositories that mirror issues now copy new comments as well (see
