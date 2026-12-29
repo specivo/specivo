@@ -6,7 +6,7 @@ import re
 
 import httpx
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.chat_bot import ALEX, ChatBot, connected
@@ -189,13 +189,43 @@ def test_a_message_from_a_file_says_so_in_a_dialog_too(
     expect(page.messages.first).to_be_visible()
     for number, marked in ((131, True), (130, False)):
         page.toggle(number).scroll_into_view_if_needed()
-        page.open_menu(number)
-        admin_page.get_by_test_id("menu-link").click()
-        note = admin_page.get_by_test_id("sp-chat-link-from-file")
-        expect(admin_page.get_by_test_id("link-dialog")).to_be_visible()
-        expect(note).to_be_visible() if marked else expect(note).to_be_hidden()
-        admin_page.keyboard.press("Escape")
-        expect(admin_page.get_by_test_id("link-dialog")).to_be_hidden()
+        for action in ("link", "redact"):
+            page.open_menu(number)
+            admin_page.get_by_test_id(f"menu-{action}").click()
+            dialog = admin_page.get_by_test_id(f"{action}-dialog")
+            note = admin_page.get_by_test_id(f"sp-chat-{action}-from-file")
+            expect(dialog).to_be_visible()
+            expect(note).to_be_visible() if marked else expect(note).to_be_hidden()
+            admin_page.keyboard.press("Escape")
+            expect(dialog).to_be_hidden()
+
+
+def test_a_late_answer_to_earlier_text_is_not_shown(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str
+) -> None:
+    """The answer to "zebra" comes just after the text was changed: it says nothing about the new text."""
+    issue = create_issue(api_client, key, "Spring sale banner")
+    page = ChatPage(admin_page)
+    page.open(key)
+    held: list[Route] = []
+    admin_page.route("**/issues/autocomplete/**q=zebra*", held.append)
+    page.open_menu(130)
+    admin_page.get_by_test_id("menu-link").click()
+    dialog = admin_page.get_by_test_id("link-dialog")
+    field, menu = dialog.get_by_test_id("link-target"), dialog.locator(".sp-ac-menu")
+    field.fill("zebra")
+    expect(menu.get_by_text("Searching")).to_be_visible()
+    # Every text the list shows from here on; the earlier answer is let go in the pause before the next question.
+    menu.evaluate(
+        """el => { window.spSeen = []; const note = () => { if (el.offsetParent) window.spSeen.push(el.innerText); };
+        new MutationObserver(note).observe(el, {attributes: true, childList: true, subtree: true}); }"""
+    )
+    field.fill("Spring sale")
+    for route in held:
+        route.fulfill(json=[])
+    expect(menu.get_by_role("option", name=issue["key"])).to_be_visible()
+    seen = admin_page.evaluate("window.spSeen")
+    assert held and seen and not any("No matches" in text for text in seen), seen
 
 
 def test_hide_words_of_a_message(admin_page: Page, chat: ChatBot, key: str) -> None:

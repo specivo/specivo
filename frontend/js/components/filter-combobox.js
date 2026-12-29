@@ -323,9 +323,10 @@ export function filterCombobox(config) {
             this._lastQuery = key;
             clearTimeout(this.debounceTimer);
             this.answered = false;
+            // An answer to the earlier text is not one to this.
+            this.requestSeq++;
             if (q.length < this.minChars) {
                 // An endpoint that needs a few letters (issues/autocomplete/) is not asked with fewer.
-                this.requestSeq++;
                 this.items = [];
                 this.narrowHint = false;
                 this.hasMore = false;
@@ -406,7 +407,7 @@ export function filterCombobox(config) {
 
         onEnter(event) {
             // With the list open Enter picks; otherwise it submits the form as usual.
-            if (!this.open) return;
+            if (!this.showing() && !this._coming()) return;
             var hasActive = this.activeIndex >= 0 && this.activeIndex < this.items.length;
             // A free-text field, or a filter whose text field is submitted too (text_name), lets
             // Enter submit what was typed when no suggestion is highlighted.

@@ -96,6 +96,7 @@
       <div class="form-group">
         <label class="form-label" for="sp-chat-redact-text">{% trans %}Text of the message{% endtrans %}</label>
         <textarea id="sp-chat-redact-text" name="text" class="form-input" rows="5" readonly aria-describedby="sp-chat-redact-hint" data-testid="redact-text"></textarea>
+        <p class="form-hint" hidden data-sp-chat-quote-file data-testid="sp-chat-redact-from-file">{{ _('From an imported file') }}</p>
         <p class="form-hint" id="sp-chat-redact-hint" data-sp-chat-picked data-label="{{ _('Selected: %(words)s') }}">{% trans %}Select words with the mouse, by a long press, or with Shift and the arrow keys.{% endtrans %}</p>
       </div>
     </div>
