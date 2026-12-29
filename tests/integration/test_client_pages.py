@@ -17,9 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.client import Client, ClientProject
 from specivo.testing.no_ai import AiGuard
 from tests.integration.admin_pages_world import Browser, frame_is_whole, value_of
+from tests.integration.chat_world import chat as chat_path
 from tests.integration.chat_world import create_chat
 from tests.integration.client_world import NOTES, both, build_client_world, make_client, of
-from tests.integration.meeting_world import World, forget_audit_throttle
+from tests.integration.meeting_world import World, call, forget_audit_throttle
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -119,8 +120,11 @@ async def test_the_page_lists_and_counts_only_chats_its_reader_may_open(
     client: AsyncClient, world: World, browser: Browser
 ) -> None:
     made = await make_client(client, world, "Harbour Lines")
-    await create_chat(client, world, title="Berth plan", client_id=made["id"], access="project")
-    await create_chat(client, world, title="Secret tariff", client_id=made["id"], members=["author"])
+    for title, fields in (("Berth plan", {"access": "project"}), ("Secret tariff", {"members": ["author"]})):
+        chat = await create_chat(client, world, title=title, **fields)
+        body = {"client_id": made["id"], "lock_version": chat["lock_version"]}
+        linked = await call(client, world, "author", "PATCH", chat_path(world, chat["number"]), json=body)
+        assert linked.status_code == 200, linked.text
     await create_chat(client, world, title="Another matter", access="project")
     url = f"{CLIENTS}{made['key']}/"
     for who, titles in (

@@ -15,7 +15,7 @@ from specivo.conversations.models.notice import NoticeText
 from specivo.testing.no_ai import AiGuard
 from tests.integration.admin_pages_world import ADMIN, Browser, frame_is_whole
 from tests.integration.chat_world import create_chat
-from tests.integration.ingest_world import build_ingest_world, connect, conversation_of, create_source
+from tests.integration.ingest_world import START, build_ingest_world, connect, conversation_of, create_source
 from tests.integration.meeting_world import World, forget_audit_throttle
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -52,7 +52,15 @@ async def _told(client: AsyncClient, world: World, db: AsyncSession, version: in
     chat = await conversation_of(db, source)
     assert chat is not None
     await db.execute(
-        update(Conversation).where(Conversation.id == chat.id).values(notice_language="en", notice_version=version)
+        update(Conversation)
+        .where(Conversation.id == chat.id)
+        .values(
+            notice_language="en",
+            notice_version=version,
+            notice_external_id="n1",
+            notice_posted_at=START,
+            first_notice_at=START,
+        )
     )
     await db.commit()
     return chat
