@@ -65,7 +65,8 @@ Each action opens a small dialog that repeats the **Selected passages**:
   `wiki:ACME/page-name`. **The passages** either **discuss it** or **ask for work on it**.
 - **Create an issue from the passages**: **Tracker**, **Subject** and **Assignee (optional)**. The new
   issue links back to the passages either way. **Copy the quote into the issue** puts the words in its
-  description too. It is not ticked when the meeting is open only to its participants or the project
+  description too, and only while it is ticked does the dialog offer them as the subject: untick it, and
+  the offered subject goes (one you typed or changed stays). It is not ticked when the meeting is open only to its participants or the project
   is public, because everyone who can see the new issue would read the copied words; the dialog says
   why. In a meeting with a [redaction](meeting-review.md#redacted-text) the words are never copied:
   the box cannot be ticked, and the issue gets only the link to the passages (and, in the meeting's

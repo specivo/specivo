@@ -22,6 +22,7 @@
    ever covers the transcript. Every text from the page or the server is set with textContent. */
 
 import { apiErrorMessage } from '../lib/api-error';
+import { initSubject, offerSubject } from '../lib/chat-forms';
 import { PASSAGE_CONTROLS, markCurrent } from './transcript';
 import { redraw } from './transcript-review';
 import { fill, targetKind } from './transcript-review-rules';
@@ -527,6 +528,8 @@ function openDialog(kind) {
         const kindOf = el.getAttribute('data-sp-select-prefill');
         el.value = kindOf === 'text' ? words : subjectFrom(words);
     });
+    // Everybody who sees the issue reads its subject: words of the meeting only while they are copied.
+    if (kind === 'issue') offerSubject(dialog, subjectFrom(words));
     clearAssignee(dialog);
     showError(dialog, '');
     const opener = document.activeElement;
@@ -823,6 +826,8 @@ function bindDialogs() {
         });
         dialog.addEventListener('input', () => showError(dialog, ''));
     });
+    const issue = document.getElementById(DIALOGS.issue);
+    if (issue) initSubject(issue);
     // The assignee picker (filterCombobox, pickEvent) names one member.
     document.addEventListener('sp-select-assignee-pick', (event) => {
         const dialog = event.target.closest('dialog');
