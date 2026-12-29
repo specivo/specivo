@@ -33,7 +33,7 @@
      }, "settings-client", error=errors.get("client_id", ""), error_id="sp-cs-client_id-error") }}
   {% if out.status != "pending" %}
   <div class="form-group">
-    <label class="form-label" for="sp-cs-status">{% trans %}Recording{% endtrans %}</label>
+    <label class="form-label" for="sp-cs-status">{{ pgettext("chat", "Recording") }}</label>
     <select id="sp-cs-status" name="status" class="form-input"{{ invalid("status") }} data-testid="settings-status">
       <option value="active"{% if form.status == "active" %} selected{% endif %}>{% trans %}Active: messages are recorded{% endtrans %}</option>
       <option value="paused"{% if form.status == "paused" %} selected{% endif %}>{% trans %}Paused: new messages are not kept{% endtrans %}</option>

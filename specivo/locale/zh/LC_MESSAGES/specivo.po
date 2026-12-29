@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-29 21:22+0100\n"
+"POT-Creation-Date: 2026-12-29 21:40+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -7200,9 +7200,6 @@ msgstr "群聊"
 #: specivo/templates/themes/default/pages/conversations/request_report.html:76
 #: specivo/templates/themes/default/pages/conversations/requests.html:47
 #: specivo/templates/themes/default/pages/conversations/requests.html:48
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
-#: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
 msgid "Client"
 msgstr "客户"
 
@@ -14401,7 +14398,6 @@ msgstr "发送时间"
 
 #: specivo/templates/themes/default/pages/admin/speech.html:196
 #: specivo/templates/themes/default/pages/admin/speech.html:215
-#: specivo/templates/themes/default/pages/conversations/_settings.html:36
 #: specivo/templates/themes/default/pages/meetings/_media.html:19
 #: specivo/templates/themes/default/pages/meetings/detail.html:193
 msgid "Recording"
@@ -16092,7 +16088,6 @@ msgstr "按线程划分的步骤"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:15
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:60
-#: specivo/templates/themes/default/pages/conversations/_chat.html:53
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:46
 msgid "Thread"
 msgstr "线程"
@@ -19785,6 +19780,12 @@ msgid ""
 msgstr "专属：该项目仅为此客户而设，因此其所有工作项都属于该客户。主项目：在此项目中管理客户的人员可以更改该客户。"
 
 #: specivo/templates/themes/default/pages/clients/_form.html:30
+#: specivo/templates/themes/default/pages/clients/client.html:50
+msgctxt "client project"
+msgid "Home"
+msgstr "主项目"
+
+#: specivo/templates/themes/default/pages/clients/_form.html:30
 #: specivo/templates/themes/default/pages/clients/client.html:51
 msgid "Dedicated"
 msgstr "专属"
@@ -20223,6 +20224,11 @@ msgstr "跳过消息"
 #, python-format
 msgid "Messages with \"%(q)s\""
 msgstr "包含“%(q)s”的消息"
+
+#: specivo/templates/themes/default/pages/conversations/_chat.html:53
+msgctxt "chat"
+msgid "Thread"
+msgstr "讨论串"
 
 #: specivo/templates/themes/default/pages/conversations/_chat.html:56
 msgid "Messages of the chat"
@@ -21154,6 +21160,11 @@ msgstr "“成员”标签页中的人员"
 msgid "Who may open the chat is decided by its owners."
 msgstr "谁可以打开该群聊由其所有者决定。"
 
+#: specivo/templates/themes/default/pages/conversations/_settings.html:36
+msgctxt "chat"
+msgid "Recording"
+msgstr "记录状态"
+
 #: specivo/templates/themes/default/pages/conversations/_settings.html:38
 msgid "Active: messages are recorded"
 msgstr "活跃：记录消息"
@@ -21836,8 +21847,7 @@ msgstr[0] "%(count)s 个活跃"
 
 #: specivo/templates/themes/default/pages/dashboard/_sessions.html:22
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:62
-#: specivo/web/pages/conversation_requests.py:195
-#: specivo/web/pages/conversations.py:106
+msgctxt "agent session"
 msgid "Unknown client"
 msgstr "未知客户端"
 
@@ -27198,8 +27208,6 @@ msgstr "创建订阅"
 #: specivo/templates/themes/default/pages/calendar/index.html:10
 #: specivo/templates/themes/default/pages/calendar/index.html:15
 #: specivo/templates/themes/default/pages/clients/_crumbs.html:3
-#: specivo/templates/themes/default/pages/clients/_form.html:30
-#: specivo/templates/themes/default/pages/clients/client.html:50
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:11
 #: specivo/templates/themes/default/pages/conversations/detail.html:10
 #: specivo/templates/themes/default/pages/conversations/list.html:16
@@ -28702,6 +28710,13 @@ msgstr "隶属于"
 #, python-format
 msgid "Session #%(id)s"
 msgstr "会话 #%(id)s"
+
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
+#: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
+msgctxt "agent session"
+msgid "Client"
+msgstr "客户端"
 
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:44
 msgid "Client session id"
@@ -33182,6 +33197,11 @@ msgstr "您的 %(provider)s 账户已断开关联。"
 #: specivo/web/pages/conversation_reports.py:49
 msgid "Enter a date"
 msgstr "请输入日期"
+
+#: specivo/web/pages/conversation_requests.py:195
+#: specivo/web/pages/conversations.py:106
+msgid "Unknown client"
+msgstr "未知客户"
 
 #: specivo/web/pages/conversation_requests.py:201
 msgid "Unknown chat"

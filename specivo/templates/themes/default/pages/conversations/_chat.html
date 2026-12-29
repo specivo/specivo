@@ -50,7 +50,7 @@
 
   {% if rows %}<a class="sp-chat-skip" href="#sp-chat-after">{% trans %}Skip the messages{% endtrans %}</a>{% endif %}
   <h2 class="{% if whole %}sp-visually-hidden{% else %}sp-meeting-panel-title{% endif %}" id="sp-chat-heading">
-    {%- if ask.q %}{% trans q=ask.q %}Messages with "%(q)s"{% endtrans %}{% elif ask.thread %}{% trans %}Thread{% endtrans %}{% else %}{% trans %}Messages{% endtrans %}{% endif -%}
+    {%- if ask.q %}{% trans q=ask.q %}Messages with "%(q)s"{% endtrans %}{% elif ask.thread %}{{ pgettext("chat", "Thread") }}{% else %}{% trans %}Messages{% endtrans %}{% endif -%}
   </h2>
   {% if rows %}
   <div class="sp-chat-scroll {{ 'sp-chat-scroll-start' if from_start else '' }}" id="sp-chat-scroll" role="region" aria-label="{{ _('Messages of the chat') }}" tabindex="0" data-testid="chat-scroll">

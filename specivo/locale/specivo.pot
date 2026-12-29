@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-29 21:22+0100\n"
+"POT-Creation-Date: 2026-12-29 21:40+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7195,9 +7195,6 @@ msgstr ""
 #: specivo/templates/themes/default/pages/conversations/request_report.html:76
 #: specivo/templates/themes/default/pages/conversations/requests.html:47
 #: specivo/templates/themes/default/pages/conversations/requests.html:48
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
-#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
-#: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
 msgid "Client"
 msgstr ""
 
@@ -14383,7 +14380,6 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/admin/speech.html:196
 #: specivo/templates/themes/default/pages/admin/speech.html:215
-#: specivo/templates/themes/default/pages/conversations/_settings.html:36
 #: specivo/templates/themes/default/pages/meetings/_media.html:19
 #: specivo/templates/themes/default/pages/meetings/detail.html:193
 msgid "Recording"
@@ -16062,7 +16058,6 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:15
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:60
-#: specivo/templates/themes/default/pages/conversations/_chat.html:53
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:46
 msgid "Thread"
 msgstr ""
@@ -19768,6 +19763,12 @@ msgid ""
 msgstr ""
 
 #: specivo/templates/themes/default/pages/clients/_form.html:30
+#: specivo/templates/themes/default/pages/clients/client.html:50
+msgctxt "client project"
+msgid "Home"
+msgstr ""
+
+#: specivo/templates/themes/default/pages/clients/_form.html:30
 #: specivo/templates/themes/default/pages/clients/client.html:51
 msgid "Dedicated"
 msgstr ""
@@ -20205,6 +20206,11 @@ msgstr ""
 #: specivo/templates/themes/default/pages/conversations/_chat.html:53
 #, python-format
 msgid "Messages with \"%(q)s\""
+msgstr ""
+
+#: specivo/templates/themes/default/pages/conversations/_chat.html:53
+msgctxt "chat"
+msgid "Thread"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/conversations/_chat.html:56
@@ -21144,6 +21150,11 @@ msgstr ""
 msgid "Who may open the chat is decided by its owners."
 msgstr ""
 
+#: specivo/templates/themes/default/pages/conversations/_settings.html:36
+msgctxt "chat"
+msgid "Recording"
+msgstr ""
+
 #: specivo/templates/themes/default/pages/conversations/_settings.html:38
 msgid "Active: messages are recorded"
 msgstr ""
@@ -21836,8 +21847,7 @@ msgstr[1] ""
 
 #: specivo/templates/themes/default/pages/dashboard/_sessions.html:22
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:62
-#: specivo/web/pages/conversation_requests.py:195
-#: specivo/web/pages/conversations.py:106
+msgctxt "agent session"
 msgid "Unknown client"
 msgstr ""
 
@@ -27236,8 +27246,6 @@ msgstr ""
 #: specivo/templates/themes/default/pages/calendar/index.html:10
 #: specivo/templates/themes/default/pages/calendar/index.html:15
 #: specivo/templates/themes/default/pages/clients/_crumbs.html:3
-#: specivo/templates/themes/default/pages/clients/_form.html:30
-#: specivo/templates/themes/default/pages/clients/client.html:50
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:11
 #: specivo/templates/themes/default/pages/conversations/detail.html:10
 #: specivo/templates/themes/default/pages/conversations/list.html:16
@@ -28727,6 +28735,13 @@ msgstr ""
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:156
 #, python-format
 msgid "Session #%(id)s"
+msgstr ""
+
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
+#: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
+#: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
+msgctxt "agent session"
+msgid "Client"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:44
@@ -33219,6 +33234,11 @@ msgstr ""
 
 #: specivo/web/pages/conversation_reports.py:49
 msgid "Enter a date"
+msgstr ""
+
+#: specivo/web/pages/conversation_requests.py:195
+#: specivo/web/pages/conversations.py:106
+msgid "Unknown client"
 msgstr ""
 
 #: specivo/web/pages/conversation_requests.py:201
