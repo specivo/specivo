@@ -67,7 +67,7 @@ keys move through the menu and <kbd>Esc</kbd> closes it.
 | **Copy link** | Every reader | Copies the address of this message. It opens only for people who may open the chat |
 | **History** | Every reader | Shows what was changed in the message |
 | **Link to an issue or page** | **Manage conversations** | The issue or page shows the message to those who may open the chat |
-| **Create issue** | **Manage conversations** and **Create issues** | Makes an issue of the message. You choose whether its words are copied into it |
+| **Create issue** | **Manage conversations** and **Create issues** | Makes an issue of the message. You choose whether its words are copied into it. Other messages of the same request are not copied |
 | **Mark as a request** | **Manage conversations** | The message waits for an answer, see [Requests in chats](client-requests.md) |
 | **Hide text** | **Manage conversations**, signed in | Replaces the message, or the words you select, with `[redacted]` for everyone |
 | **Delete message** | **Manage conversations** | Deletes the message in Specivo for good |

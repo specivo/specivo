@@ -27,7 +27,9 @@ Each row shows the client, the first words, how long the request has waited in
 message in the chat. You can filter by client, assignee and chat. When somebody answers in the chat, the
 row goes by itself. You do not have to load the page again.
 
-**Assigned to me** shows the requests assigned to you in all projects.
+**Assigned to me** shows the requests assigned to you in all projects. **My client requests** in the left
+sidebar leads there from every page. You have that entry when you can view conversations in at least one
+project that uses them.
 
 Each row has these buttons. **Create issue** needs **Create issues**, the others need **Manage
 conversations**. On the page of the chat, the same buttons stand under the first message of each request
@@ -35,13 +37,16 @@ that waits:
 
 | Button | What it does |
 |---|---|
-| **Create issue** | Makes an issue from the request. **Copy the message into the issue** is off for a chat that only its members may open, because more people may read the issue. Then the subject is empty too, and you write your own |
+| **Create issue** | Makes an issue from the request. The dialog shows the messages of the request, up to 50. **Copy the message into the issue** copies these and no others. It is off for a chat that only its members may open, because more people may read the issue. Then the subject is empty too, and you write your own |
 | **Link issue** | Links the message to an issue there is already. With semantic search on, the nearest issues by meaning are listed first |
 | **Assign** | Says who takes care of it. Only people who may open the chat are listed |
 | **No reply needed** | Takes the request off the list. You can write a reason |
 | **Reopen** | An answered request, or one that needed no reply, waits again from now on. You find these under **Resolved** |
 
 You do not answer the client in Specivo: reply in the chat, and the request is answered.
+
+If the client writes again, or somebody else changes the request, while a dialog is open, Specivo does
+nothing and says that the request changed. Close the dialog and open it again to see the request as it is now.
 
 ## What becomes a request
 
@@ -171,8 +176,12 @@ the numbers of the messages and who asked, but do not repeat what was written.
 | `POST /api/v1/projects/ACME/conversations/chat/7/passages/18/request/` | Mark message 18 as a request. It waits from now on |
 | `PATCH /api/v1/projects/ACME/conversation-requests/{id}/` with `assignee_id` and `lock_version` | Say who takes care of it; `null` for nobody. The person must be able to open the chat, and [is notified](#who-a-request-is-assigned-to) |
 | `POST …/conversation-requests/{id}/dismiss/` with `lock_version` and, if you like, a `reason` | Nothing is needed. Everybody who may open the chat can read the reason |
-| `POST …/conversation-requests/{id}/reopen/` | An answered or dismissed request waits again, from now on |
+| `POST …/conversation-requests/{id}/reopen/` with `lock_version` | An answered or dismissed request waits again, from now on |
+| `POST …/conversation-requests/{id}/link/` with `target` (`ACME-12`) and `lock_version` | Link its first message to an issue, which settles it. A dismissed request has to be reopened first |
 | `POST …/conversation-requests/{id}/issue/` | Create an issue from it |
+
+`lock_version` comes with the request. If it is not the current one, the answer is `409`: the request has
+changed since you read it, for example because the client wrote again.
 
 These need **Manage conversations**, except creating an issue: for that you need to be able to open the
 chat, and **Create issues** in the project of the issue.
@@ -185,12 +194,15 @@ curl -X POST https://specivo.example.com/api/v1/projects/ACME/conversation-reque
   -d '{"subject": "Gate does not open", "tracker_id": 1}'
 ```
 
-`project_key`, `description`, `assigned_to_id` and `priority_id` are optional.
+`project_key`, `description`, `assigned_to_id`, `priority_id`, `numbers` and `lock_version` are optional.
+`numbers` lists the messages of the request the issue is made from, at most 50. The issue is linked to them.
 
 More people can often read the issue than the chat. So `copy_quote` decides whether the client's
 messages are copied into the description. Without it they are copied only from a chat that is open to
 the whole project, into an issue of the same project, if that project is not public. In a chat with
-hidden text nothing is copied, even with `"copy_quote": true`. The answer says in `quote_copied` what
+hidden text nothing is copied, even with `"copy_quote": true`. When the request has several messages, words
+are copied only from the ones you name in `numbers`. Without it the answer is `422`, so that you never copy a
+message you have not read. The answer says in `quote_copied` what
 was done. A copy stays in the issue when the message is hidden or deleted later,
 and Specivo lists it: see [Issues that hold a copy](chat-sources.md#issues-that-hold-a-copy).
 
