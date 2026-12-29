@@ -210,6 +210,8 @@ class AuditEvent(StrEnum):
     # ``failed``, with ``error``): how many accounts, the ids of external participants, ``block`` and counts;
     # never a name, an account's id or text.
     CONVERSATION_ERASURE_REQUESTED = "conversation_erasure_requested"
+    # An administrator asked what an erasure would change, which names the person to them: as the other two.
+    CONVERSATION_ERASURE_PREVIEWED = "conversation_erasure_previewed"
     CONVERSATION_ERASURE_COMPLETED = "conversation_erasure_completed"
     # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
     CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
@@ -1008,6 +1010,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CHAT_ACCOUNT_UNLINKED,
             AuditEvent.CHAT_LINK_CODE_CHECKED,
             AuditEvent.CHAT_ACCOUNT_DO_NOT_RECORD_CHANGED,
+            AuditEvent.CONVERSATION_ERASURE_PREVIEWED,
             AuditEvent.CONVERSATION_ERASURE_REQUESTED,
             AuditEvent.CONVERSATION_ERASURE_COMPLETED,
             AuditEvent.CONVERSATION_PASSAGE_REDACTED,
@@ -1905,7 +1908,7 @@ class SecurityAuditService:
         self,
         session: AsyncSession,
         event: AuditEvent,
-        user_id: int,
+        user_id: int | None,
         role_id: int,
         role_name: str,
         details: dict[str, Any],

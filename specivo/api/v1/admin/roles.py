@@ -174,7 +174,9 @@ async def update_role(
     ``permissions: ["*"]`` is Full access; otherwise prerequisites are added
     automatically. Built-in roles keep their name and are never assignable
     (422), and the Non member role refuses permissions outside its ceiling
-    (422 ``role_permission_not_allowed``, ``details.not_allowed``). A request
+    (422 ``role_permission_not_allowed``, ``details.not_allowed``). The
+    Conversation bot role takes no change at all (409 ``role_protected``,
+    ``details.reason = "conversation_bot"``). A request
     that changes nothing writes no audit event. An API key cannot change the
     permissions or visibility of a role its own account, an agent of its
     person or an administrator agent holds (403
@@ -223,8 +225,8 @@ async def delete_role(
     """Delete a role and its workflow rows.
 
     Refused with 409 ``role_protected`` for a built-in role
-    (``details.reason = "builtin"``) or the merge automation role
-    (``"automation"``), and with 409 ``role_in_use`` while any project
+    (``details.reason = "builtin"``) or a system role (its ``system_key``,
+    such as ``"automation"``), and with 409 ``role_in_use`` while any project
     membership holds it (``details.projects`` lists where).
     """
     # Its transitions go with it: an API key may not take away the last one (an empty table allows everything).
