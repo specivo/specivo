@@ -283,7 +283,7 @@ async def read(session: AsyncSession, user: User, write: TrailWrite, viewer: Vie
         if not _shows(row, viewer, readable):
             hidden = True
             continue
-        entries.append(_entry(row, kind, boundary=row is boundary, typed=viewer.own or viewer.admin))
+        entries.append(_entry(row, kind, boundary=row is boundary, typed=_may_read_query(row, viewer)))
         shown.append(row)
     await _add_opens(session, entries, shown)
     session_row = await _session_row(session, user, write) if viewer.manager else None
@@ -387,6 +387,17 @@ def _project_free(row: _Row) -> bool:
     from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
 
     return kinds.tool_of(row.details) in PROJECT_FREE_TOOLS
+
+
+def _may_read_query(row: _Row, viewer: Viewer) -> bool:
+    """Whether *viewer* is shown what was typed: an administrator, or the write's person unless it was for another.
+
+    An agent may be given to another person while its session goes on.
+    """
+    from specivo.services.audit_search_text import person_of
+
+    typed_for = person_of(row.details)
+    return viewer.admin or (viewer.own and (typed_for is None or is_own(viewer.user, None, typed_for)))
 
 
 def _entry(row: _Row, kind: kinds.Kind, *, boundary: bool, typed: bool) -> TrailEntry:

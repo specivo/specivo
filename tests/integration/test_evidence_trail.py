@@ -406,6 +406,22 @@ async def test_steps_outside_the_project_show_only_to_the_person_and_admins(
     assert not own.hidden
 
 
+async def test_a_query_typed_for_another_person_is_left_out_of_the_trail(
+    db_session: AsyncSession, world: World, steps: Steps
+) -> None:
+    """The agent changed hands while its session went on: the write is the recorder's, one search was not."""
+    for minutes, query, person in ((3, "asked for them", "manager"), (2, "asked for me", "recorder")):
+        steps.add(
+            minutes,
+            "search_query",
+            {"tool": "who_knows", "query": query, "on_behalf_of": world.user(person).id},
+            project_id=world.project.id,
+        )
+    await steps.comment()
+    for who, queries in (("recorder", ["asked for me", None]), ("admin", ["asked for me", "asked for them"])):
+        assert [e.query for e in (await _trail(db_session, world, who)).entries] == queries, who
+
+
 async def test_a_project_limited_key_sees_no_step_that_names_no_project(
     db_session: AsyncSession, world: World, steps: Steps
 ) -> None:
