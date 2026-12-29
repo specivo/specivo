@@ -7,6 +7,11 @@ from specivo.web.pages.admin import router as admin_pages
 from specivo.web.pages.admin_agent_issues import router as admin_agent_issue_pages
 from specivo.web.pages.admin_ai_model_prices import router as admin_ai_model_price_pages
 from specivo.web.pages.admin_audit import router as admin_audit_pages
+from specivo.web.pages.admin_conversations import router as admin_conversations_pages
+from specivo.web.pages.admin_conversations_erasure import router as admin_conversations_erasure_pages
+from specivo.web.pages.admin_conversations_notice import router as admin_conversations_notice_pages
+from specivo.web.pages.admin_conversations_retention import router as admin_conversations_retention_pages
+from specivo.web.pages.admin_conversations_sources import router as admin_conversations_source_pages
 from specivo.web.pages.admin_exchange_rates import router as admin_exchange_rate_pages
 from specivo.web.pages.admin_external_images import router as admin_external_images_pages
 from specivo.web.pages.admin_inbound_mail import router as admin_inbound_mail_pages
@@ -28,7 +33,10 @@ from specivo.web.pages.ai_usage import router as ai_usage_pages
 from specivo.web.pages.auth import router as auth_pages
 from specivo.web.pages.calendar import router as calendar_pages
 from specivo.web.pages.calendar_feeds import router as calendar_feed_pages
+from specivo.web.pages.chat_accounts import router as chat_account_pages
+from specivo.web.pages.clients import router as client_pages
 from specivo.web.pages.connected_accounts import router as connected_account_pages
+from specivo.web.pages.conversations import router as conversation_pages
 from specivo.web.pages.dashboard import router as dashboard_pages
 from specivo.web.pages.decision_actions import router as decision_action_pages
 from specivo.web.pages.decisions import router as decision_pages
@@ -56,6 +64,7 @@ from specivo.web.pages.timeline import router as timeline_pages
 from specivo.web.pages.wiki import router as wiki_pages
 from specivo.web.partials.boards import router as board_partials
 from specivo.web.partials.context import router as context_partials
+from specivo.web.partials.conversations import router as conversation_partials
 from specivo.web.partials.dashboard import router as dashboard_partials
 from specivo.web.partials.evidence_trail import router as evidence_trail_partials
 from specivo.web.partials.issues import router as issue_partials
@@ -76,6 +85,7 @@ web_router.include_router(notification_pages)
 web_router.include_router(auth_pages)
 web_router.include_router(sso_pages)
 web_router.include_router(connected_account_pages)
+web_router.include_router(chat_account_pages)
 web_router.include_router(email_change_pages)
 web_router.include_router(hermes_receiver_pages)
 web_router.include_router(calendar_feed_pages)
@@ -88,6 +98,8 @@ web_router.include_router(meeting_partials)
 web_router.include_router(meeting_proposal_partials)
 web_router.include_router(meeting_quote_partials)
 web_router.include_router(meeting_series_pages)
+web_router.include_router(conversation_pages)
+web_router.include_router(conversation_partials)
 # Before the project and admin pages, whose paths could otherwise match first.
 web_router.include_router(ai_spend_report_pages)
 web_router.include_router(ai_issue_usage_pages)
@@ -126,6 +138,12 @@ web_router.include_router(admin_sso_pages)
 web_router.include_router(admin_exchange_rate_pages)
 web_router.include_router(admin_meeting_media_pages)
 web_router.include_router(admin_speech_pages)
+web_router.include_router(admin_conversations_pages)
+web_router.include_router(admin_conversations_source_pages)
+web_router.include_router(admin_conversations_notice_pages)
+web_router.include_router(admin_conversations_retention_pages)
+web_router.include_router(admin_conversations_erasure_pages)
+web_router.include_router(client_pages)
 web_router.include_router(admin_inbound_mail_pages)
 web_router.include_router(admin_inbound_mail_source_pages)
 web_router.include_router(admin_inbound_mail_message_pages)

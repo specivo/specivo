@@ -58,6 +58,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 if TYPE_CHECKING:
+    from specivo.conversations.models.history_import import HistoryImport
     from specivo.conversations.schemas.people import ClientRefOut, ExternalParticipantOut, ParticipantUserOut
     from specivo.models.user import User
 
@@ -305,8 +306,8 @@ class People(Protocol):
         """The person each service account among *user_ids* works for; one that works for nobody is left out."""
         ...
 
-    async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
-        """Whether *user_id* is an active service account."""
+    async def may_be_bot(self, session: AsyncSession, user_id: int) -> bool:
+        """Whether *user_id* can be the account of a source: an active service account, and no administrator."""
         ...
 
     async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
@@ -555,6 +556,15 @@ class Journal(Protocol):
         One per event, source, conversation, account and ``details["code"]``;
         the calls left out are counted in the next row. A refusal's row stays
         though the call is rolled back.
+        """
+        ...
+
+    async def audit_history_import(
+        self, session: AsyncSession, conversation: ConversationRef, record: HistoryImport
+    ) -> None:
+        """Write that an import of older history ended (``policy.EVENT_HISTORY_IMPORTED``), as whoever started it.
+
+        Its state, counts and range; never text or a name.
         """
         ...
 

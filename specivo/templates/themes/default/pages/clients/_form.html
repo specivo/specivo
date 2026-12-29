@@ -1,0 +1,32 @@
+{# Fields shared by the forms of a client. #}
+{% from "components/pick_list.html" import pick_list %}
+{% from "pages/admin/_conversations_macros.html" import field_error, invalid, refused %}
+
+{% macro problem(form) %}
+{% if form.errors %}{{ refused(form.errors.form or _("Nothing was saved. Check the marked fields."), "client-problem") }}{% endif %}
+{% endmacro %}
+
+{% macro name_field(form) %}
+<div class="form-group">
+  <label class="form-label" for="client-name">{% trans %}Name{% endtrans %}</label>
+  <input class="form-input" type="text" id="client-name" name="name" value="{{ form.name }}" maxlength="200" required autocomplete="off"{{ invalid(form, "name", "client-name") }} data-testid="client-name">
+  {{ field_error(form, "name", "client-name") }}
+</div>
+{% endmacro %}
+
+{% macro notes_field(form) %}
+<div class="form-group">
+  <label class="form-label" for="client-notes">{% trans %}Notes (optional){% endtrans %}</label>
+  <textarea class="form-input" id="client-notes" name="notes" rows="5"{{ invalid(form, "notes", "client-notes", "client-notes-hint") }} data-testid="client-notes">{{ form.notes }}</textarea>
+  {{ field_error(form, "notes", "client-notes") }}
+  <p class="form-hint" id="client-notes-hint">{% trans %}Only people who may change this client can read them.{% endtrans %}</p>
+</div>
+{% endmacro %}
+
+{% macro projects_field(form, chosen, base) %}
+{{ pick_list("projects", "client-projects", base ~ "/clients/_projects/", {
+     "label": _("Projects"), "list": _("Projects"), "placeholder": _("Search projects"),
+     "hint": _("Dedicated: the project exists for this client alone, so all of its issues are the client's. Home: whoever manages clients in this project may change the client.")
+   }, chosen, "client-projects", check={"name": "dedicated", "label": _("Dedicated")}, radio={"name": "home_project", "label": _("Home")},
+   error=form.errors.get("projects") or form.errors.get("home_project") or "") }}
+{% endmacro %}

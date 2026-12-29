@@ -35,6 +35,12 @@
       {% trans %}Time Entries{% endtrans %}
     </a>
     {% endif %}
+    {% if clients_navigation %}
+    <a class="sidebar-item{% if active_page == 'clients' %} active{% endif %}"{% if active_page == 'clients' %} aria-current="page"{% endif %} href="{{ base }}/clients/" data-testid="sidebar-clients">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21V5a2 2 0 012-2h7a2 2 0 012 2v16"/><path d="M15 9h3a2 2 0 012 2v10M2 21h20M8 7h3M8 11h3M8 15h3"/></svg>
+      {% trans %}Clients{% endtrans %}
+    </a>
+    {% endif %}
   </div>
 
   {% if active_project is defined and active_project %}
@@ -90,6 +96,12 @@
     <a class="sidebar-item{% if active_page == 'meetings' %} active{% endif %}"{% if active_page == 'meetings' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/meetings/" data-testid="sidebar-project-meetings">
       <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H8l-5 4V5a2 2 0 012-2h14a2 2 0 012 2z"/><path d="M8 9h8M8 13h5"/></svg>
       {% trans %}Meetings{% endtrans %}
+    </a>
+    {% endif %}
+    {% if project_navigation and project_navigation.project_id == active_project.id and project_navigation.conversations %}
+    <a class="sidebar-item{% if active_page == 'conversations' %} active{% endif %}"{% if active_page == 'conversations' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/conversations/" data-testid="sidebar-project-conversations">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4H4a2 2 0 00-2 2v12l4-3h8a2 2 0 002-2V6a2 2 0 00-2-2z"/><path d="M19 9h1a2 2 0 012 2v10l-4-3h-6a2 2 0 01-2-1"/></svg>
+      {% trans %}Chats{% endtrans %}
     </a>
     {% endif %}
     <a class="sidebar-item{% if active_page == 'project_timeline' %} active{% endif %}"{% if active_page == 'project_timeline' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/timeline/" data-testid="sidebar-project-timeline">

@@ -503,11 +503,20 @@ REQUEST_REASON = "requests and links of chats, not of meetings: every route is s
 SUGGESTION_REASON = (
     "suggestions about chats, without their words: test_request_suggestions.py, test_request_suggested_issues.py"
 )
+ADMIN_PAGE_REASON = "administrators only: everybody else gets 403 (test_conversation_source_pages.py, PAGES)"
 SOURCE_REASON = (
     "a bot service's own calls about chats, which return no message: test_chat_sources.py, test_chat_ingest.py"
 )
 REPORT_REASON = "counts of chats, not of meetings: swept in test_conversation_reports.py"
+PAGE_REASON = "pages and fragments of chats, not of meetings: every one is swept in test_chat_pages_privacy.py"
 EXEMPT_READS: dict[tuple[str, str], str] = {
+    ("GET", "/projects/{}/conversations/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/clients/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/connect/{}/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/messages/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/people/choices/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/members/choices/"): PAGE_REASON,
     ("GET", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/passages/"): CHAT_REASON,
@@ -528,6 +537,20 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/conversation-sources/{}/"): SOURCE_REASON,
     ("GET", "/api/v1/conversation-sources/{}/chats/"): SOURCE_REASON,
     ("GET", "/api/v1/conversation-sources/{}/notice/"): "the recording notice: no content of anybody",
+    ("GET", "/admin/conversations/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/new/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/projects/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/accounts/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/{}/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/notice/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/notice/add/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/notice/{}/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/retention/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/erasure/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/erasure/new/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/erasure/people/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/erasure/{}/"): ADMIN_PAGE_REASON,
     ("GET", "/api/v1/admin/conversations/notice-texts/"): "administrators only; the texts of the recording notice",
     ("GET", "/api/v1/admin/conversations/notice-settings/"): "administrators only; who the recording notice names",
     ("GET", "/api/v1/conversation-sources/{}/chats/{}/cursor/"): SOURCE_REASON,

@@ -23,19 +23,20 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import ERASED_PLACEHOLDER
 from specivo.conversations.policy import EVENT_LEGAL_HOLD_CLEARED, EVENT_LEGAL_HOLD_SET, policy_for
-from specivo.conversations.services import erasure, purge
+from specivo.conversations.services import erasure, purge, retention
 
 if TYPE_CHECKING:
     from specivo.models.user import User
 
 #: The permission, as core names it.
-PERMISSION = "manage_project"
+PERMISSION = retention.HOLD_PERMISSION
 
 
 async def set_hold(session: AsyncSession, conversation: Conversation, actor: User, *, held: bool) -> Conversation:
@@ -63,3 +64,13 @@ async def shown_to(session: AsyncSession, conversation: Conversation, reader: Us
     if await access.may_write(session, reader, conversation.project_id, PERMISSION):
         return conversation.legal_hold
     return None
+
+
+async def held(session: AsyncSession) -> list[Conversation]:
+    """Every conversation on hold, by project and number. Not a read check: who may know of a hold is the caller's."""
+    rows = await session.scalars(
+        select(Conversation)
+        .where(Conversation.legal_hold)
+        .order_by(Conversation.project_id, Conversation.kind, Conversation.number)
+    )
+    return list(rows)

@@ -67,6 +67,9 @@ class RequestOut(BaseModel):
     first_number: int
     last_number: int
     requester: str | None = Field(description="Who asked, as the chat names them")
+    imported: bool = Field(
+        description="Whether its first message, and so who asked, is known only from an export file somebody imported"
+    )
     status: RequestStatus
     opened_at: datetime = Field(description="When its first message was sent")
     waiting_since: datetime = Field(description="From when the gap counts; later than opened_at once reopened")

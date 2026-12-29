@@ -41,6 +41,7 @@ from specivo.conversations.schemas.source import ConnectCodeCreate, ConnectCodeO
 from specivo.conversations.schemas.transcript_review import PassageRedactIn, PassageRedactionOut, PassageRevisionOut
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION, READ_DB_SESSION
+from specivo.core.rate_limit import rate_limit
 from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.chat_request import ChatMessageDeleteOut, ChatMessageRedactOut
@@ -149,6 +150,7 @@ async def create_connect_code(
     response: Response,
     data: ConnectCodeCreate | None = None,
     current_user: User = Depends(get_current_user),
+    _rl: None = Depends(rate_limit("chat_connect_code", max_requests=10, window_seconds=60)),
     db: AsyncSession = DB_SESSION,
 ) -> ConnectCodeOut:
     """A code that connects one chat to this project: send it to the bot there within 30 minutes.

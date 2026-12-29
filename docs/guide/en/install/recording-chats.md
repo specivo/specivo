@@ -58,8 +58,8 @@ your own that leaves them out.
 
 ### Fill in who you are
 
-`[organisation]` and `[contact]` in a text are replaced by two settings. There is no page for this yet, so
-an administrator uses the API:
+`[organisation]` and `[contact]` in a text are replaced by two settings. An administrator fills them in under
+**Admin → Conversations → Recording notice**, or with the API:
 
 ```bash
 curl -X PUT https://specivo.example.com/api/v1/admin/conversations/notice-settings/ \
@@ -71,6 +71,14 @@ Do this first. While a text names a setting that is empty, the bot is refused wi
 and cannot post it, so no new chat starts recording.
 
 ### Write your own text
+
+On the same page, open a language, change the text and choose **Preview**: you see it as the people in a chat
+will, with the organisation and the contact filled in. **Publish** makes it the current text at once. To add
+a language, type its code below the list.
+
+![The English recording notice after publishing, with its text and earlier versions](../../assets/img/admin-chat-notice.webp)
+
+The API does the same:
 
 ```bash
 curl -X POST https://specivo.example.com/api/v1/admin/conversations/notice-texts/ \
@@ -91,7 +99,7 @@ curl -X POST https://specivo.example.com/api/v1/admin/conversations/notice-texts
 
 A new text, or a changed organisation or contact in a text that names it, is a new version. Every chat
 that was told in that language shows its notice as `out_of_date` until the bot has posted the new one.
-**Recording does not stop meanwhile**: the people there know that they are recorded. If the change is one
+The page counts these chats for each language. **Recording does not stop meanwhile**: the people there know that they are recorded. If the change is one
 they must know about first, such as a new purpose, [pause the source](../integrations/chat-sources.md#set-up-a-source)
 before you publish it.
 
@@ -119,7 +127,9 @@ does not report it, the state stays as it was.
 With `require_notice` on, what counts is when a message was *written*:
 
 - **Written before the first notice was posted:** never recorded, also when the bot sends it later or as
-  older history. The same goes for reactions and for who joined or left before it. Specivo relies on the
+  older history, and when somebody
+  [imports it from a file](../integrations/chat-sources.md#import-older-history). The same goes for reactions and for who
+  joined or left before it. Specivo relies on the
   times the bot reports, but refuses a notice that claims to be older than its text.
 - **Written after it:** recorded, also when the bot sends it late.
 - **Recorded already:** stays, for example when you turn `require_notice` on later. Edits of such a message are applied.
@@ -131,7 +141,7 @@ its bot reports a notice. What is written in between is not recorded.
 
 If you tell people in another way, for example in a contract, you can
 [turn `require_notice` off](../integrations/chat-sources.md#set-up-a-source) for a source. All its chats are
-then recorded at once, with whatever the bot sends, also what was written earlier.
+then recorded at once, with whatever the bot sends or somebody imports, also what was written earlier.
 
 ## See also
 

@@ -21,6 +21,7 @@ from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.excerpt import MAX_PARTS, STAMP_COLUMNS, Excerpt, ExcerptPart
 from specivo.conversations.models.passage import STATE_LIVE, Passage
 from specivo.conversations.services.excerpt_reads import ExcerptRef, by_ids
+from specivo.conversations.services.file_messages import only_in_file
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 
@@ -31,6 +32,8 @@ class ChatMessage(NamedTuple):
     id: uuid.UUID
     number: int
     text: str
+    #: Known only from an export file somebody imported (``file_messages``).
+    imported: bool
 
 
 def _in(chat: Conversation) -> tuple[Any, Any]:
@@ -40,7 +43,7 @@ def _in(chat: Conversation) -> tuple[Any, Any]:
 async def messages_by_number(session: AsyncSession, chat: Conversation, numbers: Collection[int]) -> list[ChatMessage]:
     """The messages *numbers* of the chat, by time."""
     rows = await session.execute(
-        select(Passage.id, Passage.number, Passage.text)
+        select(Passage.id, Passage.number, Passage.text, only_in_file())
         .where(*_in(chat), Passage.number.in_(numbers))
         .order_by(Passage.occurred_at, Passage.number)
     )
@@ -71,7 +74,7 @@ async def message_range(
     if start.thread_id != end.thread_id or until < place:
         raise ValidationError(_("A range ends on a later message of the same thread"), field="last")
     stmt = (
-        select(Passage.id, Passage.number, Passage.text)
+        select(Passage.id, Passage.number, Passage.text, only_in_file())
         .where(
             *_in(chat),
             Passage.id >= id_lower_bound(start.occurred_at),

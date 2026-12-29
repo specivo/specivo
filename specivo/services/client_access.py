@@ -16,6 +16,8 @@
 
 The client of a chat or of an external participant is shown to whoever may
 open that chat or see that person: :func:`client_refs` is not a read check.
+An id that came with a request is resolved with :func:`named_to` or
+:func:`choosable`, never with it: names could be read by trying ids.
 """
 
 from __future__ import annotations
@@ -23,19 +25,27 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, NoReturn
 
-from sqlalchemy import exists, select, true
+from sqlalchemy import exists, or_, select, true
 
 from specivo.conversations import api as conversations
 from specivo.conversations.schemas.people import ClientRefOut
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
+from specivo.core.sql_like import containing
 from specivo.models.client import Client, ClientProject
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
 from specivo.models.project import Project
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope
-from specivo.services.permission_service import Permission, check_module_permission, projects_granting
+from specivo.services.permission_service import (
+    Permission,
+    check_module_permission,
+    projects_granting,
+    role_grants,
+    user_memberships,
+)
+from specivo.services.project_readers import granting_project_ids
 from specivo.services.project_service import ProjectService
 
 if TYPE_CHECKING:
@@ -78,6 +88,52 @@ async def manageable(session: AsyncSession, actor: User, projects: Iterable[Proj
     if binding is None or not granted:
         return granted
     return granted & await _granted(session, binding.person, projects) if binding.person is not None else set()
+
+
+async def manages_somewhere(session: AsyncSession, user: User) -> bool:
+    """Whether the clients pages are open to *user*: an administrator, or ``manage_clients`` in any project."""
+    return sees_every_client(user) or bool(await granting_project_ids(session, user, Permission.MANAGE_CLIENTS))
+
+
+async def links_to_clients(session: AsyncSession, user: User) -> bool:
+    """:func:`manages_somewhere` for the sidebar of every page: no query for whom no role grants it.
+
+    A public project whose non-members may manage clients does not put the entry there; its pages open all the same.
+    """
+    if sees_every_client(user):
+        return True
+    held = (await user_memberships(session, user)).values()
+    if not any(role_grants(role.permissions, Permission.MANAGE_CLIENTS) for roles in held for role in roles):
+        return False
+    return await manages_somewhere(session, user)
+
+
+async def names_shown(session: AsyncSession, reader: User, keys: Collection[str]) -> dict[str, str]:
+    """The names of the projects *keys* name, by key, as far as *reader* may see them: to show a refused form again.
+
+    A hidden project is left out like one that does not exist.
+    """
+    wanted = {key.strip().upper() for key in keys}
+    rows = await session.scalars(select(Project).where(Project.key.in_(sorted(wanted)), Project.deleting_at.is_(None)))
+    projects = list(rows)
+    if sees_every_client(reader):
+        return {project.key: project.name for project in projects}
+    seen = await viewable(session, reader, projects)
+    return {project.key: project.name for project in projects if project.id in seen}
+
+
+async def projects_to_pick(
+    session: AsyncSession, actor: User, q: str, offset: int = 0, limit: int = 20
+) -> list[Project]:
+    """The projects *actor* may link a client to whose key or name holds *q*, by name."""
+    pattern = containing(q)
+    matching = or_(Project.key.ilike(pattern, escape="\\"), Project.name.ilike(pattern, escape="\\"))
+    rows = await session.scalars(
+        select(Project).where(Project.deleting_at.is_(None), matching).order_by(Project.name, Project.id)
+    )
+    projects = list(rows)
+    allowed = await manageable(session, actor, projects)
+    return [project for project in projects if project.id in allowed][offset : offset + limit]
 
 
 async def _granted(session: AsyncSession, user: User, projects: list[Project]) -> set[int]:
@@ -160,6 +216,32 @@ async def client_refs(session: AsyncSession, project_id: int, client_ids: Iterab
         .where(ClientProject.project_id == project_id, id_in(Client.id, wanted))
     )
     return {row.id: ClientRefOut.model_validate(row) for row in rows}
+
+
+async def named_to(session: AsyncSession, reader: User, project: Project, client_id: int) -> ClientRefOut | None:
+    """The client of *project* with this id, when *reader* may know it; None else, as for an id nobody has.
+
+    They may when they see the project's clients (:func:`viewable`, an agent's person too), or when a chat they
+    may open is held with it.
+    """
+    ref = (await client_refs(session, project.id, {client_id})).get(client_id)
+    if ref is None or await viewable(session, reader, [project]):
+        return ref
+    held_with = conversations.ConversationFilters(client_id=client_id)
+    _chats, total = await conversations.ConversationService().list_for_reader(
+        session, project.id, reader, held_with, offset=0, limit=1
+    )
+    return ref if total else None
+
+
+async def choosable(
+    session: AsyncSession, actor: User, project_id: int, client_id: int, current: int | None = None
+) -> ClientRefOut | None:
+    """The client *actor* chose for a chat of the project, to show it again: the chat's *current* one, or one they
+    may choose (:func:`may_choose`). None for any other id, whether a client has it or not."""
+    if client_id != current and not await may_choose(session, actor, project_id, client_id, current):
+        return None
+    return (await client_refs(session, project_id, {client_id})).get(client_id)
 
 
 async def attended(session: AsyncSession, client_id: int, project_ids: Iterable[int]) -> conversations.ClientAttendance:

@@ -210,6 +210,8 @@ class AuditEvent(StrEnum):
     # ``failed``, with ``error``): how many accounts, the ids of external participants, ``block`` and counts;
     # never a name, an account's id or text.
     CONVERSATION_ERASURE_REQUESTED = "conversation_erasure_requested"
+    # An administrator asked what an erasure would change, which names the person to them: as the other two.
+    CONVERSATION_ERASURE_PREVIEWED = "conversation_erasure_previewed"
     CONVERSATION_ERASURE_COMPLETED = "conversation_erasure_completed"
     # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
     CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
@@ -243,6 +245,9 @@ class AuditEvent(StrEnum):
     # ``totals``, the same counts since the chat was connected. At most one row a minute per source and
     # chat (``suppressed``: the calls left out before it), so two rows' totals tell what came between.
     CONVERSATION_INGESTED = "conversation_ingested"
+    # An import of a chat's older history from an export file ended: ``import_id``, ``state`` (``done``, ``failed``
+    # or ``cancelled``), ``error`` (a code), ``counts`` and the range of the file (``first_at``, ``last_at``).
+    CONVERSATION_HISTORY_IMPORTED = "conversation_history_imported"
     # A call for a source was refused: ``source_id``, ``code`` (why) and, when it named a known chat, its
     # ``number``. Throttled alike.
     CONVERSATION_INGEST_REFUSED = "conversation_ingest_refused"
@@ -1005,6 +1010,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CHAT_ACCOUNT_UNLINKED,
             AuditEvent.CHAT_LINK_CODE_CHECKED,
             AuditEvent.CHAT_ACCOUNT_DO_NOT_RECORD_CHANGED,
+            AuditEvent.CONVERSATION_ERASURE_PREVIEWED,
             AuditEvent.CONVERSATION_ERASURE_REQUESTED,
             AuditEvent.CONVERSATION_ERASURE_COMPLETED,
             AuditEvent.CONVERSATION_PASSAGE_REDACTED,
@@ -1021,6 +1027,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_SOURCE_PAUSED,
             AuditEvent.CONVERSATION_CONNECT_CODE_CREATED,
             AuditEvent.CONVERSATION_INGESTED,
+            AuditEvent.CONVERSATION_HISTORY_IMPORTED,
             AuditEvent.CONVERSATION_INGEST_REFUSED,
             AuditEvent.CONVERSATION_NOTICE_CHANGED,
             AuditEvent.CONVERSATION_NOTICE_POSTED,
@@ -1901,7 +1908,7 @@ class SecurityAuditService:
         self,
         session: AsyncSession,
         event: AuditEvent,
-        user_id: int,
+        user_id: int | None,
         role_id: int,
         role_name: str,
         details: dict[str, Any],

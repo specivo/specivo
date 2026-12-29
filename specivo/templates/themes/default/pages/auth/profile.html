@@ -272,4 +272,42 @@
   {% endif %}
 </section>
 {% endif %}
+
+{% if chat_accounts_shown %}
+<section class="card sp-connected" id="sp-chat-accounts" aria-labelledby="sp-chat-accounts-heading" data-testid="chat-accounts">
+  <h2 id="sp-chat-accounts-heading" class="sp-connected-title">{% trans %}Linked chat accounts{% endtrans %}</h2>
+  <p class="sp-connected-intro">{% trans %}Link the account you write with in Telegram or another chat. You are then named in the chats of your projects, and become a member of the chats you write in.{% endtrans %}</p>
+  {% if chat_accounts_message %}
+  <div class="sp-connected-notice sp-connected-notice-ok" role="status">{{ chat_accounts_message }}</div>
+  {% endif %}
+  {% if chat_accounts %}
+  <ul class="sp-connected-list">
+    {% for account in chat_accounts %}
+    <li class="sp-connected-row" data-testid="chat-account">
+      <div class="sp-connected-info">
+        <div class="sp-connected-name"><bdi>{{ account.display_name or account.username or account.external_user_id }}</bdi></div>
+        <div class="sp-connected-meta">
+          {% if account.username %}<span><bdi>@{{ account.username }}</bdi></span>{% endif %}
+          <span>{{ account.source.name }}</span>
+          <span>{% trans %}Linked{% endtrans %}: {{ account.verified_at | localtime(user.timezone) }}</span>
+        </div>
+      </div>
+      <form method="post" action="{{ base }}/my/chat-accounts/{{ account.id }}/unlink/">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn-sm danger" aria-label="{% trans name=account.display_name or account.username or account.external_user_id %}Unlink %(name)s{% endtrans %}" data-testid="chat-account-unlink">{% trans %}Unlink{% endtrans %}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="form-hint">{% trans %}Unlinking also ends the chat memberships the link gave you. Messages you wrote stay under your name.{% endtrans %}</p>
+  {% else %}
+  <p class="sp-connected-empty">{% trans %}No chat account is linked yet.{% endtrans %}</p>
+  {% endif %}
+  <div id="sp-chat-account-code" aria-live="polite">{% if link_code %}{% include "pages/auth/_chat_account_code.html" %}{% endif %}</div>
+  <form method="post" action="{{ base }}/my/chat-accounts/" hx-post="{{ base }}/my/chat-accounts/" hx-target="#sp-chat-account-code" hx-swap="innerHTML">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="sp-btn sp-btn-ghost" data-testid="chat-account-link">{% trans %}Link an account{% endtrans %}</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

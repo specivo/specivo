@@ -13,15 +13,19 @@ here (:func:`register_ports`).
   visibility clause, refs, and the checks of a write.
 - **Chats** (:mod:`~specivo.conversations.services.chat_service`,
   :mod:`~specivo.conversations.services.message_list`): the list, create,
-  change, members, delete; messages by time or number, and their redaction.
+  change, members, delete; messages by time or number, a page's window of
+  them, and their redaction; what a chat's page says about it
+  (:mod:`~specivo.conversations.services.chat_facts`).
 - **Ingest**: sources and connect codes
   (:mod:`~specivo.conversations.services.source_service`,
   :mod:`~specivo.conversations.services.connect_codes`), a source's chats and
   cursors (:mod:`~specivo.conversations.services.source_chats`), batches of
   messages (:mod:`~specivo.conversations.services.ingest`) and the hooks after
-  one (:func:`register_after_ingest`, :func:`register_after_change`).
+  one (:func:`register_after_ingest`, :func:`register_after_change`); how many
+  chats a source feeds (:mod:`~specivo.conversations.services.source_facts`).
 - **The recording notice** (:mod:`~specivo.conversations.services.notice_texts`):
-  its texts, and the one a bot posts (:func:`notice_for_source`).
+  its texts, the one a bot posts (:func:`notice_for_source`), and how many chats
+  were told what (:mod:`~specivo.conversations.services.notice_counts`).
 - **Transcripts**: import, review, redaction, speakers, history.
 - **What core reads of passages** (:mod:`~specivo.conversations.services.passage_reads`):
   by number or id, the text of a range, the latest time, the people mapped,
@@ -71,10 +75,16 @@ here (:func:`register_ports`).
 - **Retention** (:mod:`~specivo.conversations.services.retention`): how long
   conversations are kept, what the next run deletes, the run itself
   (:func:`apply_retention`), what core clears with a transcript
-  (:func:`register_expired`), and legal holds (:func:`set_legal_hold`).
+  (:func:`register_expired`), and legal holds (:func:`set_legal_hold`,
+  :func:`conversations_on_hold`).
 - **Erasure** of a person (:mod:`~specivo.conversations.services.erasure`,
   :mod:`~specivo.conversations.services.erasure_subject`): the request, the
-  steps of its job, and who is not recorded again.
+  steps of its job, and who is not recorded again; what it would touch
+  (:mod:`~specivo.conversations.services.erasure_findings`); the requests and accounts to pick
+  from (:mod:`~specivo.conversations.services.erasure_reads`).
+- **Older history** of a chat from an export file
+  (:mod:`~specivo.conversations.services.history_import`): the preview, the
+  import and the steps of its job.
 - **Partitions** of the passage tables per kind
   (:mod:`~specivo.conversations.services.partitions`): the sibling groups
   for the registry, create ahead, drop a past month, the health check's
@@ -90,6 +100,7 @@ from specivo.conversations.access import (
     MODULE,
     ConversationKey,
     audit_hidden_write,
+    chats_of_client,
     conversation_not_found,
     format_ref,
     may_write,
@@ -116,11 +127,13 @@ from specivo.conversations.models.conversation import (
 from specivo.conversations.models.erasure import ErasureConversation, ErasureRequest
 from specivo.conversations.models.excerpt import MAX_PARTS as EXCERPT_MAX_PARTS
 from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
+from specivo.conversations.models.history_import import HistoryImport
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import ERASED_PERSON, ERASED_PLACEHOLDER, REDACTED_PLACEHOLDER
 from specivo.conversations.models.request import Request as ChatRequest
 from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.conversations.models.source import MODE_BACKFILL
+from specivo.conversations.models.source import Source as ChatSource
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
     EVENT_TRANSCRIPT_IMPORT_REFUSED,
@@ -175,14 +188,22 @@ from specivo.conversations.services import activity as chat_activity
 from specivo.conversations.services import (
     chat_accounts,
     chat_excerpts,
+    chat_facts,
     chat_people,
     erasure,
+    erasure_findings,
+    erasure_reads,
     erasure_subject,
+    file_messages,
+    history_import,
+    history_import_rows,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
+    notice_counts,
     notice_texts,
     request_calendar,
     request_suggestions,
     retention,
+    source_facts,
 )
 from specivo.conversations.services import graph_reads as chat_graph
 from specivo.conversations.services import request_list as chat_request_list
@@ -191,6 +212,7 @@ from specivo.conversations.services import request_report as chat_request_report
 from specivo.conversations.services import requests as chat_requests
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
 from specivo.conversations.services.connect_codes import create as create_connect_code
+from specivo.conversations.services.connect_codes import state_of as connect_code_state
 from specivo.conversations.services.conversation_service import by_ids as conversations_by_ids
 from specivo.conversations.services.conversation_service import (
     create,
@@ -217,6 +239,7 @@ from specivo.conversations.services.excerpt_reads import by_ids as excerpts_by_i
 from specivo.conversations.services.excerpt_reads import homes as excerpt_homes
 from specivo.conversations.services.excerpt_reads import ids_covering as excerpts_covering
 from specivo.conversations.services.excerpt_reads import ids_ending_on as excerpts_ending_on
+from specivo.conversations.services.excerpt_reads import ids_of_passages as excerpts_of_passages
 from specivo.conversations.services.excerpt_reads import of_conversation as excerpts_of_conversation
 from specivo.conversations.services.excerpt_reads import order_columns as excerpt_order
 from specivo.conversations.services.excerpt_reads import part_positions as excerpt_part_positions
@@ -245,10 +268,19 @@ from specivo.conversations.services.ingest_hooks import (
     register_after_change,
     register_after_ingest,
 )
+from specivo.conversations.services.legal_hold import PERMISSION as PERMISSION_LEGAL_HOLD
+from specivo.conversations.services.legal_hold import held as conversations_on_hold
 from specivo.conversations.services.legal_hold import set_hold as set_legal_hold
 from specivo.conversations.services.link_codes import create as create_link_code
 from specivo.conversations.services.message_deletion import delete_message, hidden_numbers
-from specivo.conversations.services.message_list import MessageFilters, list_messages, speaker_labels
+from specivo.conversations.services.message_list import (
+    MessageFilters,
+    MessageWindow,
+    WindowAsk,
+    list_messages,
+    read_window,
+    speaker_labels,
+)
 from specivo.conversations.services.message_list import redact as redact_message
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
 from specivo.conversations.services.orphan_sweep import PROJECT_GONE as FINDING_PROJECT_GONE
@@ -370,7 +402,15 @@ __all__ = [
     "ErasureRequest",
     "ERASED_PLACEHOLDER",
     "erasure",
+    "erasure_findings",
+    "erasure_reads",
     "erasure_subject",
+    "notice_counts",
+    "source_facts",
+    "conversations_on_hold",
+    "HistoryImport",
+    "history_import",
+    "history_import_rows",
     "ClientAttendance",
     "EMBEDDINGS_TABLE",
     "SEARCH_DEFAULT_WINDOW",
@@ -434,13 +474,16 @@ __all__ = [
     "retention",
     "set_legal_hold",
     "PERMISSION_DELETE",
+    "PERMISSION_LEGAL_HOLD",
     "PERMISSION_MANAGE",
     "AfterChange",
     "AfterIngest",
     "Audience",
     "IngestedMessage",
     "MODE_BACKFILL",
+    "ChatSource",
     "SourceService",
+    "connect_code_state",
     "create_connect_code",
     "ingest_batch_group",
     "ingest_events",
@@ -459,6 +502,9 @@ __all__ = [
     "Grant",
     "Journal",
     "MessageFilters",
+    "MessageWindow",
+    "WindowAsk",
+    "read_window",
     "audit_hidden_write",
     "conversation_not_found",
     "conversation_reader_ids",
@@ -473,6 +519,7 @@ __all__ = [
     "visible_conversation_ids",
     "visible_conversations_clause",
     "visible_ids_of_client",
+    "chats_of_client",
     "ORIGIN_MEETING_ROSTER",
     "PARTITION_MONTHS_AHEAD",
     "PASSAGE_HAS_LINKS",
@@ -571,6 +618,8 @@ __all__ = [
     "notice_for_source",
     "notice_texts",
     "chat_excerpts",
+    "chat_facts",
+    "file_messages",
     "chat_graph",
     "chat_people",
     "chat_request_list",
@@ -625,6 +674,7 @@ __all__ = [
     "excerpts_covering",
     "excerpts_ending_on",
     "excerpts_of_conversation",
+    "excerpts_of_passages",
     "move_excerpt_to_passage",
     "register_excerpts_removed",
     "update_excerpt",

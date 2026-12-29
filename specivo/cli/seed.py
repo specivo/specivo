@@ -24,6 +24,9 @@ Non member - builtin, read-only; what a signed-in user holds on a public project
              without a membership. Migration 0032 creates it; seeding only
              recreates it if missing and never overwrites its permissions.
 
+Conversation bot - locked: every chat bot holds it, so nobody can change it. Migration 0236
+             creates it; seeding sets it back where an older version let somebody change it.
+
 Default statuses
 ----------------
 New (backlog), In Progress (active), Resolved (done), Feedback (active),
@@ -57,6 +60,8 @@ from specivo.models.time_entry import TimeEntryActivity
 from specivo.models.workflow import WorkflowTransition
 from specivo.search import vectors
 from specivo.services import embedding_model_drop
+from specivo.services.role_service import RoleService
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.settings_service import lock_settings_writes
 
 logger = logging.getLogger(__name__)
@@ -359,6 +364,20 @@ async def seed_non_member_role(session: AsyncSession) -> None:
     )
     await session.commit()
     logger.info("Created role: %s", NON_MEMBER_ROLE_NAME)
+
+
+async def restore_locked_roles(session: AsyncSession) -> None:
+    """Set the roles nobody can change back to what they are, where an older version let somebody change one.
+
+    Runs at every start of the API container, like the rest of this module, and is audited as a change of the role
+    that nobody asked for (``autonomous``).
+    """
+    for role, changes in await RoleService().restore_locked(session):
+        await SecurityAuditService().log_role_change(
+            session, AuditEvent.ROLE_UPDATED, None, role.id, role.name, {**changes, "autonomous": True}
+        )
+        logger.warning("Set the role %r (id %s) back to its built-in rights: %s", role.name, role.id, changes)
+    await session.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -751,6 +770,7 @@ async def _run() -> None:
         await seed_priorities(session)
         fresh = await seed_roles(session)
         await seed_non_member_role(session)
+        await restore_locked_roles(session)
         await seed_time_entry_activities(session)
         await seed_workflow_transitions(session, fresh=fresh)
         await seed_embedding_model(session)

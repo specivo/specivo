@@ -27,12 +27,12 @@ import uuid
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations import ports
+from specivo.conversations import access, ports
 from specivo.conversations.ids import add_months, id_lower_bound, month_bounds, month_start
 from specivo.conversations.models.conversation import KIND_CHAT, KIND_EMAIL, KIND_MEETING, Conversation
 from specivo.conversations.models.passage import Passage, PassageRedaction, PassageRevision
@@ -44,9 +44,16 @@ from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 
+if TYPE_CHECKING:
+    from specivo.models.user import User
+
 #: The kinds a project or a chat may keep for fewer days.
 DAYS_KINDS = (KIND_CHAT, KIND_EMAIL)
 CODE_ON_HOLD = "conversation_on_hold"
+#: Says nothing of a hold, as its message.
+CODE_KEPT = "conflict"
+#: Who has it may set and clear a legal hold, and is told of one.
+HOLD_PERMISSION = "manage_project"
 CODE_TOO_OLD = "too_old_for_retention"
 #: The most held conversations a refusal names.
 HELD_SHOWN = 20
@@ -133,11 +140,38 @@ async def floor_of(session: AsyncSession, conversation: Conversation) -> datetim
     """The time before which the conversation keeps nothing now, and stores nothing; None: it keeps everything."""
     if conversation.legal_hold:
         return conversation.retention_floor
+    return await floor_without_hold(session, conversation)
+
+
+async def floor_without_hold(session: AsyncSession, conversation: Conversation) -> datetime | None:
+    """As :func:`floor_of`, but a hold changes nothing: it keeps what there is, and brings nothing older."""
     current = await rules(session, {conversation.project_id})
     live = current.floor(
         conversation.kind, conversation.project_id, conversation.conversation_retention_days, datetime.now(UTC)
     )
     return max((floor for floor in (live, conversation.retention_floor) if floor is not None), default=None)
+
+
+@dataclass(frozen=True, slots=True)
+class DaysPreview:
+    """What a chat loses with other days: the messages sent before *floor* (None: nothing expires)."""
+
+    floor: datetime | None
+    messages: int
+
+
+async def preview_days(session: AsyncSession, conversation: Conversation, days: int | None) -> DaysPreview:
+    """What a run deletes of the conversation when it is kept for *days*.
+
+    A legal hold does not change the answer: the messages go once it is lifted, and whoever may not know of the
+    hold must not learn of it here.
+    """
+    current = await rules(session, {conversation.project_id})
+    floor = current.floor(conversation.kind, conversation.project_id, days, datetime.now(UTC))
+    if floor is None:
+        return DaysPreview(None, 0)
+    found = await present(session, conversation.kind, None, id_lower_bound(floor), {conversation.id})
+    return DaysPreview(floor, found.get(conversation.id, 0))
 
 
 def too_old() -> AppError:
@@ -158,7 +192,23 @@ def on_hold() -> AppError:
     )
 
 
-async def check_import(session: AsyncSession, conversation: Conversation, said_at: datetime, replaces: bool) -> None:
+async def kept_from(session: AsyncSession, project_id: int, actor: User) -> AppError:
+    """The 409 for *actor*, whom a hold in the project stops: :func:`on_hold`, or without a word of the hold.
+
+    Only who may set holds is told that there is one; anybody else learns whom to ask.
+    """
+    if await access.may_write(session, actor, project_id, HOLD_PERMISSION):
+        return on_hold()
+    return AppError(
+        code=CODE_KEPT,
+        message=_("This can't be deleted or replaced now. Ask somebody who manages the project."),
+        status_code=409,
+    )
+
+
+async def check_import(
+    session: AsyncSession, conversation: Conversation, said_at: datetime, replaces: bool, actor: User
+) -> None:
     """422 for a transcript of a time not kept; 409 for one that would replace the text a legal hold keeps."""
     floor = await floor_of(session, conversation)
     if floor is not None and said_at < floor:
@@ -167,7 +217,7 @@ async def check_import(session: AsyncSession, conversation: Conversation, said_a
         return
     stored = select(Passage.id).where(Passage.kind == conversation.kind, Passage.conversation_id == conversation.id)
     if await session.scalar(stored.limit(1)) is not None:
-        raise on_hold()
+        raise await kept_from(session, conversation.project_id, actor)
 
 
 async def too_old_to_import(session: AsyncSession, conversation_id: int) -> bool:
@@ -218,10 +268,10 @@ async def refuse_held_project(session: AsyncSession, project_id: int) -> None:
         )
 
 
-async def refuse_held(session: AsyncSession, conversation_id: int) -> None:
+async def refuse_held(session: AsyncSession, conversation_id: int, project_id: int, actor: User) -> None:
     """409 when the conversation has a legal hold; locks it, so none is set until the transaction ends."""
     if await _is_held(session, conversation_id):
-        raise on_hold()
+        raise await kept_from(session, project_id, actor)
 
 
 # ---------------------------------------------------------------------------

@@ -116,12 +116,12 @@ async def _auto_transcribe(session: AsyncSession, meeting: Meeting, actor: User,
         await meeting_jobs.auto_transcribe(session, project, meeting, actor, request)
 
 
-async def refuse_replacing_held(session: AsyncSession, meeting: Meeting) -> None:
+async def refuse_replacing_held(session: AsyncSession, meeting: Meeting, actor: User) -> None:
     """409 when the meeting has a recording that a legal hold keeps."""
     if meeting.media_attachment_id is None and meeting.media_original_attachment_id is None:
         return
     if await conversations.retention.held_among(session, [meeting.conversation_id]):
-        raise conversations.retention.on_hold()
+        raise await conversations.retention.kept_from(session, meeting.project_id, actor)
 
 
 class MeetingMediaService:
@@ -143,7 +143,7 @@ class MeetingMediaService:
         """
         await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
         meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor, request)
-        await refuse_replacing_held(session, meeting)
+        await refuse_replacing_held(session, meeting, actor)
         await meeting_media_limits.check_stored(session, meeting, received.filesize, AttachmentService.upload_dir())
         # Before the previous file goes: the same bytes uploaded again to this meeting count too.
         crashed = await meeting_media_probe.crashed_copy(session, received.sha256)
@@ -207,7 +207,7 @@ class MeetingMediaService:
         await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
         if meeting.media_attachment_id is None and meeting.media_original_attachment_id is None:
             raise NotFoundError(_("This meeting has no recording"))
-        await refuse_replacing_held(session, meeting)
+        await refuse_replacing_held(session, meeting, actor)
         await remove_media_file(session, meeting, actor)
         mark_deleted(meeting, actor)
         await session.flush()

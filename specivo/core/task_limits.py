@@ -93,6 +93,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}embeddings.backfill_model_embeddings": TaskFamily.MAINTENANCE,
     f"{_T}embeddings.embed_missing_conversation_chunks": TaskFamily.MAINTENANCE,
     f"{_T}conversations.index_conversations": TaskFamily.MAINTENANCE,
+    f"{_T}conversations.run_chat_history_imports": TaskFamily.MAINTENANCE,
     f"{_T}search.reindex_fts_task": TaskFamily.MAINTENANCE,
     f"{_T}audit_issue_ids.backfill_audit_issue_ids": TaskFamily.MAINTENANCE,
     f"{_T}entity_links.rebuild_link_graph_task": TaskFamily.MAINTENANCE,

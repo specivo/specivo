@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations.models.conversation import Conversation, ConversationMember
 from specivo.conversations.models.request import ANSWERED, DISMISSED, ESCALATED, LINKED, Request
 from specivo.conversations.services import request_calendar
+from specivo.core.app_url import absolute_url
 from specivo.core.time_window import TimeWindow
 from specivo.mcp.register.agenda import specivo_agenda
 from specivo.models.client import Client, ClientProject
@@ -22,6 +23,7 @@ from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.calendar_service import CalendarService
+from specivo.services.conversation_urls import chat_url
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.no_ai import AiGuard
 from specivo.testing.sql_recorder import recorded_statements
@@ -56,6 +58,11 @@ class Scenario:
     @property
     def calendar(self) -> str:
         return f"/projects/{self.world.project.key}/calendar/?date=2026-12-01&kinds=request"
+
+    @property
+    def address(self) -> str:
+        """The chat page at the request's first message."""
+        return chat_url(self.world.project.key, 1, self.request.first_number)
 
     async def agenda(self, client: AsyncClient, who: str, scope: str = "me") -> Response:
         return await call(client, self.world, who, "GET", "/api/v1/agenda/", params={**DAYS, "scope": scope})
@@ -123,13 +130,14 @@ async def test_agenda_dates_in_each_zone_and_calendar(client: AsyncClient, db_se
         assert item["all_day"] is False and item["markers"] == []
         assert item["title"] == f"Reply due: {CLIENT_NAME}"
         assert item["ref"] == f"chat:{world.project.key}/1#p{first.number}"
-        assert item["url"] is None
+        address = chat_url(world.project.key, 1, first.number)
+        assert item["url"] == address and "?at=" in address
         html = await page(client, world.user(who), scenario.calendar)
         assert html.status_code == 200
         assert html.text.count('data-kind="request"') == 1
         assert CLIENT_NAME in html.text and WORDS not in html.text
         (row,) = parse_html(html.text).find_all(data_kind="request")
-        assert all(node.tag != "a" for node in row.iter())
+        assert [node.attrs.get("href") for node in row.iter() if node.tag == "a"] == [address]
 
 
 @pytest.mark.parametrize("view", ["month", "week"])
@@ -140,7 +148,8 @@ async def test_the_grids_show_the_request(client: AsyncClient, scenario, view: s
     assert 'data-kind="request"' in response.text
     assert CLIENT_NAME in response.text
     rows = parse_html(response.text).find_all(data_kind="request")
-    assert rows and all(node.tag != "a" for row in rows for node in row.iter())
+    links = {node.attrs.get("href") for row in rows for node in row.iter() if node.tag == "a"}
+    assert links == {scenario.address}
 
 
 @pytest.mark.parametrize("who", ["member", "other_member", "participant"])
@@ -248,7 +257,7 @@ async def test_feed_uid_survives_due_time_changes_and_disappears_after_an_answer
     assert str(uid).startswith("request-")
     assert event.decoded("dtstart") == DUE.astimezone(ZoneInfo(author.timezone))
     assert CLIENT_NAME in str(event["summary"]) and WORDS not in first.text
-    assert "url" not in event
+    assert str(event["url"]) == absolute_url(scenario.address) and scenario.address in str(event["description"])
 
     scenario.request.due_at = DUE + timedelta(minutes=45)
     await db_session.commit()
@@ -403,7 +412,7 @@ async def test_agenda_mcp_in_a_persons_key_an_agent_and_an_autonomous_account(db
         result = await mcp_call(world, actor, specivo_agenda, **DAYS, scope=scenario.scope, format="json")
         assert len(json.loads(result)["items"]) == expected
         assert (CLIENT_NAME in result) == bool(expected)
-        assert all(item["url"] is None for item in json.loads(result)["items"])
+        assert all(item["url"] == scenario.address for item in json.loads(result)["items"])
     scenario.request.assignee_id = world.user("agent_for_author").id
     await db_session.commit()
     result = await mcp_call(world, "agent_for_author", specivo_agenda, **DAYS, format="json")

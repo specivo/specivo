@@ -71,6 +71,7 @@ from specivo.conversations.services import (
     chat_members,
     chat_notice,
     conversation_service,
+    history_import,
     identity_memory,
     legal_hold,
     redaction_rights,
@@ -228,6 +229,7 @@ class ConversationService:
             member_count=len(rows),
             conversation_retention_days=conversation.conversation_retention_days,
             legal_hold=await legal_hold.shown_to(session, conversation, reader),
+            history_import=await history_import.shown_to(session, conversation, reader),
             members=[
                 MemberOut(
                     user=people[row.user_id], role=cast("Any", row.role), origin=row.origin, created_at=row.created_at
@@ -346,7 +348,7 @@ class ConversationService:
         await access.guard(session, actor, access.DELETE, conversation.project_id, conversation=conversation)
         chat = await access.recheck_under_lock(session, actor, access.DELETE, conversation)
         if chat.legal_hold:
-            raise retention.on_hold()
+            raise await retention.kept_from(session, chat.project_id, actor)
         if await transcript_redaction.keeps_hidden_text(session, chat):
             await redaction_rights.require_purge(session, actor, chat.project_id)
         readers = await access.reader_ids(session, chat)

@@ -92,6 +92,13 @@ def test_only_the_meeting_media_route_lifts_the_body_limit():
     assert not route.match("/api/v1/attachments/")
 
 
+def test_an_export_file_of_a_chat_is_never_written_to_disk_by_nginx():
+    pattern = "^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/conversations/chat/[0-9]+/history/(preview/)?$"
+    directives = {" ".join(line.split()) for line in _regex_location(pattern).splitlines()}
+    assert {"proxy_request_buffering off;", "proxy_pass $upstream;", "proxy_http_version 1.1;"} <= directives
+    assert "proxy_set_header X-Forwarded-For $specivo_forwarded_for;" in directives
+
+
 def test_recordings_are_served_through_an_unbuffered_location_that_passes_range():
     """``.../media/stream/`` and ``.../media/download/``: Range reaches the app, nothing is buffered or cached."""
     body = _regex_location("^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/(stream|download)/$")

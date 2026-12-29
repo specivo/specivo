@@ -24,6 +24,7 @@ from specivo.models.search_impression import CHANNEL_WEB
 from specivo.schemas.search import SearchFilters, count_label
 from specivo.services import search_impressions, search_projects, search_trace, search_unified
 from specivo.services.audit_best_effort import best_effort_audit
+from specivo.services.conversation_urls import chat_url_of_ref
 from specivo.services.project_service import ProjectService
 from specivo.services.search_keyword import SearchTimeoutError
 from specivo.services.search_passages import KINDS_OF_SCOPE
@@ -139,6 +140,7 @@ async def search_page(  # noqa: PLR0913
             "user": user,
             "anonymous": anonymous,
             "active_page": "search",
+            "chat_url_of_ref": chat_url_of_ref,
             "query": q,
             "mode": mode,
             "scope": scope,

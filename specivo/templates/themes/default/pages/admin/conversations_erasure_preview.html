@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "pages/admin/_conversations_macros.html" import erasure_status %}
+
+{# Administration → Conversations → an erasure request that waits: whom it means, what it would change, the phrase.
+   It names the person for the administrator who has to recognise them, and shows no message. #}
+
+{% block title %}{% trans id=request_id %}Erasure request #%(id)s{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+<header class="sp-im-source-head">
+  <h2 class="sp-im-source-name">{% trans id=request_id %}Erasure request #%(id)s{% endtrans %}</h2>
+  {{ erasure_status("preview") }}
+</header>
+
+{% if not preview %}
+<div class="flash flash-error" role="alert" data-testid="erasure-problem">{{ refusal.problem }}</div>
+<p><a class="sp-btn sp-btn-ghost" href="{{ again_href | prefixed }}">{% trans %}Change whom to erase{% endtrans %}</a></p>
+{% else %}
+{% include "pages/admin/_conversations_erasure_facts.html" %}
+
+{% if expired %}
+<div class="flash flash-warning sp-conv-flash" role="status" data-testid="erasure-expired">{% trans %}This preview is older than 24 hours. Make a new one to confirm the erasure.{% endtrans %} <a href="{{ again_href | prefixed }}">{% trans %}Make a new one{% endtrans %}</a></div>
+{% else %}
+{% include "pages/admin/_conversations_erasure_confirm.html" %}
+{% endif %}
+{% endif %}
+{% endblock %}

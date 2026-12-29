@@ -19,6 +19,7 @@
 /* Conversation partitions on the dashboard */
 .sp-partitions { margin-bottom: var(--sp-space-xl); }
 .sp-partitions__heading { font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600; margin-bottom: var(--sp-space-sm); }
+.sp-partitions td:last-child { white-space: nowrap; }
 .sp-partitions__kind { margin-top: var(--sp-space-lg); }
 .sp-partitions__kind-name { font-size: var(--sp-font-size-md); font-weight: 600; margin-bottom: var(--sp-space-xs); }
 .sp-partitions .sp-stat-note { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }

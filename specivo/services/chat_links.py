@@ -131,6 +131,25 @@ async def list_for_reader(session: AsyncSession, chat: conversations.Conversatio
     return await links_out(session, await _links(session, chat), reader)
 
 
+async def list_for_messages(
+    session: AsyncSession, chat: conversations.Conversation, numbers: Collection[int], reader: User
+) -> dict[int, list[ChatLinkOut]]:
+    """Those links of messages *numbers*, by the message's number: what a page of the chat shows."""
+    excerpts = await conversations.excerpts_of_passages(session, chat.id, numbers)
+    if not excerpts:
+        return {}
+    rows = await session.scalars(
+        select(PassageLink)
+        .where(PassageLink.conversation_id == chat.id, PassageLink.excerpt_id.in_(sorted(excerpts)))
+        .order_by(PassageLink.id)
+    )
+    found: dict[int, list[ChatLinkOut]] = {}
+    for link in await links_out(session, list(rows), reader):
+        for number in set(link.numbers).intersection(numbers):
+            found.setdefault(number, []).append(link)
+    return found
+
+
 async def links_out(session: AsyncSession, links: Collection[PassageLink], reader: User) -> list[ChatLinkOut]:
     items = {row.id: target_of(row) for row in links}
     nodes = await describe_items(session, await visible_items(session, reader, list(items.values())))

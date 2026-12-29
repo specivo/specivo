@@ -28,9 +28,12 @@ from specivo.conversations.ports import Candidate
 from specivo.conversations.schemas.chat_people import ChatPersonIn, ChatPersonOut, SuggestionOut
 from specivo.conversations.schemas.people import ExternalParticipantOut
 from specivo.conversations.schemas.speaker import SpeakerMappingIn
+from specivo.conversations.services.file_messages import wrote_themselves
 from specivo.conversations.services.speaker_names import people_of, speaker_out
 from specivo.conversations.services.speaker_roles import speaker_roles
 from specivo.conversations.services.speaker_service import SpeakerService
+from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 
 if TYPE_CHECKING:
@@ -63,6 +66,18 @@ async def list_people(
     return await _people_out(session, chat, reader, list(rows)), total
 
 
+async def get_person(session: AsyncSession, chat: Conversation, speaker_id: int, reader: User) -> ChatPersonOut:
+    """One speaker of the chat; 404 for a speaker of another one."""
+    speaker = await session.scalar(
+        select(Speaker)
+        .where(Speaker.id == speaker_id, Speaker.conversation_id == chat.id)
+        .execution_options(populate_existing=True)
+    )
+    if speaker is None:
+        raise NotFoundError(_("Speaker not found"))
+    return await _person_out(session, chat, speaker, reader)
+
+
 async def map_person(
     session: AsyncSession, chat: Conversation, speaker_id: int, data: ChatPersonIn, actor: User
 ) -> ChatPersonOut:
@@ -75,11 +90,15 @@ async def map_person(
             await ports.people().lock_users(session, {user_id})
     speaker = await _speakers.map(session, chat, speaker_id, SpeakerMappingIn(**data.model_dump()), actor)
     await session.refresh(speaker)
+    return await _person_out(session, chat, speaker, actor)
+
+
+async def _person_out(session: AsyncSession, chat: Conversation, speaker: Speaker, reader: User) -> ChatPersonOut:
     written = _written(Passage.speaker_id == speaker.id)
     count, first, last = (
         await session.execute(select(written.c.count, written.c.first, written.c.last))
     ).one_or_none() or (0, None, None)
-    return (await _people_out(session, chat, actor, [(speaker, count, first, last)]))[0]
+    return (await _people_out(session, chat, reader, [(speaker, count, first, last)]))[0]
 
 
 def _written(which: Any) -> Any:
@@ -109,21 +128,23 @@ async def _people_out(
     accounts = await _accounts(session, chat, speakers)
     may_map = await access.may_write(session, reader, chat.project_id, access.MANAGE)
     suggested = await _suggestions(session, chat, reader, speakers, accounts) if may_map else {}
+    heard = await _heard(session, [speaker.id for speaker, count, *_numbers in rows if count])
     out = []
     for speaker, count, first, last in rows:
         # What is known of the account now is not about whoever had it before.
         account = accounts.get(speaker.external_user_id or "") if speaker.retired_at is None else None
+        named = _account_facts(account, speaker, may_map=may_map)
         known = speaker_out(speaker, count or 0, first, people)
         out.append(
             ChatPersonOut(
                 **known.model_dump(exclude={"external"}),
                 external=_named(known.external) if known.external is not None else None,
-                username=account.username if account is not None else None,
                 external_user_id=speaker.external_user_id if may_map else None,
                 role=roles[speaker.id],
-                verified=account is not None and account.user_id is not None and account.user_id == speaker.user_id,
                 is_bot=speaker.is_bot,
+                **named,
                 last_passage_number=last,
+                imported=bool(count) and speaker.id not in heard,
                 ended_at=speaker.retired_at,
                 joined_at=speaker.joined_at,
                 left_at=speaker.left_at,
@@ -131,6 +152,24 @@ async def _people_out(
             )
         )
     return out
+
+
+def _account_facts(account: ChatIdentity | None, speaker: Speaker, *, may_map: bool) -> dict[str, Any]:
+    """What the speaker's account adds; whether it asked not to be recorded, only to those who may map people."""
+    if account is None:
+        return {"username": None, "verified": False, "do_not_record": False if may_map else None}
+    return {
+        "username": account.username,
+        "verified": account.user_id is not None and account.user_id == speaker.user_id,
+        "do_not_record": account.do_not_record if may_map else None,
+    }
+
+
+async def _heard(session: AsyncSession, speaker_ids: Collection[int]) -> set[int]:
+    """Those of the speakers of whom the source has sent a message."""
+    if not speaker_ids:
+        return set()
+    return set(await session.scalars(select(Speaker.id).where(id_in(Speaker.id, speaker_ids), wrote_themselves())))
 
 
 def _named(guest: ExternalParticipantOut) -> ExternalParticipantOut:

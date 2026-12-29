@@ -113,6 +113,7 @@ class ConnectCodeCreate(BaseModel):
 class ConnectCodeOut(BaseModel):
     """A new code, shown this once."""
 
+    id: int
     code: str = Field(description="Send it to the bot in the chat to connect. Works once")
     access: ConversationAccess | None
     expires_at: datetime

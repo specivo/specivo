@@ -151,22 +151,35 @@ class SpeakerPages:
     ) -> list[PersonChoice]:
         """A page of the suggestions for *q* (see the module docstring); "New external person" on the first page."""
         q = " ".join(q.split())
-        wanted = offset + limit
         listed, _people = await participants_out(session, reader, [meeting.id])
         choices = _participant_choices(listed.get(meeting.id, []), q)
-        taken = {choice.value for choice in choices}
-        if len(choices) < wanted:
-            members = await _projects.search_assignable_users(
-                session, project, q, offset=0, limit=wanted + len(taken), people_only=True
-            )
-            choices += _member_choices(members)
-        if len(choices) < wanted:
-            guests, _total = await _guests.list_for_project(session, project.id, reader, q, 0, wanted + len(taken))
-            choices += [PersonChoice(f"x:{g.id}", g.name, GROUP_GUEST) for g in guests]
-        page = _unique(choices)[offset:wanted]
-        if offset == 0 and q and len(q) <= EXTERNAL_NAME_MAX:
-            page.append(PersonChoice(f"n:{q}", q, GROUP_NEW))
-        return page
+        return await project_people(session, project, reader, q, offset, limit, first=choices)
+
+
+async def project_people(
+    session: AsyncSession,
+    project: Project,
+    reader: User,
+    q: str,
+    offset: int,
+    limit: int,
+    *,
+    first: Sequence[PersonChoice] = (),
+) -> list[PersonChoice]:
+    """A page of the people *q* may mean: *first*, the project's members, its guests, and a new guest of that name."""
+    q = " ".join(q.split())
+    choices, wanted = list(first), offset + limit
+    enough = wanted + len(choices)
+    if len(choices) < wanted:
+        members = await _projects.search_assignable_users(session, project, q, offset=0, limit=enough, people_only=True)
+        choices += _member_choices(members)
+    if len(choices) < wanted:
+        guests, _total = await _guests.list_for_project(session, project.id, reader, q, 0, enough)
+        choices += [PersonChoice(f"x:{g.id}", g.name, GROUP_GUEST) for g in guests]
+    page = _unique(choices)[offset:wanted]
+    if offset == 0 and q and len(q) <= EXTERNAL_NAME_MAX:
+        page.append(PersonChoice(f"n:{q}", q, GROUP_NEW))
+    return page
 
 
 def _member_choices(members: Sequence[User]) -> list[PersonChoice]:

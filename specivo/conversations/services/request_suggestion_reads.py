@@ -2,7 +2,8 @@
 
 :func:`material` gives the latest messages people wrote, as they read now: a
 hidden passage is its placeholder, a deleted message is left out, and nobody
-is named; and the messages a suggestion could be about. With none of those
+is named; what only an export file says is left out, as anybody can have
+written it; and the messages a suggestion could be about. With none of those
 there is nothing to ask a model.
 """
 
@@ -11,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import String, and_, cast, func, select
+from sqlalchemy import String, and_, cast, false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import Conversation
@@ -21,6 +22,7 @@ from specivo.conversations.models.request_suggestion import KIND_NO_REPLY, KIND_
 from specivo.conversations.models.search import PassageChunk, PassageEmbedding
 from specivo.conversations.services import request_tracking
 from specivo.conversations.services.chat_excerpts import messages_by_number
+from specivo.conversations.services.file_messages import in_chunk, only_in_file
 from specivo.conversations.services.request_bursts import covers
 from specivo.conversations.services.request_suggestions import (
     CITED_MAX,
@@ -59,7 +61,12 @@ async def material(session: AsyncSession, chat: Conversation, limit: int) -> Mat
     kind = KIND_NO_REPLY if rules.every_client_message else KIND_REQUEST
     latest = (
         select(Passage.number)
-        .where(Passage.kind == chat.kind, Passage.conversation_id == chat.id, *request_tracking.still_said())
+        .where(
+            Passage.kind == chat.kind,
+            Passage.conversation_id == chat.id,
+            *request_tracking.still_said(),
+            ~only_in_file(),
+        )
         .order_by(Passage.occurred_at.desc(), Passage.number.desc())
         .limit(limit)
     )
@@ -87,10 +94,13 @@ async def material(session: AsyncSession, chat: Conversation, limit: int) -> Mat
     return Material(kind, lines, about)
 
 
-async def request_vector(session: AsyncSession, chat: Conversation, request: Request, model_id: int) -> str | None:
+async def request_vector(
+    session: AsyncSession, chat: Conversation, request: Request, model_id: int
+) -> tuple[str | None, bool]:
     """The mean vector (a pgvector literal) of the search chunks with the request's messages; None while none has one.
 
-    Only stored vectors are read: no model runs.
+    And whether one of the chunks has words that only an export file says. Only stored vectors are read: no
+    model runs.
     """
     numbers = [m.number for m in await request_tracking.messages_of(session, chat, request)]
     ids = await session.scalars(
@@ -98,8 +108,8 @@ async def request_vector(session: AsyncSession, chat: Conversation, request: Req
             Passage.kind == chat.kind, Passage.conversation_id == chat.id, Passage.number.in_(numbers)
         )
     )
-    found: str | None = await session.scalar(
-        select(cast(func.avg(PassageEmbedding.embedding), String))
+    found = await session.execute(
+        select(cast(func.avg(PassageEmbedding.embedding), String), func.coalesce(func.bool_or(in_chunk()), false()))
         .select_from(PassageChunk)
         .join(
             PassageEmbedding,
@@ -114,4 +124,5 @@ async def request_vector(session: AsyncSession, chat: Conversation, request: Req
             PassageEmbedding.model_id == model_id,
         )
     )
-    return found
+    vector, imported = found.one()
+    return vector, imported

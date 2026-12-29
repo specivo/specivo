@@ -56,7 +56,7 @@ class Connected:
     accounts: tuple[ChatIdentity, ...]
     participants: frozenset[int]
     #: Speakers of the picked accounts that stay: they are mapped to a user or to somebody not picked.
-    kept_speakers: int
+    kept_speakers: frozenset[int]
 
 
 async def load(session: AsyncSession, stored: dict[str, list[int]]) -> Subject:
@@ -115,13 +115,17 @@ async def speakers(
 async def connected(session: AsyncSession, subject: Subject) -> Connected:
     """See the module docstring."""
     rows = await session.execute(
-        select(Speaker.user_id, Speaker.external_participant_id)
+        select(Speaker.id, Speaker.user_id, Speaker.external_participant_id)
         .join(Conversation, Conversation.id == Speaker.conversation_id)
         .where(_by_account(subject.accounts))
     )
     mapped = rows.tuples().all()
-    people = {participant for _user, participant in mapped if participant is not None}
-    kept = sum(user is not None or (p is not None and p not in subject.participants) for user, p in mapped)
+    people = {participant for _id, _user, participant in mapped if participant is not None}
+    kept = frozenset(
+        speaker
+        for speaker, user, person in mapped
+        if user is not None or (person is not None and person not in subject.participants)
+    )
     memory = IdentityMemory
     remembered = await session.scalars(select(memory.external_participant_id).where(_remembered_as(subject.accounts)))
     people |= set(remembered)
@@ -175,7 +179,8 @@ async def _accounts(session: AsyncSession, keys: Collection[tuple[int, str]]) ->
 # ---------------------------------------------------------------------------
 
 
-def _with_words(conversation: Conversation, mine: Collection[Speaker]) -> tuple[ColumnElement[bool], ...]:
+def with_words(conversation: Conversation, mine: Collection[Speaker]) -> tuple[ColumnElement[bool], ...]:
+    """The person's passages that still have words."""
     return (
         Passage.kind == conversation.kind,
         Passage.conversation_id == conversation.id,
@@ -204,12 +209,6 @@ def _more_than_text(conversation: Conversation) -> list[ColumnElement[bool]]:
     ]
 
 
-async def count(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> int:
-    """How many passages of the person still have words."""
-    total = await session.scalar(select(func.count()).select_from(Passage).where(*_with_words(conversation, mine)))
-    return int(total or 0)
-
-
 async def numbers(
     session: AsyncSession, conversation: Conversation, mine: Collection[Speaker], limit: int
 ) -> list[int]:
@@ -219,7 +218,7 @@ async def numbers(
     another, and only the history still says what it said.
     """
     live = await session.scalars(
-        select(Passage.number).where(*_with_words(conversation, mine)).order_by(Passage.number).limit(limit)
+        select(Passage.number).where(*with_words(conversation, mine)).order_by(Passage.number).limit(limit)
     )
     found = list(live)
     return found or sorted(await _only_in_history(session, conversation, mine))[:limit]
@@ -276,13 +275,13 @@ async def deleted_before(session: AsyncSession, conversation: Conversation, mine
     return set(found)
 
 
-async def merged_in(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> int:
-    """How many passages of somebody else were merged into the person's: their words are erased with it."""
+async def merged_in(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> set[int]:
+    """The merges (``seq`` of their revision) of somebody else's passage into the person's: it is erased with it."""
     if conversation.kind != KIND_MEETING or not mine:
-        return 0
+        return set()
     row = PassageRevision
-    labels = await session.scalars(
-        select(row.details["merged_speaker"].astext).where(
+    merges = await session.execute(
+        select(row.seq, row.details["merged_speaker"].astext).where(
             row.kind == conversation.kind,
             row.conversation_id == conversation.id,
             row.action == "merge",
@@ -290,13 +289,14 @@ async def merged_in(session: AsyncSession, conversation: Conversation, mine: Col
             values_in(row.passage_number, await said(session, conversation, mine)),
         )
     )
-    return sum(label not in {speaker.label for speaker in mine} for label in labels)
+    labels = {speaker.label for speaker in mine}
+    return {seq for seq, label in merges.tuples() if label not in labels}
 
 
-async def unmapped(session: AsyncSession, conversation_ids: Collection[int]) -> dict[int, int]:
-    """How many speakers of each meeting nobody mapped: one of them may be the person."""
+async def unmapped(session: AsyncSession, conversation_ids: Collection[int]) -> dict[int, list[int]]:
+    """The speakers of each meeting nobody mapped: one of them may be the person."""
     rows = await session.execute(
-        select(Speaker.conversation_id, func.count())
+        select(Speaker.conversation_id, func.array_agg(Speaker.id))
         .join(Conversation, Conversation.id == Speaker.conversation_id)
         .where(
             id_in(Speaker.conversation_id, conversation_ids),
@@ -307,7 +307,7 @@ async def unmapped(session: AsyncSession, conversation_ids: Collection[int]) -> 
         )
         .group_by(Speaker.conversation_id)
     )
-    return dict(rows.tuples().all())
+    return {cid: sorted(found) for cid, found in rows.tuples()}
 
 
 async def merged_away(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> set[int]:

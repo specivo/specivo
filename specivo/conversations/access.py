@@ -47,7 +47,7 @@ import re
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
-from sqlalchemy import and_, exists, false, or_, select
+from sqlalchemy import and_, exists, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -203,6 +203,23 @@ async def visible_ids_of_client(
     return set(rows)
 
 
+async def chats_of_client(
+    session: AsyncSession, user: User, client_id: int, project_ids: Iterable[int], offset: int, limit: int
+) -> tuple[list[Conversation], int]:
+    """The client's chats in *project_ids* that *user* may open, latest activity first, and how many: only those."""
+    clause = await visible_conversations_clause(session, user, kinds=(KIND_CHAT,))
+    where = (Conversation.client_id == client_id, id_in(Conversation.project_id, project_ids), clause)
+    total = int(await session.scalar(select(func.count()).select_from(Conversation).where(*where)) or 0)
+    rows = await session.scalars(
+        select(Conversation)
+        .where(*where)
+        .order_by(Conversation.last_message_at.desc().nulls_last(), Conversation.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(rows), total
+
+
 async def is_visible(session: AsyncSession, conversation: Conversation, user: User) -> bool:
     """Whether *user* may open *conversation* (and, for an agent acting for a person, that person too)."""
     clause = await visible_conversations_clause(session, user, kinds=(conversation.kind,))
@@ -300,9 +317,16 @@ async def guard(
 
 
 async def recheck_instance_admin(session: AsyncSession, actor: User) -> User:
-    """Confirm instance-wide administration, of an agent's person too, after taking a write's locks."""
+    """Confirm instance-wide administration, of an agent's person too, after taking a write's locks.
+
+    403 also for an account that may not act any more: what it writes to is no secret to an
+    administrator, and a page takes a 404 for a reason to show itself again.
+    """
     core = ports.access()
-    actor = await core.refresh_write_actor(session, actor)
+    try:
+        actor = await core.refresh_write_actor(session, actor)
+    except NotFoundError as exc:
+        raise PermissionDeniedError(_("Admin access required")) from exc
     await core.require_person(session, actor)
     if not core.is_instance_admin(actor):
         raise PermissionDeniedError(_("Admin access required"))

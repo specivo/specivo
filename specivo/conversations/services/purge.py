@@ -31,7 +31,8 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, ScalarSelect, delete, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, ScalarSelect, Text, cast, delete, exists, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
@@ -287,12 +288,17 @@ def _of_replaced(conversation: Conversation) -> tuple[ColumnElement[bool], ...]:
     return row.kind == conversation.kind, row.conversation_id == conversation.id, or_(*before)
 
 
-async def count_replaced(session: AsyncSession, conversation: Conversation, placeholder: str) -> int:
-    """How many entries of the history of a replaced transcript have text."""
+async def replaced(session: AsyncSession, conversation: Conversation, placeholder: str) -> tuple[int, str]:
+    """How many entries of the history of a replaced transcript have text, and a digest of which."""
     if conversation.kind == KIND_CHAT:
-        return 0
-    stmt = select(func.count()).select_from(PassageRevision)
-    return int(await session.scalar(stmt.where(*_of_replaced(conversation), has_text(placeholder))) or 0)
+        return 0, ""
+    seq = PassageRevision.seq
+    which = func.string_agg(cast(seq, Text), aggregate_order_by(literal(","), seq))
+    stmt = select(func.count(), func.coalesce(func.md5(which), "")).where(
+        *_of_replaced(conversation), has_text(placeholder)
+    )
+    total, digest = (await session.execute(stmt)).one()
+    return int(total), str(digest)
 
 
 async def forget_replaced(

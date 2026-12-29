@@ -1,5 +1,7 @@
 """The seed creates the default roles and workflow transitions once, on a fresh database, and never changes them.
 
+The one exception is the locked Conversation bot role, which every start sets back.
+
 The container entrypoint re-seeds on every start, so an administrator's role
 edits must survive it. Serial: the test seeds rows with fixed global names
 (Manager, Developer, Bug, New), which parallel modules might also create.
@@ -14,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.cli.seed import (
     is_fresh_database,
+    restore_locked_roles,
     seed_non_member_role,
     seed_roles,
     seed_statuses,
@@ -24,6 +27,7 @@ from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
 from specivo.models.role import ROLE_SYSTEM_KEY_VALUES, Role, RoleBuiltin
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.workflow import WorkflowTransition
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.role_service import RoleService
@@ -147,3 +151,42 @@ async def test_fresh_seed_lists_the_system_roles_after_the_defaults(db_session: 
         "Issue mirror",
         "Conversation bot",
     ]
+
+
+async def test_the_role_of_the_chat_bots_is_set_back(db_session: AsyncSession) -> None:
+    """Somebody changed it before it was locked: the next start undoes that, once, with a row in the audit log."""
+    bot = (await db_session.scalars(select(Role).where(Role.system_key == "conversation_bot"))).one()
+    bot.name, bot.permissions, bot.assignable = "Helper", ["ingest_conversations", "view_issues"], True
+    bot.users_visibility = "all"
+    await db_session.commit()
+    for _start in range(2):
+        await restore_locked_roles(db_session)
+    await db_session.refresh(bot)
+    assert (bot.name, bot.permissions, bot.assignable) == ("Conversation bot", ["ingest_conversations"], False)
+    assert bot.users_visibility == "members_of_visible_projects"
+    rows = await db_session.scalars(
+        select(SecurityAuditLog).where(
+            SecurityAuditLog.event_type == "role_updated", SecurityAuditLog.resource_id == bot.id
+        )
+    )
+    [row] = rows.all()
+    assert row.user_id is None
+    assert row.details["autonomous"] is True
+    assert row.details["permissions"] == {"added": [], "removed": ["view_issues"]}
+    assert row.details["name"] == {"old": "Helper", "new": "Conversation bot"}
+
+
+async def test_the_role_of_the_chat_bots_keeps_its_name_when_that_is_taken(db_session: AsyncSession) -> None:
+    bot = (await db_session.scalars(select(Role).where(Role.system_key == "conversation_bot"))).one()
+    bot.name = "Conversation bot (system)"
+    await db_session.commit()
+    await restore_locked_roles(db_session)
+    await db_session.refresh(bot)
+    assert bot.name == "Conversation bot (system)"
+    bot.name = "Helper"
+    await db_session.flush()
+    db_session.add(Role(name="Conversation Bot", permissions=[], builtin=0, settings={}))
+    await db_session.commit()
+    await restore_locked_roles(db_session)
+    await db_session.refresh(bot)
+    assert bot.name == "Helper"

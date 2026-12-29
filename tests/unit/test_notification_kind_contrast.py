@@ -16,7 +16,7 @@ import pytest
 pytestmark = [pytest.mark.unit]
 
 TOKENS = Path(__file__).resolve().parents[2] / "frontend" / "css" / "tokens.css"
-KINDS = ("mention", "assignment", "comment", "status", "change", "system")
+KINDS = ("mention", "assignment", "comment", "status", "change", "conversation", "system")
 
 
 def _hex(name: str) -> str:

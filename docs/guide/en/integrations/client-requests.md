@@ -5,8 +5,9 @@ wrote until staff answer, the messages are linked to an issue, or somebody says 
 It uses the order and the times of the messages only: no AI is needed for it. If you like, an AI can
 [suggest](#suggestions-of-an-ai) what looks like a request, and a person decides.
 
-Requests work in every chat that a [chat source](chat-sources.md) sends. For now you work with them
-through the REST API.
+Requests work in every chat that a [chat source](chat-sources.md) sends. You can mark a
+message as a request on [the page of the chat](chats.md#what-you-can-do-with-a-message). Everything else
+goes through the REST API for now.
 
 ## What becomes a request
 
@@ -94,7 +95,7 @@ Every five minutes Specivo looks for requests that wait too long, and sends a
   agent gets one only if the person it works for may open the chat too. An administrator without a role
   in the project is not told.
 - One notification covers all overdue requests of a chat. It names the chat, never what was written.
-  It cannot open the chat yet, because chats have no page of their own so far.
+  Click it to open the chat.
 - When somebody answers, links or dismisses a request, it leaves the notification. After the last one
   the notification is **Done**.
 - After a reminder that came late, for example because the server was down, the second one comes a full
@@ -175,6 +176,8 @@ embedding model of the semantic search; nothing is sent to an AI provider and no
 
 - `available` is `false` when your instance has no embedding model.
 - `indexed` is `false` while the messages are not in the semantic search yet. Ask again in a few minutes.
+- `imported` is `true` when the text that was compared has words that only
+  [an imported file](chat-sources.md#import-older-history) has.
 - `score` is 1 for the same meaning. Link the issue yourself if it is the right one.
 
 ## Suggestions of an AI
@@ -210,7 +213,9 @@ Everybody who may open the chat can read the suggestions. The rest needs **Manag
 
 A run sends the numbers and the text of the latest messages, up to 100 of them and about 20,000 characters
 in all, and whether a client or your staff wrote each. It does not say who wrote a message; a name inside
-the text is sent as written. Of a long message only the first 1,000 characters are sent. Hidden text is sent as its placeholder, deleted messages are not sent. Only the
+the text is sent as written. Of a long message only the first 1,000 characters are sent. Hidden text is sent as its placeholder, deleted messages are not sent, nor are messages that
+only [an imported file](chat-sources.md#import-older-history) has: they start no run, and no suggestion, also of an
+agent, is about them. Only the
 provider of this project gets them. The tokens appear in the [AI usage](../projects/ai-usage.md) of the
 person who asked, with the tool `specivo-conversations`.
 
@@ -277,7 +282,7 @@ chats are those in all projects of the client.
 |---|---|
 | `new_issues`, `status_changes`, `comments` | What changed in the client's issues |
 | `client_messages`, `staff_messages` | What people wrote. Staff are the members of the project. Messages of bots and deleted messages do not count |
-| `last_message_at` | The time of the latest message in the chats, a bot's too, also when it is older than `days` |
+| `last_message_at` | The time of the latest message in the chats, a bot's too, also when it is older than `days`. Messages that only [an imported file](chat-sources.md#import-older-history) has do not count |
 
 - `silent`: the issues changed, but nobody wrote in the chats you may open. The work went on, so perhaps
   you talked on the phone or somewhere else that Specivo does not record.

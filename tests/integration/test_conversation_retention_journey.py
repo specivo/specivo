@@ -172,7 +172,7 @@ async def test_what_is_deleted_in_a_held_chat_is_only_hidden(
     assert audited is not None and audited.details["mode"] == "hide"
 
     here = await call(client, world, "author", "DELETE", f"{passages}2/")
-    assert (here.status_code, here.json()["errors"][0]["code"]) == (409, "conversation_on_hold"), here.text
+    assert (here.status_code, here.json()["errors"][0]["code"]) == (409, "conflict"), here.text
     assert [p.text for p in await stored(db_session, source)][1] == "The gate"
 
 
@@ -184,7 +184,7 @@ async def test_a_held_transcript_is_not_replaced(client: AsyncClient, world: Wor
     files = {"file": ("call.vtt", b"WEBVTT\n\n00:00:00.000 --> 00:00:04.000\n<v Alex>Again</v>\n", "text/vtt")}
     url = f"{world.base}{number}/transcript/"
     again = await call(client, world, "author", "POST", url, files=files, data={"mode": "replace"})
-    assert (again.status_code, again.json()["errors"][0]["code"]) == (409, "conversation_on_hold"), again.text
+    assert (again.status_code, again.json()["errors"][0]["code"]) == (409, "conflict"), again.text
     assert await refs(client, world, "author", "lighthouse") != set()
 
 

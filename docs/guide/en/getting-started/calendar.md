@@ -20,7 +20,8 @@ Meetings show at their start and end time in your time zone,
 with their own colour and icon. A [meeting series](../projects/meeting-series.md) shows each of its
 next meetings; cancelled ones disappear, and a moved or renamed one shows its own time and title.
 
-Client requests appear at their due time as **Reply due**, with the client name when available.
+Client requests appear at their due time as **Reply due**, with the client name when available. Select one to
+open the [chat](../integrations/chats.md) at the first message of the request.
 You must be able to open the chat and be the assignee or someone who would receive the first
 reminder. This usually means the chat owners when the request has no eligible assignee.
 An answered request appears as **Issue due** while the project requires an issue and the request
