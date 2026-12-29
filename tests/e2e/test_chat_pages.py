@@ -168,6 +168,13 @@ def test_the_issue_field_says_nothing_before_it_was_asked(
     expect(menu).to_be_hidden()
     expect(dialog).to_be_visible()
     expect(field).to_have_value("Spring sale")
+    # Before the answer came, Escape drops the list that is on its way, not what was typed.
+    field.press_sequentially("s")
+    field.press("Escape")
+    expect(dialog).to_be_visible()
+    expect(field).to_have_value("Spring sales")
+    admin_page.wait_for_timeout(500)
+    expect(menu).to_be_hidden()
     field.press("Escape")
     expect(dialog).to_be_hidden()
     expect(page.toggle(130)).to_be_focused()

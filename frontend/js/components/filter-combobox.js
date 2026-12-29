@@ -416,11 +416,18 @@ export function filterCombobox(config) {
             if (hasActive) this.choose(this.items[this.activeIndex]);
         },
 
-        /* One thing per press: the list, else the dialog the field is in, else the text. */
+        /* Whether the list is about to open: what was typed is being looked up, or will be in a moment. */
+        _coming() {
+            var typed = this.query.trim().length;
+            return this.open && !this.answered && typed > 0 && typed >= this.minChars;
+        },
+
+        /* One thing per press: the list (also one that is only coming), else the dialog the field is in, else the text. */
         onEscape(event) {
-            if (!this.showing() && this.$root.closest('dialog, [role="dialog"]')) return;
+            var listed = this.showing() || this._coming();
+            if (!listed && this.$root.closest('dialog, [role="dialog"]')) return;
             event.preventDefault();
-            if (this.showing()) {
+            if (listed) {
                 event.stopPropagation();
                 this.close();
             } else {
