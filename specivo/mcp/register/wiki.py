@@ -68,7 +68,7 @@ async def specivo_list_wiki_pages(
 
     Returns slug and title for each page. Use the slug with specivo_read_wiki.
     """
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _list_wiki_pages(session, user, project_key)
 
 

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, replica_status
 from specivo.core.email_address import readable_email
 from specivo.core.utils import utcnow
 from specivo.models.user import User
@@ -129,6 +129,7 @@ async def admin_dashboard(
             **await media_card_context(db, request),
             **await inbound_mail_card_context(db),
             "conversation_partitions": partitions,
+            "replica_status": replica_status(),
             "usage_rollup": usage_rollup,
             "usage_rollup_age_minutes": usage_rollup.age_minutes(now) if usage_rollup else None,
             "usage_rollup_stale": usage_rollup is not None and usage_rollup.stale(now),

@@ -27,6 +27,12 @@ class DatabaseSettings(BaseSettings):
     # Seconds a request waits for a free pooled connection before it fails.
     db_pool_timeout_seconds: float = Field(default=30.0, gt=0)
 
+    # Optional hot standby. Pool limits apply per application process.
+    replica_pool_size: int = Field(default=5, ge=1, le=500)
+    replica_max_overflow: int = Field(default=10, ge=0, le=500)
+    replica_sticky_seconds: int = Field(default=5, ge=1)
+    replica_max_lag_seconds: float = Field(default=10.0, gt=0, allow_inf_nan=False)
+
     # Statement timeouts, in seconds, by request class (specivo.core.statement_timeout).
     # 0 sets nothing, so the server's own statement_timeout (of the role or database) applies.
     db_statement_timeout_read_seconds: float = Field(default=10.0, ge=0)

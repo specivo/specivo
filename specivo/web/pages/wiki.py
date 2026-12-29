@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.exceptions import ConflictError, NotFoundError
 from specivo.services import decision_detail, evidence_trail, search_impressions, wiki_sidebar
 from specivo.services.attachment_service import AttachmentService
@@ -22,10 +22,8 @@ from specivo.services.wiki_service import WikiService
 from specivo.web.deps import (
     ProjectForReader,
     WebUser,
-    get_current_user_optional,
     get_templates,
     get_web_reader,
-    login_redirect,
     redirect_to,
     refuse_anonymous_web,
 )
@@ -101,15 +99,11 @@ async def wiki_index(
 async def wiki_all_pages(
     project_key: str,
     request: Request,
+    user: WebUser,
     notice: str = Query(""),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> Response:
     """Render the wiki page listing all pages."""
-    user_obj = await get_current_user_optional(request, db)
-    if not user_obj:
-        return login_redirect(request)
-    user = cast("User", user_obj)
-
     try:
         project = await _project_svc.get_by_key(db, project_key)
     except NotFoundError:

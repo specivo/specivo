@@ -100,7 +100,7 @@ async def specivo_list_meetings(
     count in your time zone; date_to as a day includes that day.
     """
     query = MeetingQuery(date_from, date_to, status, series, has_transcript, limit, offset)
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _list_meetings(session, user, project_key, query)
 
 
@@ -195,7 +195,7 @@ async def specivo_read_transcript(
     "not found".
     """
     page = TranscriptPage(from_number, limit, speaker, budget_tokens)
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _read_transcript(session, user, ref, page)
 
 
@@ -527,7 +527,7 @@ async def specivo_meeting_speakers(
     found". Audited.
     """
     mapping = SpeakerMapping(speaker_id, label, user, external_name, nobody, add_participant)
-    async with _get_session_and_user() as (session, caller):
+    async with _get_session_and_user(replica_read=op == "list") as (session, caller):
         return await _meeting_speakers(session, caller, ref, op, mapping)
 
 
@@ -557,5 +557,5 @@ async def specivo_series_speakers(
     then asks who the label is. A series you may not open is "not found", the
     same as one that does not exist. Audited.
     """
-    async with _get_session_and_user() as (session, caller):
+    async with _get_session_and_user(replica_read=op == "list") as (session, caller):
         return await _series_speakers(session, caller, project_key, series_id, op, memory_id)

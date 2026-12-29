@@ -7,7 +7,9 @@ from datetime import UTC
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core import replica_stickiness
 from specivo.core.constants import MAX_QUERY_CHARS, MCP_SEARCH_MAX_LIMIT, SEARCH_SNIPPET_MAX_CHARS
+from specivo.core.database import read_session, replica_configured, request_pin_keys
 from specivo.core.exceptions import (
     AppError,
     ValidationError,
@@ -53,19 +55,21 @@ async def _search(
     # The tool has no offset; its limit is the only depth a caller controls.
     limit = max(1, min(limit, MCP_SEARCH_MAX_LIMIT))
 
-    keys = project_keys if project_keys is not None else ([project_key] if project_key else [])
-    projects = await search_projects.resolve(session, user, keys)
-    project_ids = [project.id for project in projects] if keys else None
+    pins = request_pin_keys() if replica_configured() else ()
+    async with read_session(session, *pins) as reader:
+        keys = project_keys if project_keys is not None else ([project_key] if project_key else [])
+        projects = await search_projects.resolve(reader, user, keys)
+        project_ids = [project.id for project in projects] if keys else None
 
-    # Semantic and hybrid search that stopped before seeing every match report the matches they saw,
-    # as a lower bound.
-    with search_trace.tracing() as trace:
-        wanted = search_unified.SearchRequest(query, mode, scope, project_ids, limit=limit, passages=passages)
-        page = await search_unified.search(session, user, wanted)
-    results, total = page.results, page.total
+        # Semantic and hybrid search that stopped before seeing every match report the matches they saw,
+        # as a lower bound.
+        with search_trace.tracing() as trace:
+            wanted = search_unified.SearchRequest(query, mode, scope, project_ids, limit=limit, passages=passages)
+            page = await search_unified.search(reader, user, wanted)
+        results, total = page.results, page.total
 
-    context = await expand_hits(session, user, results) if expand else {}
-    outside = await _outside(session, results)
+        context = await expand_hits(reader, user, results) if expand else {}
+        outside = await _outside(reader, results)
     found = _total_label(total, mode, page.total_is_lower_bound)
     # The hits are one block: titles and snippets are what people wrote, each on a line of its own.
     lines = [
@@ -93,7 +97,8 @@ async def _search(
             agent_session_id=agent_session_id_var.get(),
         )
 
-    await search_impressions.log_search(session, user, query, audit, build)
+    with replica_stickiness.ignore_bookkeeping(session):
+        await search_impressions.log_search(session, user, query, audit, build)
     return "\n".join(lines)
 
 

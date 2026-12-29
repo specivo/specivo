@@ -123,6 +123,17 @@
 <div class="flash flash-error" role="status" data-testid="admin-audit-retention-failing">{% trans count=audit_retention_failures %}Audit log retention has failed {{ count }} day in a row: old months stay in the database. Look for audit_retention_failed in the audit log and the worker log; a long query on the audit log usually holds the lock it needs.{% pluralize %}Audit log retention has failed {{ count }} days in a row: old months stay in the database. Look for audit_retention_failed in the audit log and the worker log; a long query on the audit log usually holds the lock it needs.{% endtrans %}</div>
 {% endif %}
 
+{% if replica_status %}
+<p class="sp-stat-note" data-testid="admin-replica-status">
+  {% trans %}Read replica{% endtrans %} ·
+  {% if replica_status == "ok" %}{% trans %}Available{% endtrans %}
+  {% elif replica_status == "lagging" %}{% trans %}Lagging{% endtrans %}
+  {% elif replica_status == "unreachable" %}{% trans %}Unavailable{% endtrans %}
+  {% elif replica_status in ("starting", "recovering") %}{% trans %}Checking{% endtrans %}
+  {% else %}{% trans %}Status unknown{% endtrans %}{% endif %}
+</p>
+{% endif %}
+
 {% include "pages/admin/_conversation_partitions.html" %}
 
 {# Admin sections #}
