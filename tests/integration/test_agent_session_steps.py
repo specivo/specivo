@@ -616,7 +616,7 @@ async def test_the_stored_step_count_of_an_issue_takes_in_a_step_that_also_names
         return int(
             await db_session.scalar(
                 select(func.sum(AgentWorkSessionIssue.step_count))
-                .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionIssue.session_id)
+                .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionIssue.work_session_id)
                 .where(
                     AgentWorkSession.external_session_id == EXTERNAL,
                     AgentWorkSessionIssue.issue_id == sw.tw.issues[0].id,
