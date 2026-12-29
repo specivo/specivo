@@ -139,11 +139,12 @@ async def test_the_settings_show_how_far_an_import_is(
     for query in ("?tab=settings", ""):  # a reader has no settings
         assert STATE not in await _page(client, world, source, "member", query)
 
-    failed = {"state": "failed", "error": "password_changed", "finished_at": HistoryImport.created_at}
+    failed = {"state": "failed", "error": "conversation_paused", "finished_at": HistoryImport.created_at}
     await db_session.execute(update(HistoryImport).where(HistoryImport.id == import_id).values(**failed))
     await db_session.commit()
     html = await _page(client, world, source, query="?tab=settings")
-    assert 'data-state="failed"' in html and "<code>password_changed</code>" in html
+    assert 'data-state="failed"' in html and "The chat was paused." in html
+    assert "conversation_paused" not in html, "a sentence, not the code"
     await db_session.execute(update(HistoryImport).values(state="done", error=None))
     await db_session.commit()
     assert STATE not in await _page(client, world, source, query="?tab=settings")

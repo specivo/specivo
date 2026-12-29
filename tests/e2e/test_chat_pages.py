@@ -208,7 +208,7 @@ def test_a_late_answer_to_earlier_text_is_not_shown(
     page = ChatPage(admin_page)
     page.open(key)
     held: list[Route] = []
-    admin_page.route("**/issues/autocomplete/**q=zebra*", held.append)
+    admin_page.route("**/issues/autocomplete/**q=zebra*", lambda route: held.append(route))
     page.open_menu(130)
     admin_page.get_by_test_id("menu-link").click()
     dialog = admin_page.get_by_test_id("link-dialog")

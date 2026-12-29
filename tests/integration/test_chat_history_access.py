@@ -22,6 +22,7 @@ from specivo.models.user import User
 from specivo.services import chat_history_import, conversation_erasure, project_purge
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.no_ai import AiGuard
+from specivo.web.history_import_view import import_reason
 from tests.integration.browser_session import browser_headers
 from tests.integration.chat_world import chat
 from tests.integration.erasure_world import account, confirm, preview, tables_holding
@@ -244,7 +245,7 @@ async def test_the_job_stops_when_they_may_not_any_more(
     await chat_history_import.run(db_session)
     row = await row_of(db_session, import_id)
     assert (row.state, row.counts) == ("failed", {"stored": 2}), row.error
-    assert row.error
+    assert row.error and import_reason(row.error), row.error
     assert await files(db_session) == 0
     assert await texts(db_session, source) == ["Message 1", "Message 2"]
 

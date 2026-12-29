@@ -73,7 +73,7 @@
     {%- elif brought.state == "running" %}{% trans %}Running.{% endtrans %}
     {%- else %}{% trans when=brought.finished_at | localdt(user.timezone) %}Failed on %(when)s.{% endtrans %}{% endif %}
     {% trans done=brought.position, total=brought.entries %}%(done)s of %(total)s entries of the file are dealt with.{% endtrans %}
-    {%- if brought.error %} {% trans %}Reason:{% endtrans %} <code>{{ brought.error }}</code>{% endif -%}
+    {%- if import_problem %} <span data-testid="history-import-problem">{{ import_problem }}</span>{% endif -%}
   </p>
 </section>
 {% endif %}

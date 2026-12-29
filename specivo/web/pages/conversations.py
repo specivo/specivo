@@ -54,6 +54,7 @@ from specivo.web.conversation_form import (
 from specivo.web.conversation_pages_base import chat_rights, nav, render
 from specivo.web.conversation_view import source_label
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
+from specivo.web.history_import_view import import_problem
 from specivo.web.meeting_form import posted_id
 from specivo.web.pagination import LIST_PAGING, Paging
 from specivo.web.project_navigation import load_navigation_for_answer
@@ -192,8 +193,10 @@ async def _settings(
     client = None
     if client_id is not None:
         client = await client_access.choosable(page.db, page.user, page.project.id, client_id, page.chat.client_id)
+    brought = out.history_import
     return {
         "form": form,
+        "import_problem": import_problem(brought.state, brought.error) if brought is not None else "",
         "client_choice": {"id": client.id, "name": client.name, "note": ""} if client is not None else None,
         "max_days": conversations.retention.longest_days(),
         "preview": preview,
