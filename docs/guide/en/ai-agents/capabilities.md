@@ -947,7 +947,8 @@ that project (as on the agent session page), and a key limited to some projects 
 names no project. The search text is shown only to the
 person the agent worked for when it searched and to administrators, here, among the steps of the
 agent session page and on an issue's **Agents** tab: a project manager sees that there was a search,
-and so does a person who was given the agent only later. Each step is checked again when the trail
+and so does a person who was given the agent only later. (A search stored before the upgrade to
+0.23.0 does not name its person: its text shows to the person of the write.) Each step is checked again when the trail
 opens: a step naming an issue, a wiki page, a project, a chat or a meeting you cannot see now is left
 out, and so is any meeting or transcript step for anyone but the person and administrators. The trail then says "Some
 steps are not visible to you", never how many.
