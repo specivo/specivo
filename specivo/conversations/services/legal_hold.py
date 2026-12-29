@@ -30,13 +30,13 @@ from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import ERASED_PLACEHOLDER
 from specivo.conversations.policy import EVENT_LEGAL_HOLD_CLEARED, EVENT_LEGAL_HOLD_SET, policy_for
-from specivo.conversations.services import erasure, purge
+from specivo.conversations.services import erasure, purge, retention
 
 if TYPE_CHECKING:
     from specivo.models.user import User
 
 #: The permission, as core names it.
-PERMISSION = "manage_project"
+PERMISSION = retention.HOLD_PERMISSION
 
 
 async def set_hold(session: AsyncSession, conversation: Conversation, actor: User, *, held: bool) -> Conversation:

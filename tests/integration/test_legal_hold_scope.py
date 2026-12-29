@@ -269,12 +269,13 @@ async def test_nobody_deletes_or_replaces_a_held_recording(
     before, files = (await _row(db_session, world, number)).media_attachment_id, _files(upload_dir)
     await _hold(client, world, number)
     media = f"{world.base}{number}/media/"
-    for resp in (
-        await call(client, world, "author", "DELETE", media),
-        await call(client, world, "admin", "DELETE", media),
-        await _upload(client, world, number, "again.mp3"),
+    # Who may not manage the project is not told of the hold.
+    for resp, code in (
+        (await call(client, world, "author", "DELETE", media), "conflict"),
+        (await call(client, world, "admin", "DELETE", media), "conversation_on_hold"),
+        (await _upload(client, world, number, "again.mp3"), "conflict"),
     ):
-        assert (resp.status_code, resp.json()["errors"][0]["code"]) == (409, "conversation_on_hold"), resp.text
+        assert (resp.status_code, resp.json()["errors"][0]["code"]) == (409, code), resp.text
     # The general attachment route knows no recordings, held or not.
     assert (await call(client, world, "admin", "DELETE", f"/api/v1/attachments/{before}/")).status_code == 404
     assert (await _row(db_session, world, number)).media_attachment_id == before
