@@ -15,7 +15,8 @@ from typing import Any, Literal
 
 from tests.integration.leak_world import CanaryWorld
 
-Args = Callable[[CanaryWorld], dict[str, Any]]
+#: The arguments, from the world the suite built (the canary world, or the chats of ``chat_leak_world``).
+Args = Callable[[Any], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,8 @@ class McpRead:
     skip_readers: tuple[str, ...] = ()
     #: The call names the meeting's ref itself: its refusal may echo it, and must equal a missing meeting's.
     echoes_ref: bool = False
+    #: The answer to somebody outside is the one they get once the restricted items are gone.
+    like_without: bool = False
 
 
 @dataclass(frozen=True)

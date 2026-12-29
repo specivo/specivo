@@ -37,6 +37,7 @@ from tests.integration.leak_world import (
     prepare,
 )
 from tests.integration.meeting_world import call
+from tests.integration.test_meetings_leak_sweep import _no_search_budget  # noqa: F401 -- applies to this module too
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 

@@ -26,7 +26,7 @@ Glossary: ``glossary.list``, ``glossary.concept``, ``glossary.mentions``, ``glos
 Decisions and the knowledge report: ``decisions.list``, ``decisions.detail``, ``web.decisions.list``,
 ``web.decisions.detail``, ``knowledge_report``.
 Search: ``search.keyword``, ``search.semantic``, ``search.hybrid``, ``search.control``, ``search.expand``,
-``web.search``.
+``web.search``, ``search.conversations``, ``search.meetings``, ``search.kind``, ``search.in_meeting``, ``search.chats``.
 Calendar and time: ``agenda``, ``web.calendar.mine``, ``web.calendar.project``, ``ics.feed``,
 ``timeline``, ``web.timeline``.
 Notifications: ``notifications.list``, ``notifications.counts``, ``web.notifications``,
@@ -413,6 +413,35 @@ SURFACES: tuple[Surface, ...] = (
         shows=("open", "title"),
     ),
     Surface("web.search", "web", "/search/", params={"q": "CANARY"}, shows=("title",)),
+    # --- the transcript through the routes and filters of conversations ---
+    *(
+        Surface(
+            f"search.{name}",
+            "api",
+            "/api/v1/search/",
+            params={"q": "CANARY", "mode": "keyword", "project_key": "{key}", **only},
+            shows=("passage",),
+            count="total_count",
+            hidden_count=0,
+        )
+        for name, only in (
+            ("conversations", {"scope": "conversations"}),
+            ("meetings", {"scope": "meetings"}),
+            ("kind", {"kind": "meeting"}),
+        )
+    ),
+    Surface(
+        "search.in_meeting",
+        "api",
+        "/api/v1/search/",
+        params={"q": "CANARY", "mode": "keyword", "project_key": "{key}", "conversation": "meeting:{key}/{n}"},
+        shows=("passage",),
+        count="total_count",
+        hidden_count=0,
+        missing=True,
+        echoes_ref=True,
+    ),
+    Surface("search.chats", "api", "/api/v1/search/", params={"q": "CANARY", "scope": "chats"}, absent_for_all=True),
     # --- calendar and time ---
     Surface(
         "agenda",
@@ -498,8 +527,8 @@ SURFACE_IDS = frozenset(s.id for s in SURFACES)
 #: Read routes in or next to the meetings area that serve no meeting content, with the reason.
 #: Chats hold no meeting content; their own privacy tests read and write every route as each reader.
 PEOPLE_REASON = "the people of chats and their accounts: test_chat_people.py, test_chat_accounts.py"
-CHAT_REASON = "a chat, not a meeting: every route is swept in test_conversation_privacy.py"
-REQUEST_REASON = "requests and links of chats, not of meetings: every route is swept in test_chat_request_privacy.py"
+CHAT_REASON = "a chat, not a meeting: every route is swept in test_conversation_leaks.py"
+REQUEST_REASON = "requests and links of chats, not of meetings: every route is swept in test_conversation_leaks.py"
 SUGGESTION_REASON = (
     "suggestions about chats, without their words: test_request_suggestions.py, test_request_suggested_issues.py"
 )
@@ -508,8 +537,8 @@ SOURCE_REASON = (
     "a bot service's own calls about chats, which return no message: test_chat_sources.py, test_chat_ingest.py"
 )
 REPORT_REASON = "counts of chats, not of meetings: swept in test_conversation_reports.py"
-PAGE_REASON = "pages and fragments of chats, not of meetings: every one is swept in test_chat_pages_privacy.py"
-REQUEST_PAGE_REASON = "pages about requests in chats, not in meetings: each is swept in test_request_pages_privacy.py"
+PAGE_REASON = "pages and fragments of chats, not of meetings: every one is swept in test_conversation_leaks.py"
+REQUEST_PAGE_REASON = "pages about requests in chats, not in meetings: each is swept in test_conversation_leaks.py"
 EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/my/conversation-requests/"): REQUEST_PAGE_REASON,
     ("GET", "/projects/{}/conversation-requests/"): REQUEST_PAGE_REASON,
