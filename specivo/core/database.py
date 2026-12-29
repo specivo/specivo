@@ -10,10 +10,11 @@ from typing import Annotated, Any
 from fastapi import Depends, Request
 from sqlalchemy import event
 from sqlalchemy.engine import Connection, ExceptionContext
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, SessionTransaction
+from sqlalchemy.pool import NullPool
 
 # Registers the session listeners that track flushed writes before any session flushes.
 from specivo.core import replica_stickiness
@@ -220,9 +221,7 @@ async def replica_lifespan() -> AsyncIterator[None]:
     sessions = async_sessionmaker(engine, sync_session_class=ReplicaSession, expire_on_commit=False)
     lag = ReplicaLag(settings.replica_max_lag_seconds)
     watch_replica_errors(engine, lag)
-    # Probe both servers independently of traffic in the request pools.
-    primary_probe = _make_engine(get_settings().database_url, 1, 0)
-    standby_probe = _make_engine(url, 1, 0)
+    primary_probe, standby_probe = _probe_engine(get_settings().database_url), _probe_engine(url)
     _replica = Replica(sessions, lag)
     task = asyncio.create_task(lag.run(primary_probe, standby_probe), name="database-replica-lag")
     try:
@@ -235,6 +234,15 @@ async def replica_lifespan() -> AsyncIterator[None]:
         await asyncio.gather(engine.dispose(), primary_probe.dispose(), standby_probe.dispose())
 
 
+def _probe_engine(url: str) -> AsyncEngine:
+    """An engine beside the request pools that connects anew for every sample.
+
+    A kept connection would go on answering for a server the URL no longer leads to, or one that
+    refuses new connections, while requests get something else.
+    """
+    return create_async_engine(url, hide_parameters=True, poolclass=NullPool)
+
+
 def watch_replica_errors(engine: AsyncEngine, lag: ReplicaLag) -> None:
     @event.listens_for(engine.sync_engine, "handle_error")
     def reject_failed_read(context: ExceptionContext) -> None:
@@ -244,10 +252,19 @@ def watch_replica_errors(engine: AsyncEngine, lag: ReplicaLag) -> None:
             lag.reject("unreachable")
 
 
+# Recovery conflicts (40001, 40P01), and a server that stops, starts or drops the database.
+_REPLICA_FAILURES = frozenset({"40001", "40P01", "57P01", "57P02", "57P03", "57P04"})
+_TOO_MANY_CONNECTIONS = "53300"
+
+
+def _sqlstate(error: BaseException) -> str:
+    return getattr(getattr(error, "orig", None), "sqlstate", None) or ""
+
+
 def _replica_error(error: BaseException | None) -> bool:
     if isinstance(error, DBAPIError):
-        sqlstate = getattr(error.orig, "sqlstate", "") or ""
-        return error.connection_invalidated or sqlstate.startswith("08") or sqlstate in {"40001", "57P01", "57P03"}
+        sqlstate = _sqlstate(error)
+        return error.connection_invalidated or sqlstate.startswith("08") or sqlstate in _REPLICA_FAILURES
     return isinstance(error, OSError)
 
 
@@ -274,11 +291,11 @@ async def read_session(primary: AsyncSession, *keys: str) -> AsyncIterator[Async
         except PoolTimeout, TimeoutError:
             # The pool can be busy while the standby remains healthy.
             pass
-        except (DBAPIError, OSError) as exc:
-            if _replica_error(exc):
+        except (SQLAlchemyError, OSError) as exc:
+            # Nothing was read yet, so whatever refused the connection, the primary can answer.
+            # A server out of connections still serves those the pool holds.
+            if _sqlstate(exc) != _TOO_MANY_CONNECTIONS:
                 replica.lag.reject("unreachable")
-            else:
-                raise
         else:
             if replica.lag.status == "ok":
                 yield session

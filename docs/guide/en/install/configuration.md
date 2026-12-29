@@ -434,7 +434,7 @@ No Specivo setting changes, and `SPECIVO_PG_IMAGE` does not apply to your own da
 
 Configure a PostgreSQL hot standby streaming from the database used by `DATABASE_URL`.
 Use your provider's read-replica setup or the [PostgreSQL streaming replication guide][streaming].
-Point the application at one standby using the same database, role, extensions and session settings,
+Point the application at one standby, not at an endpoint that spreads reads over several, using the same database, role, extensions and session settings,
 including the search path and any server-side timeouts and pgvector defaults. Keep the primary and
 standby on the same PostgreSQL major and their clocks synchronized. Set the standby URL with the
 same [TLS options](#database-tls) as the primary. Keep it private like any database credential.
@@ -459,8 +459,8 @@ API process, with room for maintenance and other clients.
 
 Put these settings in `.env` and recreate the `api` container. The standby uses the same
 application statement timeouts as the primary. If a standby connection cannot be checked out
-within two seconds, the request uses the primary. A full replica pool affects only the waiting
-request. A lost connection or PostgreSQL recovery conflict during a read sends the next
+within two seconds, or the standby refuses it, the request uses the primary. A full replica pool
+or a standby out of connections affects only the waiting request. A lost connection or PostgreSQL recovery conflict during a read sends the next
 requests to the primary. The affected request returns an error and can be retried by the
 client. Migrations and workers use the primary.
 
@@ -473,7 +473,8 @@ recovery conflicts.
 Signed-in callers can use a healthy standby for eligible issue and wiki lists, graph and
 context pack reads, conversation and passage reads, reports and the read stage of MCP search.
 Authentication, database session and API key checks, and the active person an agent works
-for are resolved on the primary. REST and web search record search activity, the web issue
+for are resolved on the primary. While MCP search holds that primary connection, it waits at most
+one second for the embeddings worker, not the full `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS`. REST and web search record search activity, the web issue
 list can save a preference, issue detail can mark notifications read, and a wiki page can
 create Home on demand. These requests and anonymous requests use the primary. Background task
 status reads also use the primary, including chat detail during a history import and meeting

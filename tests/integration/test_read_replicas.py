@@ -12,12 +12,13 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import get_args, get_type_hints
+from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from mcp.server.mcpserver.exceptions import ToolError
 from redis.exceptions import ConnectionError as ValkeyConnectionError
-from sqlalchemy import delete, text
+from sqlalchemy import URL, delete, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -289,6 +290,62 @@ async def test_full_replica_pool_falls_back_without_rejecting(standby, monkeypat
         assert read.bind is standby.engine
 
 
+async def _refused_read(standby: Standby, monkeypatch: pytest.MonkeyPatch, url: URL) -> None:
+    """A read while new connections to the standby (at *url*) are refused: the primary answers it."""
+    engine = database._make_engine(url.render_as_string(hide_password=False), 1, 0)
+    database.watch_replica_errors(engine, standby.lag)
+    sessions = async_sessionmaker(engine, sync_session_class=database.ReplicaSession, expire_on_commit=False)
+    monkeypatch.setattr(database, "_replica", database.Replica(sessions, standby.lag))
+    try:
+        async with AsyncSession(standby.primary) as primary, database.read_session(primary, "refused") as read:
+            assert read is primary
+            assert await read.scalar(text("SELECT 1")) == 1
+    finally:
+        await engine.dispose()
+
+
+async def test_standby_out_of_connections_falls_back_without_rejecting(standby, monkeypatch):
+    await _ready(standby)
+    role = f"replica_full_{uuid4().hex[:12]}"
+    async with standby.primary.begin() as conn:
+        await conn.execute(text(f"CREATE ROLE {role} LOGIN CONNECTION LIMIT 0 PASSWORD 'replica-test'"))
+    try:
+        url = standby.engine.url.set(username=role, password="replica-test")
+        await _refused_read(standby, monkeypatch, url)
+    finally:
+        async with standby.primary.begin() as conn:
+            await conn.execute(text(f"DROP ROLE {role}"))
+    assert standby.lag.status == "ok"
+
+
+async def test_standby_that_refuses_the_login_is_rejected_and_the_primary_answers(standby, monkeypatch):
+    await _ready(standby)
+    await _refused_read(standby, monkeypatch, standby.engine.url.set(database=f"missing_{uuid4().hex[:12]}"))
+    assert standby.lag.status == "unreachable"
+
+
+async def test_probes_connect_anew_beside_the_request_pool(standby, monkeypatch):
+    probed = asyncio.get_running_loop().create_future()
+
+    async def run(lag, primary, replica):
+        probed.set_result((lag, primary, replica))
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(replica_lag.ReplicaLag, "run", run)
+    async with database.replica_lifespan():
+        lag, primary, replica = await probed
+        requests = database._replica.sessions.kw["bind"]
+        assert database._replica.lag is lag
+        assert len({id(engine) for engine in (primary, replica, requests)}) == 3
+        for engine in (primary, replica):
+            pids = set()
+            for _ in range(2):
+                async with engine.connect() as conn:
+                    pids.add(await conn.scalar(text("SELECT pg_backend_pid()")))
+            assert len(pids) == 2
+    assert database._replica is None
+
+
 async def test_read_error_rejects_replica_for_following_requests(standby):
     await _ready(standby)
     async with AsyncSession(standby.primary) as primary, database.read_session(primary, "conflict") as read:
@@ -393,6 +450,9 @@ async def test_mcp_registry_matches_registered_replica_calls():
         fn = server.mcp._tool_manager.get_tool(tool.name).fn
         if _replica_calls(fn) or (tool.name == "specivo_search" and _replica_calls(mcp_search._search)):
             marked.add(tool.name)
+            # A tool without a selector always reads there, so it must not write at all.
+            selector, _reads = READ_REPLICA_TOOLS[tool.name]
+            assert selector or tool.annotations.read_only_hint, tool.name
     assert marked == READ_REPLICA_TOOLS.keys()
 
 
