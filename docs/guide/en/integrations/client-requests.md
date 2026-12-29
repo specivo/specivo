@@ -1,3 +1,7 @@
+---
+description: Specivo keeps a request for what a client wrote in a chat until somebody answers, with due times, reminders and reports.
+---
+
 # Requests in chats
 
 When a client writes in a chat, somebody should answer. Specivo keeps a **request** for what clients

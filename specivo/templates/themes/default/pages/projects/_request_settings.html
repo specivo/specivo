@@ -4,7 +4,7 @@
 {# What is wrong with the field `name`; empty otherwise, because a hidden description is read too. #}
 {% macro wrong(name, id) %}<p class="form-error" id="{{ id }}-error" x-show="bad === '{{ name }}'" x-cloak x-text="bad === '{{ name }}' ? badText : ''" data-testid="{{ id }}-error"></p>{% endmacro %}
 <div class="sp-request-settings" x-show="tab === 'requests'" x-cloak x-data="projectRequestSettings" data-testid="request-settings"
-     data-project-key="{{ project.key }}" data-values='{{ rs["values"] | tojson }}' data-language="{{ user.language or 'en' }}"
+     data-project-key="{{ project.key }}" data-values='{{ rs["values"] | tojson }}'
      data-i18n='{{ {
        "saved": _("Saved. Times of the open requests follow the new rules."),
        "failed": _("Not saved: %(message)s"),

@@ -247,7 +247,7 @@ The **General** tab also has **Who pays for AI usage**: *The employer*, *The emp
 set*. It decides the payer of [AI usage](ai-usage.md) logged on the project when no
 [billing account](../install/ai-billing-accounts.md) does, for example usage from a tool that
 reports no route and no account. Changing it updates the usage already logged that took the
-default; usage an account decided keeps its payer. Changing it needs the *Manage project*
+default; usage an account decided keeps its payer. Changing it needs the *Manage project settings*
 permission and is recorded in the [audit log](../install/audit-log.md#ai-billing-accounts). Through
 the API it is the project's `ai_usage_payer_default` (`employer`, `employee` or `none`).
 

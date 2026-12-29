@@ -1874,11 +1874,11 @@ DELETE /api/v1/projects/{key}/conversations/chat/{number}/legal-hold/
 ```
 
 For a meeting's transcript the path is `/api/v1/projects/{key}/meetings/{number}/legal-hold/`. It
-needs the permission **Manage project**, and the conversation has to be one you can open. While the
+needs the permission **Manage project settings**, and the conversation has to be one you can open. While the
 hold is on:
 
 - the chat or the meeting cannot be deleted, a transcript cannot be replaced, and nobody can delete a
-  chat message here (409). Only people with **Manage project** are told that a hold is the reason
+  chat message here (409). Only people with **Manage project settings** are told that a hold is the reason
   (`conversation_on_hold`); others are asked to turn to them;
 - a message deleted in the chat app is only hidden, also when the source is set to `purge`:
   administrators can still read it. Edits keep the old text in the history;
