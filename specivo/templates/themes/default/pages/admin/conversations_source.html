@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/choice_field.html" import choice_field %}
 {% from "components/pick_list.html" import pick_list %}
 {% from "pages/admin/_inbound_mail_macros.html" import reveal_field %}
 {% from "pages/admin/_conversations_macros.html" import bot_needs, field_error, invalid, kind_name, refused, source_settings, source_status %}
@@ -56,10 +57,11 @@
         <input class="form-input" type="text" id="source-name" name="name" value="{{ form.name }}" maxlength="100" required{{ invalid(form, "name", "source-name") }} data-testid="source-name">
         {{ field_error(form, "name", "source-name") }}
       </div>
-      {{ pick_list("service_account_id", "source-account", base ~ "/admin/conversations/sources/accounts/", {
+      {{ choice_field("service_account_id", "source-account", base ~ "/admin/conversations/sources/accounts/", "sp-source-account-pick", chosen_account, {
            "label": _("Service account"), "list": _("Service accounts"), "placeholder": _("Search service accounts"),
-           "hint": _("The only account that may send for this source. Another one needs its own role and API key.")
-         }, [chosen_account] if chosen_account else [], "source-account", single=true, error=form.errors.get("service_account_id", "")) }}
+           "hint": _("The only account that may send for this source. Another one needs its own role and API key."),
+           "chosen": _("Account:"), "cleared": _("Account cleared"), "clear": _("Clear the account")
+         }, "source-account", error=form.errors.get("service_account_id", ""), error_id="source-account-error") }}
       {{ source_settings(form, "source") }}
       <button type="submit" class="sp-btn sp-btn-primary" data-testid="source-save">{% trans %}Save{% endtrans %}</button>
     </form>

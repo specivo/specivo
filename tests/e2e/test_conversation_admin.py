@@ -137,6 +137,23 @@ def test_a_notice_is_previewed_and_published(admin_page: Page) -> None:
     expect(page.get_by_test_id("notice-version")).to_have_count(before + 1)
 
 
+def test_a_second_source_uses_an_account_there_is(admin_page: Page, e2e_server: str, api_client: httpx.Client) -> None:
+    page = admin_page
+    key = _project(api_client)
+    _new_source(page, e2e_server, key)
+    page.goto(f"{SECTION}sources/new/")
+    page.get_by_test_id("source-name").fill(f"Second bot {key}")
+    page.get_by_test_id("source-account-existing").check()
+    page.get_by_test_id("source-account-search").press_sequentially(f"bot-{key.lower()}")
+    expect(page.locator("[role='option']:visible")).to_have_count(1)
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    expect(page.get_by_test_id("source-account-chosen")).to_contain_text(f"bot-{key.lower()}")
+    _submit(page, "source-save")
+    expect(page.get_by_test_id("source-service-account")).to_have_text(f"bot-{key.lower()}")
+    expect(page.get_by_test_id("source-account-chosen")).to_contain_text(f"bot-{key.lower()}")
+
+
 def test_the_new_source_form_is_worked_with_the_keyboard(admin_page: Page, api_client: httpx.Client) -> None:
     page = admin_page
     keys = [_project(api_client), _project(api_client)]

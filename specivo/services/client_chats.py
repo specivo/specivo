@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from specivo.conversations import api as conversations
 from specivo.services import client_access
+from specivo.services.conversation_urls import chat_url
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -27,7 +28,7 @@ class ClientChat:
 
     @property
     def url(self) -> str:
-        return f"/projects/{self.project_key}/conversations/chat/{self.number}/"
+        return chat_url(self.project_key, self.number)
 
 
 async def page(

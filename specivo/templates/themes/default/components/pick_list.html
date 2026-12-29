@@ -4,20 +4,20 @@
    chosen}); `endpoint` answers the search ({id, name, note}, the kind "choice").
    words: label, placeholder and list (the name of the suggestions); optional: hint.
    check and radio, each {name, label}, add a checkbox to every row and make the rows one radio group; the
-   value posted is the row's id. single: one value, which a new pick replaces. #}
-{% macro pick_list(name, field_id, endpoint, words, items, testid, single=false, check=none, radio=none, error="") %}
+   value posted is the row's id. For one value use choice_field. #}
+{% macro pick_list(name, field_id, endpoint, words, items, testid, check=none, radio=none, error="") %}
 {% set event = "sp-pick-" ~ field_id %}
 <div class="form-group sp-pick" x-data="pickList" @{{ event }}="add($event.detail)"
-     data-items='{{ items | tojson }}'{% if single %} data-single{% endif %}
-     data-label-added="{{ _('%s chosen') if single else _('%s added') }}" data-label-removed="{{ _('%s removed') }}"
+     data-items='{{ items | tojson }}'
+     data-label-added="{{ _('%s added') }}" data-label-removed="{{ _('%s removed') }}"
      data-label-known="{{ _('%s is in the list already') }}" data-label-remove="{{ _('Remove %s') }}"
      data-testid="{{ testid }}">
   <label class="form-label" for="{{ field_id }}">{{ words["label"] }}</label>
   {{ pick_combobox(field_id, words["list"], words["placeholder"], endpoint, "choice", event, testid=testid ~ "-search",
-                   described_by=((field_id ~ "-error ") if error else "") ~ ((field_id ~ "-hint ") if words["hint"] else "") ~ ((field_id ~ "-rows") if single else ""), invalid=error) }}
+                   described_by=((field_id ~ "-error ") if error else "") ~ ((field_id ~ "-hint") if words["hint"] else ""), invalid=error) }}
   {% if error %}<p class="form-error" id="{{ field_id }}-error" data-testid="{{ testid }}-error">{{ error }}</p>{% endif %}
   {% if words["hint"] %}<p class="form-hint" id="{{ field_id }}-hint">{{ words["hint"] }}</p>{% endif %}
-  <ul class="sp-pick-rows" id="{{ field_id }}-rows" role="list" x-show="!isEmpty()" x-cloak aria-label="{{ words['label'] }}" data-testid="{{ testid }}-rows">
+  <ul class="sp-pick-rows" role="list" x-show="!isEmpty()" x-cloak aria-label="{{ words['label'] }}" data-testid="{{ testid }}-rows">
     <template x-for="item in items" :key="item.id">
       <li class="sp-pick-row" data-testid="{{ testid }}-row">
         <input type="hidden" name="{{ name }}" :value="item.id">

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/choice_field.html" import choice_field %}
 {% from "components/pick_list.html" import pick_list %}
 {% from "pages/admin/_conversations_macros.html" import field_error, invalid, kind_name, refused, source_settings %}
 
@@ -48,9 +49,10 @@
        }, chosen_projects, "source-projects", error=form.errors.get("projects", "")) }}
   </div>
   <div class="sp-conv-branch" x-show="account === 'existing'"{% if form.account != "existing" %} x-cloak{% endif %} data-testid="source-existing-account">
-    {{ pick_list("service_account_id", "source-account", base ~ "/admin/conversations/sources/accounts/", {
-         "label": _("Service account"), "list": _("Service accounts"), "placeholder": _("Search service accounts")
-       }, [chosen_account] if chosen_account else [], "source-account", single=true, error=form.errors.get("service_account_id", "")) }}
+    {{ choice_field("service_account_id", "source-account", base ~ "/admin/conversations/sources/accounts/", "sp-source-account-pick", chosen_account, {
+         "label": _("Service account"), "list": _("Service accounts"), "placeholder": _("Search service accounts"),
+         "chosen": _("Account:"), "cleared": _("Account cleared"), "clear": _("Clear the account")
+       }, "source-account", error=form.errors.get("service_account_id", ""), error_id="source-account-error") }}
   </div>
 
   {{ source_settings(form, "source") }}

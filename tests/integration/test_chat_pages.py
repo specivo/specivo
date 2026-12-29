@@ -43,6 +43,10 @@ async def test_an_empty_list_explains_the_bot_and_offers_to_connect(client: Asyn
     assert 'data-testid="sidebar-project-conversations"' in page.text
     reader = await view(client, world, "member")
     assert 'data-testid="chats-empty"' in reader.text and "chat-connect" not in reader.text
+    # Only an administrator is sent to where bots are registered.
+    sources = 'href="/admin/conversations/sources/"'
+    assert sources not in page.text
+    assert sources in (await view(client, world, "admin")).text
 
 
 async def test_the_list_filters_and_says_what_each_chat_is(
