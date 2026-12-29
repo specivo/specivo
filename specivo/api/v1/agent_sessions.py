@@ -55,6 +55,7 @@ from specivo.services.agent_step_attribution import BASIS_CONNECTION, BASIS_THRE
 from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.agent_work_summary import VisibleActivity
+from specivo.services.audit_search_text import shown_details
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import SecurityAuditService
@@ -411,6 +412,7 @@ async def list_agent_session_events(
         items=[
             AgentSessionEventOut.model_validate(step.row).model_copy(
                 update={
+                    "details": shown_details(step.row, current_user),
                     "user_login": logins.get(step.row.user_id) if step.row.user_id is not None else None,
                     "project_key": keys.get(step.row.project_id) if step.row.project_id is not None else None,
                     "assigned_to": source.row_of(step.thread).id,

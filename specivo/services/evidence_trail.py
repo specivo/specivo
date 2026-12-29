@@ -27,8 +27,7 @@ Every entry is checked again for the viewer when it is read: rows naming an issu
 or wiki page they cannot see now, rows of a project they cannot read, and rows
 about meetings (for anyone but the person and administrators) are not shown and
 are reported only as "some steps are not visible", never counted. Search text
-is shown to the person, administrators, and managers for a search inside the
-write's project.
+is shown to the person and administrators only (``audit_search_text``).
 
 Retention: an entry older than the shorter of the impression retention and the
 audit log retention is never shown, and a write older than that has no trail.
@@ -229,7 +228,7 @@ class TrailEntry:
     kind: kinds.Kind
     action: str
     target: str | None = None
-    #: The search text.
+    #: The search text; None for a reader it is not shown to.
     query: str | None = None
     mode: str | None = None
     result_count: int | None = None
@@ -284,7 +283,7 @@ async def read(session: AsyncSession, user: User, write: TrailWrite, viewer: Vie
         if not _shows(row, viewer, readable):
             hidden = True
             continue
-        entries.append(_entry(row, kind, boundary=row is boundary))
+        entries.append(_entry(row, kind, boundary=row is boundary, typed=viewer.own or viewer.admin))
         shown.append(row)
     await _add_opens(session, entries, shown)
     session_row = await _session_row(session, user, write) if viewer.manager else None
@@ -390,7 +389,8 @@ def _project_free(row: _Row) -> bool:
     return kinds.tool_of(row.details) in PROJECT_FREE_TOOLS
 
 
-def _entry(row: _Row, kind: kinds.Kind, *, boundary: bool) -> TrailEntry:
+def _entry(row: _Row, kind: kinds.Kind, *, boundary: bool, typed: bool) -> TrailEntry:
+    """The entry of *row*; with *typed*, the search text too."""
     entry = TrailEntry(
         at=row.at,
         kind=kind,
@@ -399,17 +399,17 @@ def _entry(row: _Row, kind: kinds.Kind, *, boundary: bool) -> TrailEntry:
         boundary=boundary,
     )
     if kind == kinds.SEARCH:
-        _fill_search(entry, row)
+        _fill_search(entry, row, typed=typed)
     return entry
 
 
-def _fill_search(entry: TrailEntry, row: _Row) -> None:
-    """The search's mode, result count and text (a shown search is one the viewer may read: :func:`_shows`)."""
+def _fill_search(entry: TrailEntry, row: _Row, *, typed: bool) -> None:
+    """The search's mode and result count, and with *typed* its text."""
     details = row.details
     mode, count, query = details.get("mode"), details.get("result_count"), details.get("query")
     entry.mode = mode if isinstance(mode, str) else None
     entry.result_count = count if isinstance(count, int) else None
-    entry.query = query if isinstance(query, str) and query else None
+    entry.query = query if typed and isinstance(query, str) and query else None
 
 
 async def _add_opens(session: AsyncSession, entries: list[TrailEntry], rows: list[_Row]) -> None:

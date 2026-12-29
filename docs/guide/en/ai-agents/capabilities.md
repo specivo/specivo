@@ -944,7 +944,8 @@ cut it.
 Who sees it: the person the agent worked for (for a person's own key, that person), project managers
 and administrators, and only on a write they may read. A project manager sees only the steps in
 that project (as on the agent session page), and a key limited to some projects sees no step that
-names no project. Each step is checked again when the trail
+names no project. The search text is shown to the person and administrators only, here and among the steps
+of the agent session page: a project manager sees that there was a search. Each step is checked again when the trail
 opens: a step naming an issue, a wiki page, a project, a chat or a meeting you cannot see now is left
 out, and so is any meeting or transcript step for anyone but the person and administrators. The trail then says "Some
 steps are not visible to you", never how many.

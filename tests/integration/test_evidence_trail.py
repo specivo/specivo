@@ -399,7 +399,7 @@ async def test_steps_outside_the_project_show_only_to_the_person_and_admins(
     steps.add(1, "tag_added", {"tool": "tag", "target_ref": "meeting:EVTR/5"}, project_id=world.project.id)
     await steps.comment()
     manager = await _trail(db_session, world, "manager")
-    assert [(e.action, e.query) for e in manager.entries] == [("search", "database"), ("whoami", None)]
+    assert [(e.action, e.query) for e in manager.entries] == [("search", None), ("whoami", None)]
     assert manager.hidden
     own = await _trail(db_session, world, "recorder")
     assert [e.query for e in own.entries] == [None, "database", "salary bands", None]

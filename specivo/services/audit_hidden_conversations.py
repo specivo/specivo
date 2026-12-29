@@ -29,6 +29,24 @@ existed is no more the reader's business than before. Only an instance
 administrator, who opens every chat and meeting, is shown every row. A project is found by
 its current and its retired keys; where a key has led to two, the chat must
 be open to the reader in both.
+
+What an agent typed may name a chat in ways no rule finds (its title, an
+address): the text is shown to its person and administrators only
+(``audit_search_text``).
+
+A passage link is confirmed, rejected and removed only by routes of its
+meeting, whose number is in the row: such a row is hidden with the meeting.
+The review of other links (``link_review``) logs only the edge's id, but finds
+neither a passage link nor a mention in a transcript: its links start in an
+issue, a comment or a wiki page.
+
+Accepted limit: ``step_count`` of a session's issue links is stored when the
+session is built, for all readers. A step that names one issue and also a chat
+or a meeting (a passage linked to the issue) counts on that issue's link, so
+somebody who sees the issue but may not open the chat can see a count one
+higher than the steps listed for them. It tells that there was one more step
+on an issue they see, not what it named. The counts taken for the reader
+(``tool_call_count``, the list's total) leave such steps out.
 """
 
 from __future__ import annotations
