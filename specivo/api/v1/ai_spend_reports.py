@@ -27,7 +27,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from specivo.core.ai_report_limits import enforce_ai_report_rate_limit
-from specivo.core.database import DbSession
+from specivo.core.database import DbSession, ReadDbSession
 from specivo.core.exceptions import NotFoundError
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
@@ -270,7 +270,6 @@ async def project_ai_spend_report(  # noqa: PLR0913
     project_key: str,
     request: Request,
     response: Response,
-    db: DbSession,
     from_date: date | None = Query(None, description="First UTC day; default from the preset"),
     to_date: date | None = Query(None, description="Last UTC day (included)"),
     preset: Preset | None = Query(None, description="Period preset when no dates are given; default 30d"),
@@ -301,6 +300,8 @@ async def project_ai_spend_report(  # noqa: PLR0913
     offset: int = _OFFSET,
     limit: int = _LIMIT,
     current_user: User = Depends(get_current_user),
+    *,
+    db: ReadDbSession,
 ) -> SpendReportOut | Response:
     """The project's AI spend: rows from the entries you may read, in one reporting currency.
 
@@ -358,7 +359,6 @@ async def project_ai_spend_report(  # noqa: PLR0913
 async def instance_ai_spend_report(  # noqa: PLR0913
     request: Request,
     response: Response,
-    db: DbSession,
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
     preset: Preset | None = Query(None),
@@ -388,6 +388,8 @@ async def instance_ai_spend_report(  # noqa: PLR0913
     offset: int = _OFFSET,
     limit: int = _LIMIT,
     current_user: User = Depends(get_current_user),
+    *,
+    db: ReadDbSession,
 ) -> SpendReportOut | Response:
     """The whole instance's AI spend; administrators only (403 otherwise).
 

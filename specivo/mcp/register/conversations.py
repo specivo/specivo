@@ -71,7 +71,7 @@ async def specivo_list_conversations(
     count in your time zone. Meetings are listed by specivo_list_meetings.
     """
     query = ConversationQuery(kind, client, status, date_from, date_to, limit, offset)
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _list_conversations(session, user, project_key, query)
 
 
@@ -140,7 +140,7 @@ async def specivo_read_conversation(
     may not open is "not found".
     """
     page = MessagePage(from_number, since, until, thread, speaker, limit, budget_tokens)
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _read_conversation(session, user, ref, page)
 
 
@@ -187,7 +187,7 @@ async def specivo_conversation_people(
     person changes nothing. A chat you may not open is "not found".
     """
     mapping = SpeakerMapping(speaker_id=speaker_id, user=user, external_name=external_name, nobody=nobody)
-    async with _get_session_and_user() as (session, caller):
+    async with _get_session_and_user(replica_read=True) as (session, caller):
         return await _conversation_people(session, caller, ref, op, mapping, limit, offset)
 
 
@@ -389,7 +389,7 @@ async def specivo_conversation_report(
     issues you may see; a client all of whose chats are closed to you is left
     out of client_activity.
     """
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _conversation_report(session, user, project_key, report, days)
 
 

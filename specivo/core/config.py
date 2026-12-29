@@ -286,6 +286,7 @@ class Settings(BaseSettings):
 
     # Database — no defaults, MUST be set via .env or the environment
     database_url: str = Field(repr=False)
+    database_replica_url: str = Field(default="", repr=False)
 
     # Redis — no default, MUST be set via .env or the environment
     redis_url: str = Field(repr=False)
@@ -766,7 +767,7 @@ class Settings(BaseSettings):
             return self.sso_idp_recheck_minutes
         return self.access_token_expire_minutes
 
-    @field_validator("database_url")
+    @field_validator("database_url", "database_replica_url")
     @classmethod
     def database_url_for_asyncpg(cls, v: str) -> str:
         return normalize_database_url(v)

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.time_window import TIME_WINDOW
 from specivo.core.constants import ENTITY_LINKS_DEFAULT_LIMIT, ENTITY_LINKS_MAX_LIMIT
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.security import get_current_user
 from specivo.core.time_window import TimeWindow
@@ -137,7 +137,7 @@ async def get_issue_links(
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
     window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> LinkGraphOut:
     """Links of an issue: what it links to (text links, relations, parent, children, attachments,
     commits, pull requests) and what links to it (backlinks from issues, comments and wiki pages).
@@ -162,7 +162,7 @@ async def get_wiki_page_links(
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
     window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> LinkGraphOut:
     """Links of a wiki page: what it links to and what links to it (backlinks), filtered for the caller.
 
@@ -191,7 +191,7 @@ async def get_links(
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
     window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> LinkGraphOut:
     """Links of any node the link graph can start from: an issue, a wiki page, or a tag, component, metadata
     value, version, sprint, user or client (whose members are listed). The graph view uses it to expand a hub node.
@@ -213,7 +213,7 @@ async def get_project_links(
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
     window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> LinkGraphOut:
     """The project's link graph: its most linked issues and wiki pages with their links, filtered for the caller.
 

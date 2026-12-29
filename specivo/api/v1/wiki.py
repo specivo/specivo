@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
 from specivo.core.security import get_current_user, get_reader
 from specivo.models.user import User
@@ -110,7 +110,7 @@ def _page_out(page: WikiPage | WikiPageSummary) -> WikiPageOut:
 async def list_wiki_pages(
     project_key: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> WikiPageListResponse:
     """List all wiki pages for a project."""
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
@@ -170,7 +170,7 @@ async def wiki_link_targets(
 async def get_wiki_graph(
     project_key: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> WikiGraphResponse:
     """Get the link graph for the project wiki."""
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)

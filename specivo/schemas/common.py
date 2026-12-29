@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 #: The largest number of hours an hour column stores (``Numeric(10, 2)``): estimates of issues and templates.
 MAX_HOURS = Decimal("99999999.99")
@@ -68,4 +68,5 @@ class HealthResponse(BaseModel):
     #: task last read it) or unknown (specivo.services.conversation_partitions). "unknown" is deliberately not
     #: degraded: a fresh install, or a worker not yet run since the upgrade, has no reading yet.
     partitions: str = "unknown"
+    replica: str | None = Field(default=None, exclude_if=lambda value: value is None)
     version: str

@@ -44,7 +44,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
@@ -64,7 +64,7 @@ from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
 from specivo.services.version_service import VersionService
-from specivo.web.deps import ProjectForReader, WebUser, redirect_to
+from specivo.web.deps import ProjectForReader, WebUser, readable_project, redirect_to
 from specivo.web.meeting_form import (
     MAX_DB_INT,
     FormError,
@@ -160,15 +160,16 @@ def _list_rows(meetings: list[Meeting], user: User) -> list[dict[str, Any]]:
 async def meeting_list(
     request: Request,
     user: WebUser,
-    project: ProjectForReader,
-    db: AsyncSession = DB_SESSION,
+    project_key: str,
     paging: Paging = Depends(LIST_PAGING),
     period: str = Query("", max_length=8),
     transcript: str = Query("", max_length=8),
     series: str = Query("", max_length=12),
     notice: str = Query("", max_length=20),
+    db: AsyncSession = READ_DB_SESSION,
 ) -> Response:
     """The project's meetings the reader may open: upcoming, then past (paged); ``series`` keeps one series'."""
+    project = await readable_project(db, user, project_key)
     await require_access(db, user, project, request=request)
     chosen = await _series_pages.find(db, project, user, series)
     query = _list_query(period, transcript, chosen, bool(series.strip()))

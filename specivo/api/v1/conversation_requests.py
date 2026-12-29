@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import api as conversations
 from specivo.conversations.schemas.request import RequestDismiss, RequestOut, RequestStatus, RequestUpdate
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.chat_request import ChatLinkCreate, ChatLinkOut, RequestIssueCreate, RequestIssueOut
@@ -66,7 +66,7 @@ async def list_requests(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[RequestOut]:
     """The requests in the project's chats the caller may open, the one due first at the top."""
     project = await find_project(db, project_key, current_user, request=request)
@@ -81,7 +81,7 @@ async def list_own_requests(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[RequestOut]:
     """The requests assigned to the caller in every project, but those in chats they may no longer open."""
     filters = _lists.RequestFilters(status=request_status, overdue=overdue)
@@ -176,7 +176,7 @@ async def list_links(
     number: int,
     request: Request,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> list[ChatLinkOut]:
     """The issues and pages messages of the chat are linked to, as far as the caller may see them."""
     _project, chat = await find_chat(db, project_key, number, current_user, request=request)

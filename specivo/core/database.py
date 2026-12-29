@@ -1,18 +1,24 @@
 """Async database engine and session factory."""
 
+import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from typing import Annotated, Any
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy import event
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, SessionTransaction
 
 # Registers the session listeners that track flushed writes before any session flushes.
-import specivo.core.after_commit  # noqa: F401
+from specivo.core import replica_stickiness
 from specivo.core.config import get_settings
 from specivo.core.db_settings import get_database_settings
+from specivo.core.replica_lag import PROBE_TIMEOUT_SECONDS, ReplicaLag
 from specivo.core.statement_timeout import apply_to_transaction
 
 logger = logging.getLogger(__name__)
@@ -58,29 +64,31 @@ def get_engine() -> AsyncEngine:
             logger.warning(
                 "Database engine created with debug=True — SQL statements will be logged. Do not use in production."
             )
-        _engine = create_async_engine(
-            settings.database_url,
-            echo=settings.debug,
-            # A statement's parameters never reach an error message or the echo log (they can be passage text).
-            hide_parameters=True,
-            pool_pre_ping=True,
-            pool_size=db_settings.db_pool_size,
-            max_overflow=db_settings.db_max_overflow,
-            pool_timeout=db_settings.db_pool_timeout_seconds,
-        )
-
-        # Register ltree codec for every new asyncpg connection
-        @event.listens_for(_engine.sync_engine, "connect")
-        def _on_connect(dbapi_connection, connection_record):  # noqa: ARG001
-            dbapi_connection.run_async(_register_ltree_codec)
-
-        # Per-request SQL profiling (only in debug mode)
-        if settings.debug:
-            from specivo.core.middleware import install_sql_debug_hooks
-
-            install_sql_debug_hooks(_engine)
-
+        _engine = _make_engine(settings.database_url, db_settings.db_pool_size, db_settings.db_max_overflow)
     return _engine
+
+
+def _make_engine(url: str, pool_size: int, max_overflow: int) -> AsyncEngine:
+    settings = get_settings()
+    engine = create_async_engine(
+        url,
+        echo=settings.debug,
+        hide_parameters=True,
+        pool_pre_ping=True,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_timeout=get_database_settings().db_pool_timeout_seconds,
+    )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _on_connect(dbapi_connection, connection_record):  # noqa: ARG001
+        dbapi_connection.run_async(_register_ltree_codec)
+
+    if settings.debug:
+        from specivo.core.middleware import install_sql_debug_hooks
+
+        install_sql_debug_hooks(engine)
+    return engine
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:
@@ -102,7 +110,7 @@ def set_engine(engine: AsyncEngine) -> None:
     _session_factory = None  # Force recreation with new engine
 
 
-async def get_db() -> AsyncGenerator[AsyncSession]:
+async def get_db(request: Request = None) -> AsyncGenerator[AsyncSession]:  # type: ignore[assignment]
     """Yield a transactional async DB session; commit on clean exit.
 
     Commits when the handler returns normally, rolls back on any exception,
@@ -132,12 +140,22 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
     """
     factory = get_session_factory()
     async with factory() as session:
+        marker = replica_stickiness.watch_writes(session) if request is not None and replica_configured() else None
+        committed = False
         try:
             yield session
             await session.commit()
+            committed = True
         except Exception:
             await session.rollback()
             raise
+        finally:
+            if (
+                marker is not None
+                and (marker.committed or (committed and request.method not in {"GET", "HEAD"}))
+                and (key := _request_key()) is not None
+            ):
+                await replica_stickiness.pin(key)
 
 
 DB_SESSION: Any = Depends(get_db, scope="function")
@@ -149,3 +167,120 @@ Used where ``db`` follows parameters that have defaults, so the
 
 DbSession = Annotated[AsyncSession, DB_SESSION]
 """The request's DB session, committed before the response is sent."""
+
+
+class ReplicaSession(RequestSession):
+    """Apply the request's DB settings and enforce read-only on every transaction."""
+
+
+@event.listens_for(ReplicaSession, "after_begin")
+def _read_only(_session: Session, transaction: SessionTransaction, conn: Connection) -> None:
+    if not transaction.nested:
+        conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+
+
+@dataclass(frozen=True)
+class Replica:
+    sessions: async_sessionmaker[AsyncSession]
+    lag: ReplicaLag
+
+
+_replica: Replica | None = None
+
+
+def replica_configured() -> bool:
+    return bool(get_settings().database_replica_url)
+
+
+def replica_status() -> str | None:
+    if _replica is not None:
+        return _replica.lag.status
+    return "unknown" if replica_configured() else None
+
+
+@asynccontextmanager
+async def replica_lifespan() -> AsyncIterator[None]:
+    global _replica
+    url = get_settings().database_replica_url
+    if not url:
+        yield
+        return
+
+    settings = get_database_settings()
+    try:
+        engine = _make_engine(url, settings.replica_pool_size, settings.replica_max_overflow)
+    except Exception:  # noqa: BLE001 - malformed URLs may appear in driver errors
+        logger.warning("Could not configure the database replica")
+        yield
+        return
+    sessions = async_sessionmaker(engine, sync_session_class=ReplicaSession, expire_on_commit=False)
+    lag = ReplicaLag(settings.replica_max_lag_seconds)
+    _replica = Replica(sessions, lag)
+    task = asyncio.create_task(lag.run(get_engine(), engine), name="database-replica-lag")
+    try:
+        yield
+    finally:
+        _replica = None
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def read_session(primary: AsyncSession, key: str | None) -> AsyncIterator[AsyncSession]:
+    """Route one read, preserving the caller's primary session on fallback."""
+    replica = _replica
+    if (
+        replica is None
+        or key is None
+        or replica.lag.status != "ok"
+        or replica_stickiness.has_application_writes(primary)
+        or await replica_stickiness.pinned(key)
+    ):
+        yield primary
+        return
+
+    async with replica.sessions(info={"specivo.primary_session": primary}) as session:
+        try:
+            # Checkout and SET TRANSACTION happen here, before the reader
+            # runs. Only a failure at this boundary can safely fall back.
+            async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
+                await session.connection()
+        except SQLAlchemyError, OSError, TimeoutError:
+            replica.lag.reject("unreachable")
+        else:
+            if replica.lag.status == "ok":
+                yield session
+                return
+
+    yield primary
+
+
+def identity_session(session: AsyncSession) -> AsyncSession:
+    """Resolve authentication information on the primary even during a replica read."""
+    primary: AsyncSession | None = session.info.get("specivo.primary_session")
+    return session if primary is None else primary
+
+
+def _request_key() -> str | None:
+    from specivo.services import acting_principal
+
+    principal = acting_principal.current()
+    if principal is not None and principal.api_key_id is not None:
+        return replica_stickiness.api_key_pin(principal.api_key_id)
+    user_id = acting_principal.signed_in_user_id()
+    return replica_stickiness.user_pin(user_id) if user_id is not None else None
+
+
+async def get_read_db(db: DbSession) -> AsyncGenerator[AsyncSession]:
+    """Read dependency, declared after the endpoint's primary authentication dependency."""
+    if _replica is None:
+        yield db
+        return
+    async with read_session(db, _request_key()) as session:
+        yield session
+
+
+READ_DB_SESSION: Any = Depends(get_read_db, scope="function")
+ReadDbSession = Annotated[AsyncSession, READ_DB_SESSION]

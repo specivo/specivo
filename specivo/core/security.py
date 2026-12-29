@@ -490,12 +490,15 @@ async def authenticate_request(
 
     if use_api_key:
         client_ip = get_client_ip(request)
+        from specivo.core.replica_stickiness import ignore_bookkeeping
+
         try:
-            user, api_key = await _api_key_service.authenticate(
-                session=db,
-                raw_key=token,
-                client_ip=client_ip,
-            )
+            with ignore_bookkeeping(db):
+                user, api_key = await _api_key_service.authenticate(
+                    session=db,
+                    raw_key=token,
+                    client_ip=client_ip,
+                )
         except AppError as exc:
             await _log_auth_failure(db, exc.code, request, refused_api_key_id(exc))
             raise
@@ -522,7 +525,8 @@ async def authenticate_request(
             "api_key_name": api_key.name,
         }
 
-        await _track_agent_session(request, db, api_key.id, user.id)
+        with ignore_bookkeeping(db):
+            await _track_agent_session(request, db, api_key.id, user.id)
         # Who acts, and for whom (specivo.services.acting_principal), dropped with the scope above;
         # an agent whose person is not active is refused here (403), on every route.
         agent_session_id = getattr(request.state, "agent_session_id", None)

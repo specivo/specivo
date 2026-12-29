@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -22,3 +23,41 @@ async def canary(
     """The canary world: a restricted meeting whose every field carries a canary string, and its readers."""
     await forget_audit_throttle()
     return await MEETINGS_SOURCE.build(client, db_session, prepare(monkeypatch, tmp_path))
+
+
+@pytest.fixture(autouse=True)
+def _replica_visibility_sweep(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Opt in to the replica branch for visibility tests with an uncommitted canary world.
+
+    A second pool cannot see the fixtures' uncommitted data. Bind the read
+    session to a savepoint on the test connection, retaining PostgreSQL's
+    read-only enforcement. Separate-engine routing is covered independently.
+    """
+    import os
+    from time import monotonic
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from specivo.core import database, replica_stickiness
+    from specivo.core.replica_lag import ReplicaLag
+
+    if os.environ.get("SPECIVO_TEST_REPLICA_SWEEP") != "1" or "db_session" not in request.fixturenames:
+        yield
+        return
+
+    async def unpinned(_key: str) -> bool:
+        return False
+
+    connection = request.getfixturevalue("_test_connection")
+    sessions = async_sessionmaker(
+        connection,
+        sync_session_class=database.ReplicaSession,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    lag = ReplicaLag(10, state="ok", good_checks=2, valid_until=monotonic() + 600)
+    monkeypatch.setattr(database, "_replica", database.Replica(sessions, lag))
+    monkeypatch.setattr(database.get_settings(), "database_replica_url", database.get_settings().database_url)
+    monkeypatch.setattr(replica_stickiness, "pinned", unpinned)
+    yield
+    assert lag.status == "ok", "the replica sweep fell back at checkout"

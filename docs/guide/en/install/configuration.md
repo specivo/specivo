@@ -430,6 +430,50 @@ database only. Specivo needs only two things:
 
 No Specivo setting changes, and `SPECIVO_PG_IMAGE` does not apply to your own database.
 
+## Read replica {#read-replica}
+
+Configure a PostgreSQL hot standby streaming from the database used by `DATABASE_URL`.
+Use your provider's read-replica setup or the [PostgreSQL streaming replication guide][streaming].
+Point the application at one standby using the same database, role, extensions and session settings,
+including the search path and any server-side timeouts and pgvector defaults. Keep the primary and
+standby on the same PostgreSQL major and their clocks synchronized. Set the standby URL with the
+same [TLS options](#database-tls) as the primary. Keep it private like any database credential.
+
+| Setting | Default | Behaviour |
+| --- | --- | --- |
+| `DATABASE_REPLICA_URL` | Unset | URL of the hot standby. Leaving it unset keeps every read on the primary. |
+| `REPLICA_STICKY_SECONDS` | 5 | Time a user or API key reads from the primary after committing a write. |
+| `REPLICA_MAX_LAG_SECONDS` | 10 | Maximum replay lag for admitting a read to the standby. |
+| `REPLICA_POOL_SIZE` | 5 | Standby pool size per web process. |
+| `REPLICA_MAX_OVERFLOW` | 10 | Extra standby connections allowed per web process. |
+
+Put these settings in `.env` and recreate the `api` container. The standby uses the same
+application statement timeouts as the primary. If a standby connection cannot be checked out
+within two seconds, the request uses the primary. Migrations and workers use the primary.
+
+Signed-in callers can use a healthy standby for eligible issue and wiki lists, graph and
+context pack reads, conversation and passage reads, reports and the read stage of MCP search.
+Authentication, database session and API key checks, and the active person an agent works
+for are resolved on the primary. REST and web search record search activity, the web issue
+list can save a preference, issue detail can mark notifications read, and a wiki page can
+create Home on demand. These requests and anonymous requests use the primary. Background task
+status reads also use the primary, including chat detail during a history import and meeting
+speech job status and previews.
+
+Role and visibility changes can take up to the configured replay lag limit to reach new
+standby reads. This includes membership revocations, redaction and erasure, hidden or
+deleted messages, and deleted projects. A read already in flight can finish against the
+state it could see when it started. Stickiness applies to the caller that wrote, so an
+administrator's write does not pin another caller. Workers do not set these markers.
+
+Each application process samples replay every five seconds. The application uses the
+primary when Valkey cannot answer, or the standby is unavailable, has unknown replay
+progress or exceeds the lag limit. It needs two good samples before routing reads to
+the standby. **Administration** shows the last observed replica state. `/health/`
+reports `replica` when configured and continues to return HTTP 200 on replica failure.
+
+[streaming]: https://www.postgresql.org/docs/19/warm-standby.html#STREAMING-REPLICATION
+
 ## The data directory
 
 Everything that must survive a container restart lives under `SPECIVO_DATA_DIR` (default
