@@ -112,6 +112,8 @@ def test_a_bot_connects_with_what_the_page_showed_and_a_person_is_erased(
     expect(page.locator("#erasure-said")).to_contain_text("The erasure is finished")
     assert name not in page.content()
     assert db_value("SELECT count(*) FROM conv.passages WHERE text = $1", WORDS) == 0
+    # A history import refuses files older than the last erasure; those of the other tests are.
+    db_value("UPDATE conv.erasure_requests SET finished_at = finished_at - interval '30 days' RETURNING id")
     # The refused phrase answers 422, which the browser writes to its console.
     console.errors = [e for e in console.errors if "422" not in str(e)]
     console.assert_no_errors()
@@ -144,6 +146,7 @@ def test_a_second_source_uses_an_account_there_is(admin_page: Page, e2e_server: 
     page.goto(f"{SECTION}sources/new/")
     page.get_by_test_id("source-name").fill(f"Second bot {key}")
     page.get_by_test_id("source-account-existing").check()
+    expect(page.get_by_test_id("source-account-search")).to_be_visible()
     page.get_by_test_id("source-account-search").press_sequentially(f"bot-{key.lower()}")
     expect(page.locator("[role='option']:visible")).to_have_count(1)
     page.keyboard.press("ArrowDown")
