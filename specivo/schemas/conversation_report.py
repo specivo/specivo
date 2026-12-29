@@ -31,7 +31,7 @@ class ClientActivity(BaseModel):
         description="The latest message in its chats, also a bot's or an older one"
     )
     silent: bool = Field(description="Its issues changed and nobody wrote in its chats")
-    no_recorded_chat: bool = Field(description="No chat of its projects names it as the client")
+    no_visible_chat: bool = Field(description="It has no chat the reader may open; whether it has another is not told")
 
 
 class ClientActivityReport(BaseModel):

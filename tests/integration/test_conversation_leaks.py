@@ -251,7 +251,7 @@ async def test_the_list_of_answered_requests_without_an_issue_tells_of_no_restri
 async def test_a_client_with_an_open_and_a_restricted_chat_has_the_figures_of_the_open_one(
     client: AsyncClient, db_session: AsyncSession, chats: ChatLeakWorld
 ) -> None:
-    """The report as a whole changes with the chats, as it leaves out a client all of whose chats are hidden."""
+    """The whole answer is compared by the surface; here, that the figures of the row are those of the open chat."""
     surface = next(s for s in SURFACES if s.id == "reports.client_activity")
     # The restricted chat spoke last, so that its time in the row would show.
     later = update(Conversation).where(Conversation.id == chats.chat_ids[0]).values(last_message_at=NOW + LATER)

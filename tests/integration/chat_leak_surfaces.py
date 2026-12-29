@@ -158,9 +158,8 @@ SURFACES: tuple[Surface, ...] = (
         params={"days": "30"},
         shows=("lit:ACME Retail", "client"),
         count="items",
-        delta=1,
-        note="a client all of whose chats are hidden is left out of the report, on purpose: "
-        '"nobody wrote" would be a statement about them',
+        delta=0,
+        like_without=True,
     ),
     # --- clients and people ---
     Surface("clients.list", "api", "/api/v1/clients/", shows=("lit:ACME Retail",), like_without=True),
@@ -301,8 +300,8 @@ SURFACES: tuple[Surface, ...] = (
         params={"days": "30"},
         shows=("lit:ACME Retail", "client"),
         count='times:data-testid="activity-row"',
-        delta=1,
-        note="as reports.client_activity: a client all of whose chats are hidden is left out",
+        delta=0,
+        like_without=True,
     ),
     # --- quotes on other items ---
     Surface(

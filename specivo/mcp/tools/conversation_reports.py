@@ -74,7 +74,7 @@ async def _requests(session: AsyncSession, user: User, project: Project, days: i
 
 
 def _activity_line(item: ClientActivity, zone: str) -> str:
-    marks = [m for m, on in (("SILENT", item.silent), ("no recorded chat", item.no_recorded_chat)) if on]
+    marks = [m for m, on in (("SILENT", item.silent), ("no chat you can open", item.no_visible_chat)) if on]
     last = f"; last message {local(item.last_message_at, zone)}" if item.last_message_at else ""
     marked = f" [{', '.join(marks)}]" if marks else ""
     return (
