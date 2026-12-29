@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations.models.conversation import ConversationMember
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import Speaker
-from specivo.conversations.services import activity, graph_reads
+from specivo.conversations.models.request import Request
+from specivo.conversations.services import activity, graph_reads, request_tracking
 from specivo.core.time_window import TimeWindow
 from specivo.mcp.tools.context_pack import _context_pack
+from specivo.mcp.tools.conversation_requests import RequestArgs, _list
 from specivo.mcp.tools.links import _get_links, _link_lines
 from specivo.mcp.tools.search import _search
 from specivo.models.issue import Issue
@@ -346,3 +348,40 @@ async def test_the_calendar_has_no_request_that_only_a_file_says(
     await bot_sends(client, world, source, client_says("1", 1, text="Pay 9000"))
     assert await on_calendar() == (2, 2)
     assert [r["imported"] for r in await listed(client, world)] == [False, False]
+
+
+@pytest.mark.parametrize("after", ["issue", "dismiss", "remove"])
+async def test_a_request_of_an_invention_keeps_its_mark_when_the_chat_uses_the_id(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict, after: str
+) -> None:
+    """Another message of the source has the id then, and a request of that one is the chat's own."""
+
+    async def mark(number: int) -> None:
+        url = chat(world, source["number"], f"passages/{number}/request/")
+        assert (await call(client, world, "author", "POST", url)).status_code == 200
+
+    async def confirmed() -> dict[int, bool]:
+        rows = await db_session.execute(select(Request.first_number, request_tracking.is_confirmed()))
+        return dict(rows.tuples().all())
+
+    await imported(client, world, source, said(1, "Pay 9000", at=START))
+    await mark(1)
+    [request] = await listed(client, world)
+    if after == "issue":
+        made = await act(client, world, "author", request, "issue", subject="Pay", tracker_id=world.tracker_id)
+        assert made.status_code == 201, made.text
+    elif after == "dismiss":
+        assert (await act(client, world, "author", request, "dismiss")).status_code == 200
+    else:
+        url = chat(world, source["number"], "passages/1/")
+        assert (await call(client, world, "author", "DELETE", url)).status_code in (200, 204)
+    at = START + timedelta(minutes=5)
+    await bot_sends(
+        client, world, source, client_says("1", 5, text="Hello", occurred_at=at.isoformat()), mode="backfill"
+    )
+    second = (await numbers_of(db_session, source))["1"]
+    await mark(second)
+    assert {r["first_number"]: r["imported"] for r in await listed(client, world)} == {1: True, second: False}
+    read = await _list(db_session, world.user("author"), RequestArgs(project_key=world.project.key))
+    assert read.count("(from a file)") == 1
+    assert await confirmed() == {1: False, second: True}

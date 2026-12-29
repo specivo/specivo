@@ -69,6 +69,8 @@ class Key:
     version: int
     state: str
     imported: bool = False
+    #: A person made it part of a request while only a file had it.
+    marked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,12 +237,13 @@ async def known_keys(session: AsyncSession, conversation_id: int, events: Sequen
             MessageKey.version,
             MessageKey.state,
             MessageKey.imported,
+            MessageKey.marked,
         ).where(
             MessageKey.conversation_id == conversation_id,
             MessageKey.external_id.in_({e.external_id for e in events if not isinstance(e, MemberEvent | NoticeEvent)}),
         )
     )
-    return {r.external_id: Key(r.passage_id, r.number, r.version, r.state, r.imported) for r in rows}
+    return {r.external_id: Key(r.passage_id, r.number, r.version, r.state, r.imported, r.marked) for r in rows}
 
 
 async def add_key(batch: Batch, external_id: str, key: Key) -> None:
@@ -259,6 +262,7 @@ async def add_key(batch: Batch, external_id: str, key: Key) -> None:
             version=key.version,
             state=key.state,
             imported=key.imported,
+            marked=key.marked,
         )
     )
 

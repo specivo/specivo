@@ -510,7 +510,8 @@ Good to know:
   chat in the link graph, nor for the time of the chat's last message. They start no
   [AI suggestions](client-requests.md#suggestions-of-an-ai), are not sent to the AI provider for them, and no suggestion
   is about them. A request that rests only on such messages, because you marked one by hand, is on no calendar and
-  in no feed; the list of requests has `imported` for it. The bot sending them starts no suggestions by itself either: the next new message does.
+  in no feed; the list of requests has `imported` for it. Reminders and the request report still count a request that
+  you marked by hand. The bot sending them starts no suggestions by itself either: the next new message does.
 - **What the bot sends counts more** than a file. When the bot sends a message that only a file brought so far, its text
   and its sender replace those from the file, whatever the versions are. If the bot names no sender, the message has
   none. If the sender or the time differs, the message from the file is deleted (or hidden, as `on_source_delete` says)

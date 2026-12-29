@@ -105,7 +105,7 @@ async def _claim(batch: Batch, out: EventOut, event: MessageEvent, key: Key) -> 
                 batch.claimed_by_edit.add(passage.number)
         return out
     if passage is not None:
-        await _set_aside(batch, passage, event, live=key.state == STATE_LIVE)
+        await _set_aside(batch, passage, event, key)
     if chat_notice.is_untold(batch, event.occurred_at):
         await ingest_changes.close_for_good(batch, event.external_id)
         return dropped(out, chat_notice.REASON_BEFORE_NOTICE)
@@ -121,7 +121,7 @@ async def _keep_deleted(batch: Batch, out: EventOut, event: MessageEvent, key: K
         batch.kept_deleted.add(key.number)
     passage = await passage_of(batch, key)
     if passage is not None:
-        await ingest_changes.put_aside(batch, passage)
+        await ingest_changes.put_aside(batch, passage, key)
     await ingest_changes.close_for_good(batch, event.external_id)
     return dropped(out, REASON_DELETED)
 
@@ -145,16 +145,16 @@ async def _is_same(
     return sent == kept or (loosely and sent.startswith(_CHAT_ID) != kept.startswith(_CHAT_ID))
 
 
-async def _set_aside(batch: Batch, passage: Passage, event: MessageEvent, *, live: bool) -> None:
-    """Make room for the source's message: the one from the file is taken out, if it is still there (*live*).
+async def _set_aside(batch: Batch, passage: Passage, event: MessageEvent, key: Key) -> None:
+    """Make room for the source's message: the one from the file is taken out, if it is still there.
 
     It keeps a closed key of its own, and its answers go to the real one.
     """
     chat = batch.conversation
-    if live:
+    if key.state == STATE_LIVE:
         # What a person hid stays readable for those who may read hidden words, whatever the source's setting.
         await ingest_changes.take_out(batch, passage, keep=passage.number in batch.redacted)
-    await ingest_changes.put_aside(batch, passage)
+    await ingest_changes.put_aside(batch, passage, key)
     since = min(passage.occurred_at, event.occurred_at) - REPLY_SKEW
     await batch.session.execute(
         update(Passage)
@@ -180,7 +180,7 @@ async def _new(batch: Batch, out: EventOut, event: MessageEvent, *, replaces: bo
     key = Key(passage_id, number, event.version, STATE_LIVE, batch.imported)
     if replaces:
         values = {"passage_id": passage_id, "number": number, "version": event.version, "state": STATE_LIVE}
-        await set_key(batch, event.external_id, **values, imported=False)
+        await set_key(batch, event.external_id, **values, imported=False, marked=False)
     else:
         await add_key(batch, event.external_id, key)
     passage = Passage(
