@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.history_import import HistoryImport
 from specivo.models.member import Member
+from specivo.models.role import Role
 from specivo.services import chat_history_import
+from specivo.services.permission_service import USERS_VISIBILITY_MEMBERS, clear_role_cache
 from specivo.testing.no_ai import AiGuard
 from tests.integration.chat_page_world import item, numbers, view
 from tests.integration.chat_people_world import CLIENT
@@ -100,9 +102,12 @@ async def test_who_imported_it_is_named_only_to_those_who_may_see_them(
     await imported(client, world, source, said(1, "From the file"), who="author")
     importer = world.user("author")
     assert f"imported by {importer.display_name}" in await _page(client, world, source, "member")
-    # The importer has left the project, so its members cannot look them up any more.
+    # The importer has left the project, and a viewer lists only the members of their projects.
+    viewers = update(Role).where(Role.name == "CPF Viewer").values(users_visibility=USERS_VISIBILITY_MEMBERS)
+    await db_session.execute(viewers)
     await db_session.execute(delete(Member).where(Member.user_id == importer.id))
     await db_session.commit()
+    clear_role_cache(db_session)
     for query in ("", "?q=file", "?tab=history", "?tab=people"):
         html = await _page(client, world, source, "member", query)
         assert importer.display_name not in html and importer.login not in html, query
