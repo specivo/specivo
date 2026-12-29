@@ -2,48 +2,18 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import textwrap
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 
+from tests.e2e.conversation_bot_calls import DANA, make_partitions
 from tests.e2e.e2e_helpers import db_value
 
 #: The id an export file gives the chat, and the one bots see.
 FILE_ID = 2003004005
 CHAT_ID = f"-100{FILE_ID}"
-DANA = {"external_user_id": "501", "display_name": "Dana Wong", "username": "dana"}
 ALEX = {"external_user_id": "700", "display_name": "Alex Rivera"}
-
-
-def _partitions() -> None:
-    """The partitions of the months, which the workers make at start (none runs here)."""
-    script = textwrap.dedent(
-        """
-        import asyncio
-        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-        from specivo.conversations import api as conversations
-        from specivo.core.config import get_settings
-
-        async def main():
-            engine = create_async_engine(get_settings().database_url)
-            try:
-                async with async_sessionmaker(engine)() as session:
-                    await conversations.ensure_partitions(session)
-                    await session.commit()
-            finally:
-                await engine.dispose()
-
-        asyncio.run(main())
-        """
-    )
-    done = subprocess.run(
-        ["uv", "run", "python", "-c", script], env={**os.environ}, capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 0, done.stderr
 
 
 def _notice(api: httpx.Client) -> None:
@@ -62,7 +32,7 @@ class ChatBot:
     """A service account with a source, in one project."""
 
     def __init__(self, api: httpx.Client, project_key: str, name: str = "ACME helper") -> None:
-        _partitions()
+        make_partitions()
         _notice(api)
         self.key = project_key
         login = f"bot-{project_key.lower()}"
