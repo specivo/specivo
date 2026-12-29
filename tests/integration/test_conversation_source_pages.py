@@ -118,7 +118,7 @@ async def test_a_visitor_is_sent_to_sign_in_and_a_key_opens_nothing(client: Asyn
 
 
 async def test_an_administrator_opens_the_section_from_the_dashboard(browser: Browser) -> None:
-    assert f'href="{ADMIN}"' in await browser.page("admin", "/admin/")
+    assert f'href="{ADMIN}"' in (await browser.get("admin", "/admin/")).text
     assert (await browser.get("admin", ADMIN)).headers["location"] == SOURCES
     assert "No bot is connected yet" in await browser.page("admin", SOURCES)
 
