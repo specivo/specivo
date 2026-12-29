@@ -7,7 +7,4 @@
 {% block content %}
 {% include "pages/admin/_conversations_head.html" %}
 {% include "pages/admin/_conversations_erasure_report.html" %}
-{% if report.status == "failed" or refusal.problem or refusal.phrase %}
-{% include "pages/admin/_conversations_erasure_confirm.html" %}
-{% endif %}
 {% endblock %}

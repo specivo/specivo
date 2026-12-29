@@ -17,19 +17,28 @@
 {% elif health == "blocked" %}<div class="flash flash-warning" role="status" data-testid="retention-health">{% trans %}Some months cannot be deleted, because history of another month points into them. They are listed below.{% endtrans %}</div>
 {% elif health == "unknown" %}<div class="flash flash-warning" role="status" data-testid="retention-health">{% trans %}The state of the storage was not checked in the last two days. Check that the Celery worker and beat run.{% endtrans %}</div>{% endif %}
 
-<section class="sp-im-health" aria-labelledby="retention-settings-title">
-  <h2 class="sp-card-h3" id="retention-settings-title">{% trans %}Settings{% endtrans %}</h2>
-  <dl class="sp-im-facts" data-testid="retention-settings">
-    <div><dt>{% trans %}Chats{% endtrans %}</dt><dd>{{ months_kept(plan.settings.chat_months) }}<br><code class="sp-im-mono">CONVERSATION_RETENTION_CHAT_MONTHS</code></dd></div>
-    <div><dt>{% trans %}E-mail{% endtrans %}</dt><dd>{{ months_kept(plan.settings.email_months) }}<br><code class="sp-im-mono">CONVERSATION_RETENTION_EMAIL_MONTHS</code></dd></div>
-    <div><dt>{% trans %}Meetings{% endtrans %}</dt><dd>{{ months_kept(plan.settings.meeting_months) }}<br><code class="sp-im-mono">CONVERSATION_RETENTION_MEETING_MONTHS</code></dd></div>
-    <div><dt>{% trans %}Search by meaning{% endtrans %}</dt><dd data-testid="retention-embeddings">{% if embeddings == "off" %}{% trans %}Off for conversations{% endtrans %}{% elif embeddings == "all" %}{% trans %}Covers everything{% endtrans %}{% else %}{% trans %}Covers the last 12 months{% endtrans %}{% endif %}<br><code class="sp-im-mono">CONVERSATION_EMBEDDINGS</code></dd></div>
-  </dl>
+<section class="sp-im-block" aria-labelledby="retention-settings-title">
+  <h2 class="sp-card-h3 sp-conv-h" id="retention-settings-title">{% trans %}Settings{% endtrans %}</h2>
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-im-table" data-testid="retention-settings">
+      <thead><tr><th scope="col">{% trans %}What{% endtrans %}</th><th scope="col">{% trans %}Now{% endtrans %}</th><th scope="col">{% trans %}Setting{% endtrans %}</th></tr></thead>
+      <tbody>
+        {% for label, value, name in (
+          (_("Chats"), months_kept(plan.settings.chat_months), "CONVERSATION_RETENTION_CHAT_MONTHS"),
+          (_("E-mail"), months_kept(plan.settings.email_months), "CONVERSATION_RETENTION_EMAIL_MONTHS"),
+          (_("Meetings"), months_kept(plan.settings.meeting_months), "CONVERSATION_RETENTION_MEETING_MONTHS"),
+          (_("Search by meaning"), {"off": _("Off for conversations"), "all": _("Covers everything")}.get(embeddings, _("Covers the last 12 months")), "CONVERSATION_EMBEDDINGS"),
+        ) %}
+        <tr><td class="sp-im-main">{{ label }}</td><td data-label="{{ _('Now') }}">{{ value }}</td><td data-label="{{ _('Setting') }}"><span class="sp-im-mono">{{ name }}</span></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
   <p class="form-hint">{% trans %}A project or a chat can keep its messages for a shorter time.{% endtrans %}</p>
 </section>
 
 <section class="sp-im-block" aria-labelledby="retention-next-title" data-testid="retention-plan">
-  <h2 class="sp-card-h3" id="retention-next-title">{% trans %}Next run{% endtrans %}</h2>
+  <h2 class="sp-card-h3 sp-conv-h" id="retention-next-title">{% trans %}Next run{% endtrans %}</h2>
   <p class="sp-im-lead" data-testid="retention-summary">
     {% if plan.message_count or plan.request_count %}
     {% trans count=plan.message_count, at=plan.next_run_at | localdt(user.timezone) %}{{ count }} message goes on %(at)s.{% pluralize %}{{ count }} messages go on %(at)s.{% endtrans %}
@@ -74,7 +83,7 @@
 </section>
 
 <section class="sp-im-block" aria-labelledby="retention-holds-title" data-testid="retention-holds">
-  <h2 class="sp-card-h3" id="retention-holds-title">{% trans %}Legal holds{% endtrans %}</h2>
+  <h2 class="sp-card-h3 sp-conv-h" id="retention-holds-title">{% trans %}Legal holds{% endtrans %}</h2>
   {% if holds.total %}
   <p class="sp-im-lead">{% trans count=holds.total %}{{ count }} conversation is kept whatever the settings say. No erasure can touch it.{% pluralize %}{{ count }} conversations are kept whatever the settings say. No erasure can touch them.{% endtrans %}</p>
   {% if holds.named %}<ul class="sp-conv-refs" data-testid="retention-held">{% for one in holds.named %}<li>{{ conversation_name(one.kind, one.project_key, one.number) }}</li>{% endfor %}</ul>{% endif %}

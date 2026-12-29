@@ -30,7 +30,7 @@ from specivo.schemas.conversation_erasure import ErasurePreviewOut, ErasureRepor
 from specivo.services import conversation_erasure, conversation_erasure_people
 from specivo.web.deps import redirect_to
 from specivo.web.page_answers import MAX_SUGGESTIONS, PageRequest, suggestions, text_of, texts_of
-from specivo.web.pages.admin_conversations import SECTION, AdminChange, AdminPage, render
+from specivo.web.pages.admin_conversations import SECTION, AdminPage, render
 from specivo.web.pagination import LIST_PAGING, Paging
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
@@ -95,19 +95,19 @@ async def new_erasure_page(
 
 
 @router.post(ERASURE, response_model=None)
-async def create_erasure(page: AdminChange) -> Response:
+async def create_erasure(page: AdminPage) -> Response:
     """Store the request; its page shows whom it means and what it would change. Nothing is erased."""
     data = await page.request.form()
     form = PeopleForm(texts_of(data, "people"), data.get("block") == "1")
 
-    async def store() -> ErasurePreviewOut:
+    async def store() -> int:
         wanted = await conversation_erasure_people.request_of(page.db, form.people, block=form.block)
-        return await conversation_erasure.preview(page.db, wanted, page.user)
+        return (await conversation_erasure.store(page.db, wanted, page.user)).id
 
-    preview = await page.attempt(store, form.refuse)
-    if preview is None:
+    request_id = await page.attempt(store, form.refuse)
+    if request_id is None:
         return await _new_page(page, form, 422)
-    return redirect_to(f"{ERASURE}{preview.id}/", 303)
+    return redirect_to(f"{ERASURE}{request_id}/", 303)
 
 
 # ---------------------------------------------------------------------------
@@ -155,7 +155,7 @@ async def _preview_page(page: PageRequest, request_id: int, refusal: Refusal, st
     return await render(page, "conversations_erasure_preview.html", "erasure", context, status_code)
 
 
-def _report_context(report: ErasureReportOut) -> dict[str, Any]:
+def _report_context(report: ErasureReportOut, refusal: Refusal) -> dict[str, Any]:
     finished = sum(1 for one in report.conversations if one.finished)
     return {
         "report": report,
@@ -164,6 +164,8 @@ def _report_context(report: ErasureReportOut) -> dict[str, Any]:
         "to_check": [(one, copy) for one in report.conversations for copy in one.copies if copy.outcome == "check"],
         "crumb": f"#{report.id}",
         "request_id": report.id,
+        "refusal": refusal,
+        "phrase": conversation_erasure.confirm_phrase(report.id),
     }
 
 
@@ -176,18 +178,13 @@ async def erasure_page(
     if report.status == "preview":
         return await _preview_page(page, request_id, Refusal())
     if part == "report":
-        context = {**_report_context(report), "section": SECTION}
+        context = {**_report_context(report, Refusal()), "section": SECTION}
         return await page.render("pages/admin/_conversations_erasure_report.html", context)
-    context = {
-        **_report_context(report),
-        "refusal": Refusal(),
-        "phrase": conversation_erasure.confirm_phrase(report.id),
-    }
-    return await render(page, "conversations_erasure_report.html", "erasure", context)
+    return await render(page, "conversations_erasure_report.html", "erasure", _report_context(report, Refusal()))
 
 
 @router.post(ERASURE + "{request_id}/confirm/", response_model=None)
-async def confirm_erasure(request_id: RequestId, page: AdminChange) -> Response:
+async def confirm_erasure(request_id: RequestId, page: AdminPage) -> Response:
     """Start the erasure once the phrase is typed exactly; the page again when it cannot start."""
     phrase = text_of(await page.request.form(), "phrase", 100)
     refusal = Refusal(typed=phrase)
@@ -200,5 +197,5 @@ async def confirm_erasure(request_id: RequestId, page: AdminChange) -> Response:
     status_code = 422 if refusal.phrase else 409
     if report.status == "preview":
         return await _preview_page(page, request_id, refusal, status_code)
-    context = {**_report_context(report), "refusal": refusal, "phrase": conversation_erasure.confirm_phrase(report.id)}
+    context = _report_context(report, refusal)
     return await render(page, "conversations_erasure_report.html", "erasure", context, status_code)

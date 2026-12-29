@@ -2,8 +2,9 @@
 
 Sources, the recording notice, retention and storage, and erasure requests
 are modules of their own (``admin_conversations_*``). Global administrators
-only, every change with a signed-in browser session; web pages take no API
-key at all.
+signed in with a browser only, for reading too: the pages name people who are
+not users, and conversations on legal hold. Neither an API key nor a login
+token sent by a script opens them.
 """
 
 from __future__ import annotations
@@ -17,24 +18,19 @@ from specivo.core.database import DbSession
 from specivo.models.user import User
 from specivo.web.deps import redirect_to
 from specivo.web.page_answers import PageRequest
-from specivo.web.pages.admin import require_admin, require_admin_session
+from specivo.web.pages.admin import require_admin_session
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 
 SECTION = "/admin/conversations/"
 
 
-def _page(request: Request, db: DbSession, user: Annotated[User, Depends(require_admin)]) -> PageRequest:
+def _page(request: Request, db: DbSession, user: Annotated[User, Depends(require_admin_session)]) -> PageRequest:
     return PageRequest(request, db, user)
 
 
-def _change(request: Request, db: DbSession, user: Annotated[User, Depends(require_admin_session)]) -> PageRequest:
-    return PageRequest(request, db, user)
-
-
-#: An administrator who reads a page, and one who changes something, signed in with a browser.
+#: An administrator signed in with a browser.
 AdminPage = Annotated[PageRequest, Depends(_page)]
-AdminChange = Annotated[PageRequest, Depends(_change)]
 
 
 async def render(

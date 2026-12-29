@@ -9,7 +9,7 @@ import pydantic
 
 from specivo.core.i18n import gettext as _
 from specivo.models.client import NAME_MAX
-from specivo.schemas.client import ClientCreate, ClientProjectsReplace, ClientUpdate
+from specivo.schemas.client import MAX_PROJECTS, ClientCreate, ClientProjectsReplace, ClientUpdate
 from specivo.web.meeting_form import posted_id
 from specivo.web.page_answers import field_errors, text_of, texts_of
 
@@ -24,7 +24,7 @@ def _messages() -> dict[str, str]:
     return {
         "name": _("Give the client a name of at most %(count)s characters, on one line") % {"count": NAME_MAX},
         "notes": _("The notes are too long"),
-        "projects": _("Link the client to at least one project"),
+        "projects": _("Link the client to 1 to %(count)s projects") % {"count": MAX_PROJECTS},
         "home_project": _("Choose the home project"),
     }
 

@@ -10,7 +10,7 @@
 {% include "pages/clients/_crumbs.html" %}
 <header class="sp-conv-lead-row">
   <div class="sp-im-source-head">
-    <h1 class="sp-page-h1 sp-im-source-name">{{ client.name }}</h1>
+    <h1 class="sp-page-h1 sp-conv-name">{{ client.name }}</h1>
     {% if client.archived_at %}<span class="sp-im-chip sp-im-chip-quiet" data-testid="client-archived">{% trans %}Archived{% endtrans %}</span>{% endif %}
   </div>
   {% if client.can_manage %}
@@ -32,13 +32,13 @@
   {%- else %}{% trans %}Client saved.{% endtrans %}{% endif -%}
 </div>{% endif %}
 {% if problem %}<div class="flash flash-error" role="alert" data-testid="client-problem">{{ problem }}</div>{% endif %}
-{% if not client.has_home %}<div class="flash flash-warning" role="status" data-testid="client-no-home">{% trans %}The home project was deleted, so only an administrator can change this client.{% endtrans %}{% if client.can_manage %} <a href="{{ base }}/clients/{{ client.key }}/projects/">{% trans %}Choose another home project{% endtrans %}</a>{% endif %}</div>{% endif %}
+{% if not client.has_home %}<div class="flash flash-warning sp-conv-flash" role="status" data-testid="client-no-home">{% trans %}The home project was deleted, so only an administrator can change this client.{% endtrans %}{% if client.can_manage %} <a href="{{ base }}/clients/{{ client.key }}/projects/">{% trans %}Choose another home project{% endtrans %}</a>{% endif %}</div>{% endif %}
 
-{% if client.notes %}<section class="sp-im-block" aria-labelledby="client-notes-title"><h2 class="sp-card-h3" id="client-notes-title">{% trans %}Notes{% endtrans %}</h2><p class="sp-conv-notes-text" data-testid="client-notes-text">{{ client.notes }}</p></section>{% endif %}
+{% if client.notes %}<section class="sp-im-block" aria-labelledby="client-notes-title"><h2 class="sp-card-h3 sp-conv-h" id="client-notes-title">{% trans %}Notes{% endtrans %}</h2><p class="sp-conv-notes-text" data-testid="client-notes-text">{{ client.notes }}</p></section>{% endif %}
 
 <section class="sp-im-block" aria-labelledby="client-projects-title">
   <div class="sp-conv-title-row">
-    <h2 class="sp-card-h3" id="client-projects-title">{% trans %}Projects{% endtrans %}</h2>
+    <h2 class="sp-card-h3 sp-conv-h" id="client-projects-title">{% trans %}Projects{% endtrans %}</h2>
     {% if client.can_manage %}<a href="{{ base }}/clients/{{ client.key }}/projects/" data-testid="client-change-projects">{% trans %}Change projects{% endtrans %}</a>{% endif %}
   </div>
   {% if client.projects %}
@@ -55,7 +55,7 @@
 </section>
 
 <section class="sp-im-block" aria-labelledby="client-chats-title" data-testid="client-chats">
-  <h2 class="sp-card-h3" id="client-chats-title">{% trans count=total %}Chats you can open ({{ count }}){% pluralize %}Chats you can open ({{ count }}){% endtrans %}</h2>
+  <h2 class="sp-card-h3 sp-conv-h" id="client-chats-title">{% trans count=total %}Chats you can open ({{ count }}){% pluralize %}Chats you can open ({{ count }}){% endtrans %}</h2>
   {% if chats %}
   <div class="sp-table-scroll">
     <table class="sp-table sp-im-table">

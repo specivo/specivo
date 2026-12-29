@@ -27,8 +27,9 @@
 
 {% if minted %}
 <section class="card sp-card-pad sp-im-reveal" aria-labelledby="source-key-title" data-sp-mail-reveal data-testid="source-minted">
-  <h3 class="sp-card-h3" id="source-key-title" tabindex="-1" data-sp-mail-reveal-heading>{% trans login=minted.login %}API key of %(login)s{% endtrans %}</h3>
-  <p class="sp-im-reveal-lead"><strong>{% trans %}Copy it now: this is the only time it is shown.{% endtrans %}</strong> {% trans projects=minted.projects | map(attribute="key") | join(", ") %}Give it to the bot service. It can send messages to %(projects)s and read nothing there.{% endtrans %}</p>
+  <h3 class="sp-card-h3 sp-conv-h" id="source-key-title" tabindex="-1" data-sp-mail-reveal-heading>{% trans login=minted.login %}API key of %(login)s{% endtrans %}</h3>
+  <p class="sp-im-reveal-lead"><strong>{% trans %}Copy it now: this is the only time it is shown.{% endtrans %}</strong> {% if minted.only_sends %}{% trans projects=minted.projects | map(attribute="key") | join(", ") %}Give it to the bot service. It can send messages to %(projects)s and read nothing there.{% endtrans %}{% else %}{% trans projects=minted.projects | map(attribute="key") | join(", ") %}Give it to the bot service. It can send messages to %(projects)s.{% endtrans %}{% endif %}</p>
+  {% if not minted.only_sends %}<p class="flash flash-warning" data-testid="source-minted-wide">{% trans login=minted.login %}%(login)s may do more than send messages, and so may this key. For a bot, use an account with the role “Conversation bot” and nothing else.{% endtrans %}</p>{% endif %}
   <div class="form-group">{{ reveal_field("source-minted-key", _("API key"), minted.raw_key, "source-minted-key") }}</div>
   <p class="sp-im-copy-status" role="status" aria-live="polite" data-sp-mail-copy-status></p>
 </section>
@@ -45,7 +46,7 @@
 
 <div class="sp-im-grid">
   <section class="card sp-card-pad sp-im-card" aria-labelledby="source-settings-title">
-    <h3 class="sp-card-h3" id="source-settings-title">{% trans %}Settings{% endtrans %}</h3>
+    <h3 class="sp-card-h3 sp-conv-h" id="source-settings-title">{% trans %}Settings{% endtrans %}</h3>
     <form method="post" action="{{ base }}/admin/conversations/sources/{{ source.id }}/" novalidate data-testid="source-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="lock_version" value="{{ form.lock_version }}">
@@ -66,7 +67,7 @@
 
   <div class="sp-im-side">
     <section class="card sp-card-pad sp-im-card" aria-labelledby="source-status-title">
-      <h3 class="sp-card-h3" id="source-status-title">{% if source.status == "paused" %}{% trans %}Resume{% endtrans %}{% else %}{% trans %}Pause{% endtrans %}{% endif %}</h3>
+      <h3 class="sp-card-h3 sp-conv-h" id="source-status-title">{% if source.status == "paused" %}{% trans %}Resume{% endtrans %}{% else %}{% trans %}Pause{% endtrans %}{% endif %}</h3>
       <p class="sp-text-muted sp-im-card-lead">{% if source.status == "paused" %}{% trans %}The bot's messages are refused. After you resume the source, it can send again; what was written meanwhile may be missing.{% endtrans %}{% else %}{% trans %}While a source is paused, its chats store nothing new. Messages deleted in the chat are still deleted here.{% endtrans %}{% endif %}</p>
       <form method="post" action="{{ base }}/admin/conversations/sources/{{ source.id }}/status/">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -78,7 +79,7 @@
 
     {% if account %}
     <section class="card sp-card-pad sp-im-card" aria-labelledby="source-newkey-title">
-      <h3 class="sp-card-h3" id="source-newkey-title">{% trans %}New API key{% endtrans %}</h3>
+      <h3 class="sp-card-h3 sp-conv-h" id="source-newkey-title">{% trans %}New API key{% endtrans %}</h3>
       <p class="sp-text-muted sp-im-card-lead">{% trans login=account.login %}A key was shown once, when it was made. A new one is limited to every project %(login)s sends to. The older keys keep working until you revoke them on the page of the account.{% endtrans %}</p>
       <form method="post" action="{{ base }}/admin/conversations/sources/{{ source.id }}/key/" data-testid="source-key-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

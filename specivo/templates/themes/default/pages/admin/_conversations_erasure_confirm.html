@@ -1,7 +1,7 @@
 {# The typed confirmation of an erasure: `phrase` is what has to be typed, `refusal` why it did not start. #}
 {% from "pages/admin/_conversations_macros.html" import conversation_name %}
 {% if refusal.problem %}
-<div class="flash flash-error" role="alert" data-testid="erasure-problem">
+<div class="flash flash-error sp-conv-flash" role="alert" data-testid="erasure-problem">
   <p>{{ refusal.problem }}</p>
   {% if refusal.held_total %}
   <ul class="sp-conv-refs" data-testid="erasure-held">
@@ -12,7 +12,7 @@
 </div>
 {% endif %}
 <section class="card sp-card-pad sp-im-card sp-im-danger-zone sp-conv-form" aria-labelledby="erasure-confirm-title">
-  <h3 class="sp-card-h3" id="erasure-confirm-title">{% trans %}Erase for good{% endtrans %}</h3>
+  <h3 class="sp-card-h3 sp-conv-h" id="erasure-confirm-title">{% trans %}Erase for good{% endtrans %}</h3>
   <p class="sp-im-card-lead">{% trans %}It cannot be undone or stopped, and only a backup still holds the words.{% endtrans %}</p>
   <form method="post" action="{{ base }}/admin/conversations/erasure/{{ request_id }}/confirm/" novalidate data-testid="erasure-confirm-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

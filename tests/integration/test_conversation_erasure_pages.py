@@ -19,14 +19,14 @@ from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.erasure import ErasureRequest
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import Passage
-from specivo.models.meeting import ExternalParticipant
+from specivo.models.meeting import ExternalParticipant, Meeting
 from specivo.services import conversation_erasure
 from specivo.testing.no_ai import AiGuard
 from tests.integration.admin_pages_world import ADMIN, Browser, frame_is_whole
-from tests.integration.chat_people_world import CLIENT, STAFF
+from tests.integration.chat_people_world import CLIENT, STAFF, link
 from tests.integration.conversation_search_world import meeting_row, meeting_with, write
 from tests.integration.ingest_world import conversation_of, message, stored
-from tests.integration.meeting_world import World, forget_audit_throttle
+from tests.integration.meeting_world import World, call, forget_audit_throttle
 from tests.integration.request_world import build_request_world, with_staff
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
@@ -189,12 +189,7 @@ async def test_an_account_linked_since_the_preview_is_said_on_its_page(
     db_session: AsyncSession, browser: Browser, source: dict
 ) -> None:
     where = await _asked(browser, db_session)
-    await db_session.execute(
-        update(ChatIdentity)
-        .where(ChatIdentity.external_user_id == CLIENT)
-        .values(user_id=browser.world.user("member").id)
-    )
-    await db_session.commit()
+    await link(browser.client, browser.world, source, CLIENT, "member")
     page = await browser.page("admin", where)
     assert 'data-testid="erasure-problem"' in page
     assert 'data-testid="erasure-phrase"' not in page
@@ -209,11 +204,47 @@ async def test_a_person_without_an_account_and_the_recording_that_stays(
     [found] = (await browser.get("admin", ERASURE + "people/?q=olga")).json()
     assert found["id"] == f"p:{guest.id}"
     number = await meeting_with(client, world, ("Olga", "The secret berth is nine"))
-    chat = await meeting_row(db_session, world, number)
-    assert chat is not None
+    speakers = f"{world.base}{number}/speakers/"
+    [speaker] = (await call(client, world, "author", "GET", speakers)).json()["items"]
+    body = {"external_participant_id": guest.id}
+    mapped = await call(client, world, "author", "PATCH", f"{speakers}{speaker['id']}/", json=body)
+    assert mapped.status_code == 200, mapped.text
+    meeting = (await meeting_row(db_session, world, number)).id
+    recording = "https://media.example.com/berth.mp4"
+    await db_session.execute(update(Meeting).where(Meeting.conversation_id == meeting).values(media_url=recording))
+    await db_session.commit()
+
     where = await browser.saved("admin", ERASURE, people=[found["id"]])
-    assert "Olga Harbour" in await browser.page("admin", where)
-    assert "secret berth" not in await browser.page("admin", where)
+    page = await browser.page("admin", where)
+    assert "Olga Harbour" in page
+    assert "secret berth" not in page
+    await browser.saved("admin", where + "confirm/", phrase=f"ERASE {where.rstrip('/').rsplit('/', 1)[1]}")
+    await conversation_erasure.run(db_session)
+    page = await browser.page("admin", where)
+    assert 'data-status="done"' in page
+    assert 'data-testid="erasure-recording"' in page
+    assert "Olga" not in page
+    kept = await db_session.scalar(select(Meeting.media_url).where(Meeting.conversation_id == meeting))
+    assert kept == recording
+
+
+async def test_an_erasure_that_failed_offers_the_phrase_again(
+    db_session: AsyncSession, browser: Browser, source: dict
+) -> None:
+    """Also in the part a page left open asks for, and only then."""
+    where = await _asked(browser, db_session)
+    phrase = f"ERASE {where.rstrip('/').rsplit('/', 1)[1]}"
+    await browser.saved("admin", where + "confirm/", phrase=phrase)
+    twice = await browser.post("admin", where + "confirm/", phrase=phrase)
+    assert twice.status_code == 409
+    assert 'data-testid="erasure-problem"' in twice.text
+    assert 'data-testid="erasure-phrase"' not in twice.text
+    await db_session.execute(update(ErasureRequest).values(status="failed", error="conversation_on_hold"))
+    await db_session.commit()
+    for url in (where, where + "?part=report"):
+        page = await browser.page("admin", url)
+        assert 'data-testid="erasure-phrase"' in page
+        assert "hx-trigger" not in page[page.index("erasure-report") :]
 
 
 async def test_an_unknown_request_is_not_found(browser: Browser) -> None:

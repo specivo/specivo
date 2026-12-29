@@ -38,6 +38,7 @@ from sqlalchemy.exc import IntegrityError
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
+from specivo.core.sql_like import containing
 from specivo.models.client import KEY_MAX, Client, ClientProject
 from specivo.models.project import Project
 from specivo.schemas.client import ClientOut, ClientProjectIn, ClientProjectOut, ClientUpdate, ProjectClientOut
@@ -73,16 +74,12 @@ _TAKEN: dict[str, tuple[str, Callable[[], str], str]] = {
 }
 
 
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def _matching[*Ts](stmt: Select[*Ts], q: str | None, archived: bool) -> Select[*Ts]:
     """*stmt* over clients, narrowed to *q* in the name and, unless *archived*, to those in use."""
     if not archived:
         stmt = stmt.where(Client.archived_at.is_(None))
     if q and q.strip():
-        stmt = stmt.where(Client.name.ilike(f"%{_escape_like(q.strip())}%", escape="\\"))
+        stmt = stmt.where(Client.name.ilike(containing(q), escape="\\"))
     return stmt
 
 

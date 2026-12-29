@@ -18,14 +18,17 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.source import Source
+from specivo.core.exceptions import ConflictError
 from specivo.models.auth import ApiKey
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.services import account_admin
 from specivo.testing.no_ai import AiGuard
 from tests.integration.admin_pages_world import ADMIN, Browser, frame_is_whole, value_of
+from tests.integration.browser_session import replayed_headers, token_headers
 from tests.integration.client_world import build_client_world
 from tests.integration.ingest_world import make_code
 from tests.integration.meeting_world import World, forget_audit_throttle
@@ -117,6 +120,16 @@ async def test_a_visitor_is_sent_to_sign_in_and_a_key_opens_nothing(client: Asyn
             assert (await client.post(url, headers=headers, follow_redirects=False)).status_code in (307, 403), url
 
 
+async def test_a_login_token_of_an_administrator_opens_nothing(client: AsyncClient, world: World) -> None:
+    """Neither sent as a header nor replayed as the cookie: the pages name people, as the erasure API does."""
+    login = world.user("admin").login
+    for headers in (await token_headers(client, login), await replayed_headers(client, login)):
+        for url in PAGES:
+            assert (await client.get(url, headers=headers, follow_redirects=False)).status_code == 403, url
+        for url in FORMS:
+            assert (await client.post(url, headers=headers, follow_redirects=False)).status_code == 403, url
+
+
 async def test_an_administrator_opens_the_section_from_the_dashboard(browser: Browser) -> None:
     assert f'href="{ADMIN}"' in (await browser.get("admin", "/admin/")).text
     assert (await browser.get("admin", ADMIN)).headers["location"] == SOURCES
@@ -135,6 +148,7 @@ async def test_a_source_gets_an_account_that_only_sends_and_its_key_once(
     assert resp.status_code == 201, resp.text
     raw_key = _key_in(resp.text)
     assert raw_key.startswith("spv_")
+    assert "read nothing there" in resp.text
     assert frame_is_whole(resp.text)
 
     source = (await db_session.scalars(select(Source))).one()
@@ -194,6 +208,7 @@ async def test_every_step_is_audited(world: World, db_session: AsyncSession, bro
         ({"login": ""}, "source-login"),
         ({"projects": []}, "source-projects"),
         ({"projects": ["NOSUCH"]}, "source-projects"),
+        ({"projects": [f"P{n}" for n in range(51)]}, "source-projects"),
         ({"kind": "pigeon"}, "source-kind"),
         ({"on_source_delete": "shred"}, "source-delete"),
         ({"default_access": "world"}, "source-access"),
@@ -217,6 +232,24 @@ async def test_a_login_that_is_taken_is_said_at_the_login(world: World, browser:
     resp = await browser.post("admin", SOURCES, **_form(world, login=world.user("member").login))
     assert resp.status_code == 422
     assert 'id="source-login-error"' in resp.text
+
+
+async def test_the_same_form_sent_twice_at_once(
+    world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second passed the check before the first was stored: a conflict, and nothing else is lost."""
+
+    async def free(*_args: object) -> None:
+        return None
+
+    twin = User(
+        login=world.user("member").login.upper(), email="twin@example.com", display_name="Twin", status="active"
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(db_session, "scalar", free)
+        with pytest.raises(ConflictError):
+            await account_admin.add_account(db_session, twin, world.user("admin"))
+    assert await _count(db_session, User) == len(world.users)
 
 
 async def test_a_project_without_the_module_is_not_offered_and_is_refused(
@@ -340,6 +373,26 @@ async def test_a_source_without_an_account_gets_no_key(
     resp = await browser.post("admin", f"{SOURCES}{source.id}/key/")
     assert resp.status_code == 422
     assert await _count(db_session, ApiKey) == keys
+
+    # Everything else can still be changed; the source keeps the account it has.
+    form = await _settings(browser, source, name="Quay bot", service_account_id="")
+    await browser.saved("admin", f"{SOURCES}{source.id}/", **form)
+    await db_session.refresh(source)
+    assert (source.name, source.service_account_id) == ("Quay bot", account.id)
+
+
+async def test_a_key_that_can_do_more_is_not_said_to_only_send(
+    world: World, db_session: AsyncSession, browser: Browser
+) -> None:
+    """``autonomous`` is an Editor: a bot with its key could read the project."""
+    robot = world.user("autonomous")
+    form = _form(world, account="existing", service_account_id=str(robot.id), projects=[])
+    await browser.saved("admin", SOURCES, **form)
+    source = (await db_session.scalars(select(Source))).one()
+    resp = await browser.post("admin", f"{SOURCES}{source.id}/key/", projects=[world.project.key])
+    assert resp.status_code == 201, resp.text
+    assert 'data-testid="source-minted-wide"' in resp.text
+    assert "read nothing there" not in resp.text
 
 
 async def test_an_unknown_source_is_not_found(browser: Browser) -> None:

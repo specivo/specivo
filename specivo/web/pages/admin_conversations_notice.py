@@ -36,7 +36,7 @@ from specivo.core.i18n import gettext as _
 from specivo.services import conversation_notice
 from specivo.web.deps import redirect_to
 from specivo.web.page_answers import PageRequest, field_errors, text_of
-from specivo.web.pages.admin_conversations import SECTION, AdminChange, AdminPage, render
+from specivo.web.pages.admin_conversations import SECTION, AdminPage, render
 from specivo.web.pagination import Paging, page_params
 
 if TYPE_CHECKING:
@@ -107,7 +107,7 @@ async def notice_page(page: AdminPage, notice: Annotated[str, Query(max_length=2
 
 
 @router.post(NOTICE + "details/", response_model=None)
-async def save_notice_details(page: AdminChange) -> Response:
+async def save_notice_details(page: AdminPage) -> Response:
     """Save who records and where people ask."""
     data = await page.request.form()
     form = DetailsForm(text_of(data, "organisation", 500), text_of(data, "contact", 500))
@@ -193,7 +193,7 @@ async def notice_language_page(
 
 
 @router.post(NOTICE + "{language}/", response_model=None)
-async def change_notice_text(language: str, page: AdminChange) -> Response:
+async def change_notice_text(language: str, page: AdminPage) -> Response:
     """Preview the text as typed, or publish it as the language's next version."""
     code = _known(language)
     data = await page.request.form()

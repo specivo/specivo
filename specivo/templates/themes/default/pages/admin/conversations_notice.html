@@ -19,7 +19,7 @@
 
 <div class="sp-im-settings">
   <section class="card sp-card-pad sp-im-card" aria-labelledby="notice-details-title">
-    <h2 class="sp-card-h3" id="notice-details-title">{% trans %}Who records, and where to ask{% endtrans %}</h2>
+    <h2 class="sp-card-h3 sp-conv-h" id="notice-details-title">{% trans %}Who records, and where to ask{% endtrans %}</h2>
     <form method="post" action="{{ base }}/admin/conversations/notice/details/" novalidate data-testid="notice-details">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {{ field_error(details, "form", "notice-form") }}
@@ -42,7 +42,7 @@
 </div>
 
 <section class="sp-im-block sp-conv-section" aria-labelledby="notice-texts-title">
-  <h2 class="sp-card-h3" id="notice-texts-title">{% trans %}Texts{% endtrans %}</h2>
+  <h2 class="sp-card-h3 sp-conv-h" id="notice-texts-title">{% trans %}Texts{% endtrans %}</h2>
   <p class="sp-im-lead">{% trans %}A chat gets the text in the language its bot asks for. Without one, it gets the text in the default language of this instance, or in English.{% endtrans %}
     {% if counts.untold %}{% trans count=counts.untold %}{{ count }} connected chat has not been told anything yet.{% pluralize %}{{ count }} connected chats have not been told anything yet.{% endtrans %}{% endif %}</p>
   <div class="sp-table-scroll">

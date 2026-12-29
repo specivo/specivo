@@ -49,12 +49,13 @@ export function pickList() {
         },
 
         remove(item) {
+            // Looked up now: $root is found from the button, which leaves the page with its row.
+            const combo = this.$root.querySelector('[data-pick-combo]');
             this.items = this.items.filter((other) => other.id !== item.id);
             if (this.chosen === item.id) this.chosen = '';
             this._say('labelRemoved', item.name);
             // The button is gone with its row: the search field is what comes next, with its list closed.
             this.$nextTick(() => {
-                const combo = this.$root.querySelector('[data-pick-combo]');
                 if (combo) combo.dispatchEvent(new CustomEvent('sp-combo-quiet-focus'));
             });
         }

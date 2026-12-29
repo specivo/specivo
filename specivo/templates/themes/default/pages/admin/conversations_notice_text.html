@@ -13,7 +13,7 @@
 
 <div class="sp-im-settings">
   <section class="card sp-card-pad sp-im-card" aria-labelledby="notice-text-title">
-    <h3 class="sp-card-h3" id="notice-text-title">{% if current %}{% trans %}Text{% endtrans %}{% else %}{% trans %}New text{% endtrans %}{% endif %}</h3>
+    <h3 class="sp-card-h3 sp-conv-h" id="notice-text-title">{% if current %}{% trans %}Text{% endtrans %}{% else %}{% trans %}New text{% endtrans %}{% endif %}</h3>
     <form method="post" action="{{ base }}/admin/conversations/notice/{{ language }}/" novalidate data-testid="notice-text-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="form-group">
@@ -44,7 +44,7 @@
 </div>
 
 <section class="sp-im-block sp-conv-section" aria-labelledby="notice-versions-title">
-  <h3 class="sp-card-h3" id="notice-versions-title">{% trans %}Versions{% endtrans %}</h3>
+  <h3 class="sp-card-h3 sp-conv-h" id="notice-versions-title">{% trans %}Versions{% endtrans %}</h3>
   {% if versions %}
   <ol class="sp-conv-versions" data-testid="notice-versions">
     {% for one in versions %}

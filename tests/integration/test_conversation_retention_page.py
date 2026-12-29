@@ -85,6 +85,30 @@ async def test_the_dry_run_is_what_the_task_then_removes(
     assert _promised(await browser.page("admin", RETENTION)) == 0
 
 
+async def test_single_messages_of_a_chat_with_fewer_days_are_listed_and_go(
+    db_session: AsyncSession, browser: Browser, source: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The month stays: only what is older than the chat's own days goes."""
+    january = datetime(2027, 1, 5, 3, 20, tzinfo=UTC)
+    monkeypatch.setattr(conversation_retention, "next_run", lambda _now: january)
+    chat = await conversation_of(db_session, source)
+    assert chat is not None
+    await db_session.execute(
+        update(Conversation).where(Conversation.id == chat.id).values(conversation_retention_days=30)
+    )
+    await db_session.commit()
+    before = await _messages(db_session)
+    page = await browser.page("admin", RETENTION)
+    promised = _promised(page)
+    assert promised == before > 0
+    assert 'data-testid="retention-month"' not in page
+    name = f"Chat {browser.world.project.key}/{chat.number}"
+    assert re.search(rf'data-testid="retention-conversation">.*?{name}.*?>{promised}<', page, re.DOTALL)
+    await conversation_retention.run_and_audit(db_session, january)
+    await db_session.commit()
+    assert before - await _messages(db_session) == promised
+
+
 async def test_nothing_goes_today(browser: Browser, source: dict) -> None:
     page = await browser.page("admin", RETENTION)
     assert _promised(page) == 0

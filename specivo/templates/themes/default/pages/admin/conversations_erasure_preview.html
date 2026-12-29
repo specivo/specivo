@@ -25,7 +25,7 @@
 <p><a class="sp-btn sp-btn-ghost" href="{{ again_href | prefixed }}">{% trans %}Change whom to erase{% endtrans %}</a></p>
 {% else %}
 <section class="sp-im-block" aria-labelledby="erasure-who-title">
-  <h3 class="sp-card-h3" id="erasure-who-title">{% trans %}The person{% endtrans %}</h3>
+  <h3 class="sp-card-h3 sp-conv-h" id="erasure-who-title">{% trans %}The person{% endtrans %}</h3>
   <ul class="sp-conv-refs" data-testid="erasure-who">
     {% for account in preview.accounts %}<li>{{ account_line(account) }}</li>{% endfor %}
     {% for person in preview.external_participants %}<li>{{ person_line(person) }}</li>{% endfor %}
@@ -35,7 +35,7 @@
 </section>
 
 {% if preview.connected_accounts or preview.connected_participants or preview.kept_speakers %}
-<div class="flash flash-warning" data-testid="erasure-connected">
+<div class="flash flash-warning sp-conv-flash" data-testid="erasure-connected">
   {% if preview.connected_accounts or preview.connected_participants %}
   <p><strong>{% trans %}These belong to the person as far as Specivo knows, and are not erased:{% endtrans %}</strong></p>
   <ul class="sp-conv-refs">
@@ -49,7 +49,7 @@
 {% endif %}
 
 <section class="sp-im-block" aria-labelledby="erasure-what-title">
-  <h3 class="sp-card-h3" id="erasure-what-title">{% trans %}What would be erased{% endtrans %}</h3>
+  <h3 class="sp-card-h3 sp-conv-h" id="erasure-what-title">{% trans %}What would be erased{% endtrans %}</h3>
   <p class="sp-im-lead" data-testid="erasure-counts">{% trans messages=preview.passage_count, conversations=preview.conversation_count %}Messages and passages of a transcript: %(messages)s, in conversations: %(conversations)s.{% endtrans %}</p>
   {% if preview.conversations %}
   <div class="sp-table-scroll">
@@ -78,7 +78,7 @@
 </section>
 
 {% if expired %}
-<div class="flash flash-warning" role="status" data-testid="erasure-expired">{% trans %}This preview is older than 24 hours. Make a new one to confirm the erasure.{% endtrans %} <a href="{{ again_href | prefixed }}">{% trans %}Make a new one{% endtrans %}</a></div>
+<div class="flash flash-warning sp-conv-flash" role="status" data-testid="erasure-expired">{% trans %}This preview is older than 24 hours. Make a new one to confirm the erasure.{% endtrans %} <a href="{{ again_href | prefixed }}">{% trans %}Make a new one{% endtrans %}</a></div>
 {% else %}
 {% set phrase = preview.confirm_phrase %}
 {% include "pages/admin/_conversations_erasure_confirm.html" %}

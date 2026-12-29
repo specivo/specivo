@@ -67,7 +67,7 @@
 {# What the service that runs the bot is given; source_id is unknown before there is a source. #}
 {% macro bot_needs(app_address, source_id=none, level=2) %}
 <section class="card sp-card-pad sp-im-card" aria-labelledby="conv-bot-title" data-testid="bot-needs">
-  <h{{ level }} class="sp-card-h3" id="conv-bot-title">{% trans %}What the bot service needs{% endtrans %}</h{{ level }}>
+  <h{{ level }} class="sp-card-h3 sp-conv-h" id="conv-bot-title">{% trans %}What the bot service needs{% endtrans %}</h{{ level }}>
   <p class="sp-text-muted sp-im-card-lead">{% trans %}Specivo never talks to the chat platform. A service of yours runs the bot and sends its messages here. Give it:{% endtrans %}</p>
   <dl class="sp-im-facts sp-im-facts-stack">
     <div><dt>{% trans %}Address of Specivo{% endtrans %}</dt><dd class="sp-im-mono">{{ app_address }}</dd></div>

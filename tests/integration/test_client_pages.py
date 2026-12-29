@@ -135,10 +135,6 @@ async def test_the_page_lists_and_counts_only_chats_its_reader_may_open(
         page = await browser.page(who, url)
         shown = {title for title in ("Berth plan", "Secret tariff", "Another matter") if title in page}
         rows = page.count('data-testid="client-chat"')
-        if who == "admin":
-            assert "Another matter" not in shown
-            assert f"Chats you can open ({rows})" in page
-            continue
         assert shown == titles, who
         assert rows == len(titles)
         assert f"Chats you can open ({len(titles)})" in page, who

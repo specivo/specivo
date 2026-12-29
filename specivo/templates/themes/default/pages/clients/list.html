@@ -16,7 +16,7 @@
 </div>
 
 {% if lost_homes and not without_home %}
-<div class="flash flash-warning" role="status" data-testid="clients-without-home">{% trans count=lost_homes %}The home project of {{ count }} client was deleted. Only administrators can change it now.{% pluralize %}The home projects of {{ count }} clients were deleted. Only administrators can change them now.{% endtrans %} <a href="{{ base }}/clients/?without_home=true">{% trans %}Choose new home projects{% endtrans %}</a></div>
+<div class="flash flash-warning sp-conv-flash" role="status" data-testid="clients-without-home">{% trans count=lost_homes %}The home project of {{ count }} client was deleted. Only administrators can change it now.{% pluralize %}The home projects of {{ count }} clients were deleted. Only administrators can change them now.{% endtrans %} <a href="{{ base }}/clients/?without_home=true">{% trans %}Choose new home projects{% endtrans %}</a></div>
 {% endif %}
 
 <form class="sp-form-row sp-conv-filter" method="get" action="{{ base }}/clients/" role="search" data-testid="clients-filter">

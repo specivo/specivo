@@ -36,7 +36,7 @@ from specivo.services.conversation_bots import BotSourceCreate, NewKey
 from specivo.web.deps import redirect_to
 from specivo.web.meeting_form import posted_id
 from specivo.web.page_answers import MAX_SUGGESTIONS, PageRequest, field_errors, suggestions, text_of, texts_of
-from specivo.web.pages.admin_conversations import SECTION, AdminChange, AdminPage, render
+from specivo.web.pages.admin_conversations import SECTION, AdminPage, render
 from specivo.web.pagination import LIST_PAGING, Paging
 
 if TYPE_CHECKING:
@@ -89,7 +89,7 @@ def _messages() -> dict[str, str]:
         "name": _("Give the source a name of at most 100 characters, on one line"),
         "login": _("Use 3 to 100 lower-case letters, digits, hyphens and underscores"),
         "service_account_id": _("Choose an active service account"),
-        "projects": _("Choose at least one project the bot sends to"),
+        "projects": _("Choose 1 to %(count)s projects the bot sends to") % {"count": conversation_bots.MAX_PROJECTS},
         "on_source_delete": _("Choose one of the options"),
         "default_access": _("Choose one of the options"),
     }
@@ -206,7 +206,7 @@ async def new_source_page(page: AdminPage) -> Response:
 
 
 @router.post(SOURCES, response_model=None)
-async def create_source(page: AdminChange) -> Response:
+async def create_source(page: AdminPage) -> Response:
     """Create the source; with a new account, its page with the API key, shown this once."""
     form = _posted(await page.request.form())
     if form.account == "existing":
@@ -289,16 +289,13 @@ async def source_page(source_id: int, page: AdminPage, notice: Annotated[str, Qu
 
 
 @router.post(SOURCES + "{source_id}/", response_model=None)
-async def update_source(source_id: int, page: AdminChange) -> Response:
+async def update_source(source_id: int, page: AdminPage) -> Response:
     """Save the name, the account and the settings."""
     await _service.get(page.db, source_id)
     form = _posted(await page.request.form())
-    values = {
-        "lock_version": posted_id(form.lock_version),
-        "name": form.name,
-        "service_account_id": posted_id(form.service_account_id),
-        "settings": form.settings(),
-    }
+    values = {"lock_version": posted_id(form.lock_version), "name": form.name, "settings": form.settings()}
+    if form.service_account_id:  # none picked, as when the account is locked: the source keeps the one it has
+        values["service_account_id"] = posted_id(form.service_account_id)
     data = _parsed(SourceUpdate, form, values)
     if data is not None:
         saved = await page.attempt(lambda: _service.update(page.db, source_id, data, page.user), form.refuse)
@@ -308,7 +305,7 @@ async def update_source(source_id: int, page: AdminChange) -> Response:
 
 
 @router.post(SOURCES + "{source_id}/status/", response_model=None)
-async def change_source_status(source_id: int, page: AdminChange) -> Response:
+async def change_source_status(source_id: int, page: AdminPage) -> Response:
     """Pause the source, or take its messages again."""
     data = await page.request.form()
     status = "paused" if data.get("status") == "paused" else "active"
@@ -321,10 +318,10 @@ async def change_source_status(source_id: int, page: AdminChange) -> Response:
 
 
 @router.post(SOURCES + "{source_id}/key/", response_model=None)
-async def make_source_key(source_id: int, page: AdminChange) -> Response:
+async def make_source_key(source_id: int, page: AdminPage) -> Response:
     """Another API key for the source's account, shown this once."""
     await _service.get(page.db, source_id)
-    projects = texts_of(await page.request.form(), "projects", conversation_bots.MAX_PROJECTS)
+    projects = texts_of(await page.request.form(), "projects")
     key_form = KeyForm(projects)
 
     def refuse(exc: AppError) -> None:

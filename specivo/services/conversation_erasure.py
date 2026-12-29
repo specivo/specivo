@@ -93,6 +93,11 @@ def confirm_phrase(request_id: int) -> str:
 
 async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User) -> ErasurePreviewOut:
     """Store the request, and say whom it means and what it would change."""
+    return await _preview(session, await store(session, data, admin))
+
+
+async def store(session: AsyncSession, data: ErasureRequestCreate, admin: User) -> conversations.ErasureRequest:
+    """Store the request as a preview; refused when it names nobody there is, or an account of a user."""
     accounts = await _picked_accounts(session, data.accounts)
     participants = await participants_by_ids(session, set(data.external_participant_ids))
     if len(participants) != len(set(data.external_participant_ids)):
@@ -100,7 +105,8 @@ async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User
     request = await _erasure.open_request(
         session, {a.id for a in accounts}, {p.id for p in participants}, keep_block=data.block, actor=admin
     )
-    return await _preview(session, request)
+    _erasure.refuse_linked(await _erasure.subject_of(session, request))
+    return request
 
 
 async def shown(session: AsyncSession, request_id: int) -> ErasurePreviewOut:

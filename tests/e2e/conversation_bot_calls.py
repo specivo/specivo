@@ -80,4 +80,4 @@ class BotCalls:
         ]
         resp = self.http.post(self._chat(chat_id, "events/"), json={"events": events})
         assert resp.status_code == 200, resp.text
-        assert {row["result"] for row in resp.json()["results"]} == {"created"}, resp.text
+        assert {row["result"] for row in resp.json()["results"]} == {"stored"}, resp.text

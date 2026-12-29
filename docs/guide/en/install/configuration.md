@@ -1744,7 +1744,8 @@ these pages.
 
 **Retention and storage** changes nothing: the settings are in the environment. It warns when next month's
 storage is missing, when a month cannot be deleted, and when the daily check has not run for two days.
-In all three cases look at the Celery worker and `celery-beat` first.
+For the first and the last, look at the Celery worker and `celery-beat`. A month that
+cannot be deleted stays because rows of another month refer to it; the next run tries again.
 
 Clients have pages of their own, for people who are not administrators too: see
 [Clients](../integrations/chat-sources.md#clients).
@@ -1828,8 +1829,8 @@ runs delete the text and the recordings that are past their time.
 
 **Admin → Conversations → Retention and storage** shows the settings, the time of the next run, the months
 and conversations that lose messages, and how many. `GET /api/v1/admin/conversations/retention/` answers
-the same for administrators. Neither changes anything. Check it after you lower a setting and restart the API and the workers: what the run deletes can only be
-restored from a [backup](backup-restore.md).
+the same for administrators. Neither changes anything. Check it after you lower a setting and restart
+the API and the workers: what the run deletes can only be restored from a [backup](backup-restore.md).
 
 A month shown as `blocked` stays, because rows of another month refer to it. Each run that deletes
 something, or fails to, is in the [audit log](audit-log.md#conversations) as

@@ -32,7 +32,7 @@ from specivo.services import account_admin, conversation_partitions
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.browser_session import require_browser_session
-from specivo.services.permission_service import Permission, projects_granting
+from specivo.services.permission_service import Permission, get_user_roles, projects_granting
 from specivo.services.project_service import Principal, ProjectService
 from specivo.services.security_audit_service import MemberAction, SecurityAuditService
 
@@ -75,6 +75,8 @@ class NewKey:
     login: str
     raw_key: str
     projects: list[Project]
+    #: Whether sending messages is all the account may do in the projects.
+    only_sends: bool
 
 
 def _takes_chats() -> ColumnElement[bool]:
@@ -139,8 +141,18 @@ async def sends_to(session: AsyncSession, account: User) -> list[Project]:
     return [project for project in projects if project.id in granted]
 
 
+async def _only_sends(session: AsyncSession, account: User, projects: Collection[Project]) -> bool:
+    """Whether *account* holds nothing but ``ingest_conversations`` in *projects*."""
+    if account.is_admin:
+        return False
+    roles = [role for project in projects for role in await get_user_roles(session, account, project)]
+    return {permission for role in roles for permission in role.permissions} <= {Permission.INGEST_CONVERSATIONS}
+
+
 async def named_projects(session: AsyncSession, keys: Sequence[str]) -> list[Project]:
     """The projects *keys* name, each once; 422 on ``projects`` for an unknown one or one that takes no chats."""
+    if len(keys) > MAX_PROJECTS:
+        raise ValidationError(_("Choose at most %(count)s projects") % {"count": MAX_PROJECTS}, field="projects")
     found: dict[int, Project] = {}
     for key in keys:
         try:
@@ -232,7 +244,9 @@ async def _give_key(
     await account_admin.audit_account_change(
         session, request, admin, "api_key_created", account, key_name=key.name, conversation_source_id=source.id
     )
-    return NewKey(source.id, source.name, account.login, raw_key, projects)
+    return NewKey(
+        source.id, source.name, account.login, raw_key, projects, await _only_sends(session, account, projects)
+    )
 
 
 async def _give_role(

@@ -34,7 +34,10 @@ def _project(api: httpx.Client, name: str = "ACME Harbour") -> str:
 def _pick(page: Page, testid: str, words: str) -> None:
     """Find *words* in the search of a pick list and take it with the keyboard."""
     page.get_by_test_id(f"{testid}-search").press_sequentially(words)
-    expect(page.get_by_role("option").filter(has_text=words).first).to_be_visible()
+    # The list opens with everything; the keys go to what the search leaves.
+    found = page.locator("[role='option']:visible")
+    expect(found).to_have_count(1)
+    expect(found).to_contain_text(words)
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
     expect(page.get_by_test_id(f"{testid}-row").filter(has_text=words)).to_have_count(1)
@@ -104,7 +107,7 @@ def test_a_bot_connects_with_what_the_page_showed_and_a_person_is_erased(
     run_erasures()
     # The page asks by itself: nobody reloads it.
     expect(page.get_by_test_id("erasure-erased")).to_have_text("1", timeout=20_000)
-    expect(page.get_by_test_id("erasure-progress")).to_have_count(0)
+    expect(page.get_by_test_id("erasure-report")).to_have_attribute("data-status", "done")
     assert name not in page.content()
     assert db_value("SELECT count(*) FROM conv.passages WHERE text = $1", WORDS) == 0
     # The refused phrase answers 422, which the browser writes to its console.
@@ -150,7 +153,7 @@ def test_the_new_source_form_is_worked_with_the_keyboard(admin_page: Page, api_c
     page.get_by_test_id("source-projects-remove").first.focus()
     page.keyboard.press("Enter")
     expect(page.get_by_test_id("source-projects-row")).to_have_count(1)
-    assert page.evaluate("document.activeElement !== document.body")
+    expect(page.get_by_test_id("source-projects-search")).to_be_focused()
     # A refused form shows each error and keeps the rest.
     _submit(page, "source-save")
     expect(page.locator("#source-login-error")).to_be_visible()
@@ -202,13 +205,9 @@ def filled(e2e_server: str, _admin_auth: tuple, browser) -> list[str]:
         bot = _new_source(page, e2e_server, key)
         code = api.post(f"/api/v1/projects/{key}/conversations/connect-codes/", json={"access": "project"})
         chat = bot.connect(code.json()["code"], "Harbour rollout with the warehouse and the night crew")
-        number = chat.get("number") or db_value(
-            "SELECT number FROM conv.conversations WHERE title LIKE 'Harbour rollout with the warehouse%'"
-            " ORDER BY id DESC LIMIT 1"
-        )
-        linked = api.patch(
-            f"/api/v1/projects/{key}/conversations/chat/{number}/", json={"client_id": client.json()["id"]}
-        )
+        url = f"/api/v1/projects/{key}/conversations/chat/{chat['number']}/"
+        body = {"client_id": client.json()["id"], "lock_version": api.get(url).json()["lock_version"]}
+        linked = api.patch(url, json=body)
         assert linked.status_code == 200, linked.text
         bot.says({**DANA, "external_user_id": f"9{key}"}, WORDS)
         identity = db_value("SELECT id FROM conv.identities WHERE external_user_id = $1", f"9{key}")

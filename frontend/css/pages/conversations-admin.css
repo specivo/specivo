@@ -1,6 +1,14 @@
 /* Administration → Conversations (pages/admin/conversations_*.html) and the clients pages (pages/clients/).
    Cards, chips, facts and the phone layout of tables are those of the incoming mail pages (sp-im-*). */
 
+/* A heading inside the page: smaller than the page's title and the name of the thing it shows. */
+.sp-conv-h { font-size: 1.0625rem; }
+.sp-im-source-head .sp-conv-name { margin: 0; }
+.sp-conv-facts { margin-bottom: var(--sp-space-2xl); }
+/* A flash that holds a list, or a sentence with a link: read as text, not laid out in columns. */
+.sp-conv-flash { display: block; }
+.sp-conv-flash p { margin: 0; }
+.sp-conv-form .form-error, .sp-conv-form .form-hint { margin-bottom: 0; }
 .sp-conv-tabs { flex-wrap: wrap; gap: 0 var(--sp-space-md); }
 .sp-conv-title { margin-bottom: var(--sp-space-lg); }
 .sp-conv-section { margin-top: var(--sp-space-2xl); }
@@ -22,7 +30,8 @@
 .sp-conv-text { line-height: 1.55; }
 .sp-conv-add { margin-top: var(--sp-space-lg); }
 .sp-conv-filter { margin-bottom: var(--sp-space-lg); }
-.sp-conv-filter-text { flex: 1 1 14rem; max-width: 24rem; }
+.sp-conv-filter-text { width: 20rem; max-width: 100%; }
+.sp-conv-filter-text .filter-input { width: 100%; }
 .sp-conv-filter-check { align-items: center; min-height: 2.25rem; }
 .sp-conv-filter-check input { margin-top: 0; }
 
@@ -59,6 +68,12 @@
 .sp-pick-remove:hover { background: var(--sp-bg-page); color: var(--sp-text-primary); }
 .sp-pick-remove:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
 
+/* On a phone a row's options go under its name, and the remove button stays beside the name. */
+@media (max-width: 560px) {
+  .sp-pick-name { flex-basis: calc(100% - 4rem); }
+  .sp-pick-option { order: 1; }
+  .sp-conv-filter-text { width: 100%; }
+}
 /* On a phone the notes of a conversation take the whole width under it. */
 @media (max-width: 768px) {
   .sp-im-table td.sp-conv-notes { display: block; text-align: left; }

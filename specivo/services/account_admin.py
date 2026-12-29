@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from specivo.core.email_address import email_taken_by
 from specivo.core.exceptions import ConflictError
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 _audit = SecurityAuditService()
+#: The indexes that keep a login and an address to one account.
+_UNIQUE = ("uq_users_login_ci", "uq_users_email_ci")
 
 
 async def audit_account_change(
@@ -38,6 +41,10 @@ async def audit_account_change(
         )
 
 
+def _taken() -> ConflictError:
+    return ConflictError(message=_("A user with this login or email already exists"))
+
+
 async def add_account(session: AsyncSession, account: User, admin: User, request: Request | None = None) -> User:
     """Store the new *account* and audit it; 409 when its login or address is taken."""
     taken = await session.scalar(
@@ -46,9 +53,14 @@ async def add_account(session: AsyncSession, account: User, admin: User, request
         .limit(1)
     )
     if taken is not None:
-        raise ConflictError(message=_("A user with this login or email already exists"))
-    session.add(account)
-    await session.flush()
+        raise _taken()
+    try:
+        async with session.begin_nested():
+            session.add(account)
+    except IntegrityError as exc:  # the same form sent twice: the other one was faster
+        if not any(f'"{name}"' in str(exc.orig) for name in _UNIQUE):
+            raise
+        raise _taken() from None
     await session.refresh(account)
     await audit_account_change(session, request, admin, "user_created", account)
     return account
