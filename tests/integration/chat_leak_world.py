@@ -427,7 +427,9 @@ async def _open_chat(client: AsyncClient, db: AsyncSession, world: World, source
     await db.commit()
     sam = {"external_user_id": "777", "display_name": "Sam Lee"}
     words = f"{OPEN_MARKER} is what the open chat says."
-    await _send(client, world, source, said("o1", words, minute=6, sender=sam), chat_id=OPEN_CHAT)
+    # Hours after the restricted chats: were their requests in "Oldest waits", it would be hours longer, which no
+    # tolerance for the time between two answers hides (leak_harness.alike).
+    await _send(client, world, source, said("o1", words, minute=240, sender=sam), chat_id=OPEN_CHAT)
 
 
 # ---------------------------------------------------------------------------

@@ -54,7 +54,17 @@ from tests.integration.chat_leak_world import (
 )
 from tests.integration.chat_leak_writes import STALE_WRITES, WRITES, ChatWrite, fingerprint, send_kwargs
 from tests.integration.ingest_world import send
-from tests.integration.leak_harness import MISSING_NUMBER, Surface, alike, as_read, check, expand, report, request
+from tests.integration.leak_harness import (
+    MISSING_NUMBER,
+    Surface,
+    alike,
+    as_read,
+    changed,
+    check,
+    expand,
+    report,
+    request,
+)
 from tests.integration.leak_mcp_harness import refresh_rows
 from tests.integration.meeting_world import call
 
@@ -218,6 +228,40 @@ async def test_a_conflict_holds_no_words_of_the_chat(
     assert resp.status_code == 409 and "changed" in resp.text, resp.text
     assert not [m for m in (*chats.forbidden, *CLIENT_MARKERS.values(), *SAID, REDACTED) if m in as_read(resp.text)]
     assert before == await fingerprint(db_session)
+
+
+async def test_the_list_of_answered_requests_without_an_issue_tells_of_no_restricted_chat(
+    client: AsyncClient, db_session: AsyncSession, chats: ChatLeakWorld
+) -> None:
+    """The tab a project has that wants an issue for every request; the world's does not."""
+    project = chats.world.project
+    project.settings = {**(project.settings or {}), "request_requires_issue": True}
+    await db_session.commit()
+    path, params = "/projects/{key}/conversation-requests/", {"tab": "unlinked"}
+    count = r're:data-sp-inbox-count="unlinked">(\d+)<'
+    tab = Surface("unlinked", "web", path, params=params, shows=("title",), count=count, like_without=True)
+    problems = await check(client, chats, tab, READERS, never=(REDACTED,))
+    assert not problems, report(problems)
+
+
+async def test_a_client_with_an_open_and_a_restricted_chat_has_the_figures_of_the_open_one(
+    client: AsyncClient, chats: ChatLeakWorld
+) -> None:
+    """The report as a whole changes with the chats, as it leaves out a client all of whose chats are hidden."""
+    surface = next(s for s in SURFACES if s.id == "reports.client_activity")
+
+    async def row(name: str) -> dict[str, Any]:
+        [reader] = [r for r in READERS if r.name == name]
+        resp = await request(client, chats, reader, surface)
+        assert resp is not None and resp.status_code == 200, name
+        [found] = [item for item in resp.json()["items"] if item["client"]["name"] == "ACME Retail"]
+        return found
+
+    inside = await row("author")
+    outside = {name: await row(name) for name in ("manager", "project_member")}
+    async with changed(chats, chats.removal()):
+        assert {name: await row(name) for name in outside} == outside
+    assert all(inside["client_messages"] > seen["client_messages"] == 1 for seen in outside.values())
 
 
 async def test_a_dialog_that_came_too_late_tells_nothing(client: AsyncClient, chats: ChatLeakWorld) -> None:
