@@ -42,6 +42,12 @@ def test_only_parameters_that_name_an_object_are_kept() -> None:
     assert params == {"thing_id": 12}
 
 
+def test_the_number_of_a_chat_or_meeting_is_kept() -> None:
+    scope = _scope()
+    scope["path_params"] = {"project_key": "ACME", "number": 7, "external_chat_id": "-100200"}
+    assert api_audit.named_params(scope) == {"project_key": "ACME", "number": 7}
+
+
 def test_a_non_numeric_id_parameter_is_not_stored() -> None:
     scope = _scope()
     scope["path_params"] = {"thing_id": "abc-secret", "other_id": "17"}
