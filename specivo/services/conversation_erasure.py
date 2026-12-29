@@ -94,12 +94,25 @@ def confirm_phrase(request_id: int) -> str:
 async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User) -> ErasurePreviewOut:
     """Store the request, and say whom it means and what it would change."""
     accounts = await _picked_accounts(session, data.accounts)
-    participants = await _participants(session, set(data.external_participant_ids))
+    participants = await participants_by_ids(session, set(data.external_participant_ids))
     if len(participants) != len(set(data.external_participant_ids)):
         raise NotFoundError(_("External participant not found"))
     request = await _erasure.open_request(
         session, {a.id for a in accounts}, {p.id for p in participants}, keep_block=data.block, actor=admin
     )
+    return await _preview(session, request)
+
+
+async def shown(session: AsyncSession, request_id: int) -> ErasurePreviewOut:
+    """The preview of a stored request that waits for its confirmation, made again from what is there now."""
+    request = await _erasure.find_request(session, request_id)
+    if request is None or request.status != "preview":
+        raise _not_found()
+    return await _preview(session, request)
+
+
+async def _preview(session: AsyncSession, request: conversations.ErasureRequest) -> ErasurePreviewOut:
+    participants = await participants_by_ids(session, request.subject["external_participants"])
     subject = await _erasure.subject_of(session, request)
     _erasure.refuse_linked(subject)
     found = await _subjects.speakers(session, subject)
@@ -134,7 +147,7 @@ async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User
         passage_count=sum(row.passages for row in rows),
         conversations=rows[:LISTED],
         connected_accounts=[_account_out(account) for account in connected.accounts],
-        connected_participants=await _participants(session, connected.participants),
+        connected_participants=await participants_by_ids(session, connected.participants),
         kept_speakers=connected.kept_speakers,
     )
 
@@ -159,7 +172,8 @@ def _account_out(account: conversations.ChatIdentity) -> ErasureAccountOut:
     )
 
 
-async def _participants(session: AsyncSession, ids: Collection[int]) -> list[ErasureParticipantOut]:
+async def participants_by_ids(session: AsyncSession, ids: Collection[int]) -> list[ErasureParticipantOut]:
+    """The external participants with these ids, each with its project. For administrators: not a read check."""
     if not ids:
         return []
     rows = await session.execute(

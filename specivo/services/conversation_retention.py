@@ -13,11 +13,13 @@ package's (``conversations.api.retention``). Here:
   is written also when the run was stopped part way.
 - :func:`preview`: for administrators, the settings, when the next run is and
   what it would delete if nothing changed until then.
+- :func:`holds`: the conversations on legal hold, for administrators.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -189,3 +191,40 @@ async def preview(session: AsyncSession, now: datetime | None = None) -> Retenti
         message_count=plan.messages,
         request_count=plan.requests,
     )
+
+
+# ---------------------------------------------------------------------------
+# Legal holds
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class HeldConversation:
+    """A conversation on hold in a project whose holds the reader may set."""
+
+    project_key: str
+    kind: str
+    number: int
+
+
+@dataclass(frozen=True, slots=True)
+class Holds:
+    """The holds in force: *named* are the first of them the reader may know, *total* counts all."""
+
+    named: list[HeldConversation]
+    total: int
+
+
+async def holds(session: AsyncSession, admin: User) -> Holds:
+    """The conversations on legal hold, for an administrator: named only where *admin* may manage the project."""
+    held = await conversations.conversations_on_hold(session)
+    ids = {chat.project_id for chat in held}
+    rows = await session.execute(select(Project.id, Project.key).where(id_in(Project.id, ids)))
+    keys = {
+        pid: key
+        for pid, key in rows.tuples()
+        if await conversations.may_write(session, admin, pid, conversations.PERMISSION_LEGAL_HOLD)
+    }
+    named = [HeldConversation(keys[c.project_id], c.kind, c.number) for c in held if c.project_id in keys]
+    named.sort(key=lambda c: (c.project_key, c.kind, c.number))
+    return Holds(named[:LISTED], len(held))

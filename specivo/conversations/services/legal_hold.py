@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import access, ports
@@ -63,3 +64,13 @@ async def shown_to(session: AsyncSession, conversation: Conversation, reader: Us
     if await access.may_write(session, reader, conversation.project_id, PERMISSION):
         return conversation.legal_hold
     return None
+
+
+async def held(session: AsyncSession) -> list[Conversation]:
+    """Every conversation on hold, by project and number. Not a read check: who may know of a hold is the caller's."""
+    rows = await session.scalars(
+        select(Conversation)
+        .where(Conversation.legal_hold)
+        .order_by(Conversation.project_id, Conversation.kind, Conversation.number)
+    )
+    return list(rows)

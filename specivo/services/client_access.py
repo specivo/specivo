@@ -23,19 +23,21 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, NoReturn
 
-from sqlalchemy import exists, select, true
+from sqlalchemy import exists, or_, select, true
 
 from specivo.conversations import api as conversations
 from specivo.conversations.schemas.people import ClientRefOut
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
+from specivo.core.sql_like import containing
 from specivo.models.client import Client, ClientProject
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
 from specivo.models.project import Project
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope
 from specivo.services.permission_service import Permission, check_module_permission, projects_granting
+from specivo.services.project_readers import granting_project_ids
 from specivo.services.project_service import ProjectService
 
 if TYPE_CHECKING:
@@ -78,6 +80,25 @@ async def manageable(session: AsyncSession, actor: User, projects: Iterable[Proj
     if binding is None or not granted:
         return granted
     return granted & await _granted(session, binding.person, projects) if binding.person is not None else set()
+
+
+async def manages_somewhere(session: AsyncSession, user: User) -> bool:
+    """Whether the clients pages are open to *user*: an administrator, or ``manage_clients`` in any project."""
+    return sees_every_client(user) or bool(await granting_project_ids(session, user, Permission.MANAGE_CLIENTS))
+
+
+async def projects_to_pick(
+    session: AsyncSession, actor: User, q: str, offset: int = 0, limit: int = 20
+) -> list[Project]:
+    """The projects *actor* may link a client to whose key or name holds *q*, by name."""
+    pattern = containing(q)
+    matching = or_(Project.key.ilike(pattern, escape="\\"), Project.name.ilike(pattern, escape="\\"))
+    rows = await session.scalars(
+        select(Project).where(Project.deleting_at.is_(None), matching).order_by(Project.name, Project.id)
+    )
+    projects = list(rows)
+    allowed = await manageable(session, actor, projects)
+    return [project for project in projects if project.id in allowed][offset : offset + limit]
 
 
 async def _granted(session: AsyncSession, user: User, projects: list[Project]) -> set[int]:
