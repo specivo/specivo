@@ -30,6 +30,8 @@ from specivo.web.pages.calendar import router as calendar_pages
 from specivo.web.pages.calendar_feeds import router as calendar_feed_pages
 from specivo.web.pages.chat_accounts import router as chat_account_pages
 from specivo.web.pages.connected_accounts import router as connected_account_pages
+from specivo.web.pages.conversation_reports import router as conversation_report_pages
+from specivo.web.pages.conversation_requests import router as conversation_request_pages
 from specivo.web.pages.conversations import router as conversation_pages
 from specivo.web.pages.dashboard import router as dashboard_pages
 from specivo.web.pages.decision_actions import router as decision_action_pages
@@ -58,13 +60,14 @@ from specivo.web.pages.timeline import router as timeline_pages
 from specivo.web.pages.wiki import router as wiki_pages
 from specivo.web.partials.boards import router as board_partials
 from specivo.web.partials.context import router as context_partials
+from specivo.web.partials.conversation_quotes import router as conversation_quote_partials
+from specivo.web.partials.conversation_requests import router as conversation_request_partials
 from specivo.web.partials.conversations import router as conversation_partials
 from specivo.web.partials.dashboard import router as dashboard_partials
 from specivo.web.partials.evidence_trail import router as evidence_trail_partials
 from specivo.web.partials.issues import router as issue_partials
 from specivo.web.partials.links import router as link_partials
 from specivo.web.partials.meeting_proposals import router as meeting_proposal_partials
-from specivo.web.partials.meeting_quotes import router as meeting_quote_partials
 from specivo.web.partials.meetings import router as meeting_partials
 from specivo.web.partials.notifications import router as notification_partials
 from specivo.web.partials.scheduling import router as scheduling_partials
@@ -90,10 +93,13 @@ web_router.include_router(meeting_transcript_pages)
 web_router.include_router(meeting_speech_pages)
 web_router.include_router(meeting_partials)
 web_router.include_router(meeting_proposal_partials)
-web_router.include_router(meeting_quote_partials)
+web_router.include_router(conversation_quote_partials)
 web_router.include_router(meeting_series_pages)
 web_router.include_router(conversation_pages)
 web_router.include_router(conversation_partials)
+web_router.include_router(conversation_request_pages)
+web_router.include_router(conversation_request_partials)
+web_router.include_router(conversation_report_pages)
 # Before the project and admin pages, whose paths could otherwise match first.
 web_router.include_router(ai_spend_report_pages)
 web_router.include_router(ai_issue_usage_pages)

@@ -1,0 +1,68 @@
+{# Report "Client activity": what happened to each client's issues against what was said in its chats
+   (`report`: schemas.conversation_report.ClientActivityReport). #}
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "pages/conversations/_macros.html" import sections with context %}
+{% block title %}{% trans %}Client activity{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+{% macro number(value) %}<td class="sp-aiu-num">{% if value %}{{ value }}{% else %}<span class="sp-text-muted">0</span>{% endif %}</td>{% endmacro %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Chats"), "url": base ~ "/projects/" ~ project.key ~ "/conversations/"},
+  {"label": _("Client activity")}
+]) }}
+<div class="page-header"><div>
+  <h1>{% trans %}Client activity{% endtrans %}</h1>
+  <p class="sp-meeting-lead">{% trans %}Work on each client's issues beside what was said in its chats. It counts only the issues and chats you may open.{% endtrans %}</p>
+</div></div>
+{{ sections("activity") }}
+
+<form method="get" action="{{ report_url | prefixed }}" class="sp-form-row sp-meeting-filters" data-testid="activity-window">
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-activity-days">{% trans %}Period{% endtrans %}</label>
+    <select id="sp-activity-days" name="days" class="filter-select" data-testid="activity-days">
+      {% for days in windows %}<option value="{{ days }}"{% if days == report.days %} selected{% endif %}>{% trans count=days %}Last {{ count }} day{% pluralize %}Last {{ count }} days{% endtrans %}</option>{% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Show{% endtrans %}</button>
+</form>
+
+{% if not report["items"] %}
+<p class="sp-meeting-none" data-testid="activity-empty">{% trans %}Nothing happened with clients in this period.{% endtrans %}</p>
+{% else %}
+<h2 class="sp-visually-hidden" id="activity-clients">{% trans %}Clients{% endtrans %}</h2>
+<div class="sp-table-scroll sp-report-scroll" role="region" aria-labelledby="activity-clients" tabindex="0">
+  <table class="sp-table sp-report-table" aria-labelledby="activity-clients" data-testid="activity-table">
+    <thead>
+      <tr>
+        <th rowspan="2" scope="col" class="sp-report-corner">{% trans %}Client{% endtrans %}</th>
+        <th colspan="3" scope="colgroup">{% trans %}Issues{% endtrans %}</th>
+        <th colspan="3" scope="colgroup">{% trans %}Messages{% endtrans %}</th>
+      </tr>
+      <tr>
+        <th scope="col" class="sp-aiu-num">{% trans %}New{% endtrans %}</th>
+        <th scope="col" class="sp-aiu-num">{% trans %}Status changes{% endtrans %}</th>
+        <th scope="col" class="sp-aiu-num">{% trans %}Comments{% endtrans %}</th>
+        <th scope="col" class="sp-aiu-num">{% trans %}From the client{% endtrans %}</th>
+        <th scope="col" class="sp-aiu-num">{% trans %}From us{% endtrans %}</th>
+        <th scope="col">{% trans %}Last one{% endtrans %}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in report["items"] %}
+      <tr data-testid="activity-row"{% if row.silent %} data-silent{% endif %}>
+        <th scope="row">{{ row.client.name }}
+          {% if row.no_recorded_chat %}<span class="sp-report-note" data-testid="activity-no-chat">{% trans %}No chat with this client is recorded{% endtrans %}</span>
+          {% elif row.silent %}<span class="sp-report-note sp-report-note-silent" data-testid="activity-silent">{% trans %}Its issues changed, but nobody wrote in its chats{% endtrans %}</span>{% endif %}
+        </th>
+        {{ number(row.new_issues) }}{{ number(row.status_changes) }}{{ number(row.comments) }}{{ number(row.client_messages) }}{{ number(row.staff_messages) }}
+        <td>{% if row.last_message_at %}{{ row.last_message_at | localdt(user.timezone) }}{% else %}<span class="sp-text-muted"><span aria-hidden="true">–</span><span class="sp-visually-hidden">{% trans %}None{% endtrans %}</span></span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

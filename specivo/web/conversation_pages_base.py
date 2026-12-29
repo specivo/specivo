@@ -5,8 +5,12 @@ Every answer is ``private, no-store``: chats are private.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
+
+from fastapi import Query
+from pydantic import AfterValidator
 
 from specivo.services import acting_principal
 from specivo.services.permission_service import Permission, check_permission
@@ -22,28 +26,48 @@ if TYPE_CHECKING:
 
 HEADERS = {"Cache-Control": "private, no-store"}
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _words(text: str) -> str:
+    """The database refuses some control characters in a text, and nobody searches for one."""
+    return " ".join(_CONTROL.sub(" ", text).split())
+
+
+#: The words of a search field in the address.
+SearchWords = Annotated[str, Query(max_length=200), AfterValidator(_words)]
+
 
 @dataclass(frozen=True, slots=True)
 class ChatRights:
     """What the pages offer the reader. Every action is checked again where it is done.
 
     ``manage``: ``manage_conversations``. ``redact``: that, signed in in a browser.
-    ``hold``: may set a legal hold. ``issue``: may turn a message into an issue of the project.
+    ``hold``: may set a legal hold. ``add_issues``: may make an issue from a client's request.
+    ``reports``: may read the reports, which count issues.
     """
 
     manage: bool
     redact: bool
     hold: bool
-    issue: bool
+    add_issues: bool
+    reports: bool
+
+    @property
+    def issue(self) -> bool:
+        """May turn any message into an issue of the project: that marks it as a request first."""
+        return self.manage and self.add_issues
 
     @property
     def settings(self) -> bool:
         return self.manage or self.hold
 
 
-async def chat_rights(db: AsyncSession, request: Request, user: User, project: Project) -> ChatRights:
+async def chat_rights(db: AsyncSession, user: User, project: Project) -> ChatRights:
+    """What to offer. A right the reader has not is no refused attempt, so nothing goes to the audit log."""
+
     async def may(permission: Permission) -> bool:
-        return await check_permission(user, project.id, permission, db, request)
+        return await check_permission(user, project.id, permission, db)
 
     manage = await may(Permission.MANAGE_CONVERSATIONS)
     in_browser = acting_principal.in_browser(user.id)
@@ -51,7 +75,8 @@ async def chat_rights(db: AsyncSession, request: Request, user: User, project: P
         manage=manage,
         redact=manage and in_browser,
         hold=in_browser and await may(Permission.MANAGE_PROJECT),
-        issue=manage and await may(Permission.ADD_ISSUES),
+        add_issues=await may(Permission.ADD_ISSUES),
+        reports=await may(Permission.VIEW_ISSUES),
     )
 
 

@@ -53,6 +53,7 @@
       {% endfor %}
     </div>
     {% endif %}
+    <div data-sp-request-slot>{% if m.number in waiting %}{% with view=waiting[m.number] %}{% include "pages/conversations/_request_marker.html" %}{% endwith %}{% endif %}</div>
     {% if ask.q %}<a class="sp-transcript-context" href="{{ r.url | prefixed }}" data-testid="message-context">{% trans %}Show in the chat{% endtrans %}</a>{% endif %}
   </div>
 </li>

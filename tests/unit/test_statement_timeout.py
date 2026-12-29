@@ -46,6 +46,7 @@ def _settings(**values: object) -> DatabaseSettings:
         ("GET", "/api/v1/projects/ACME/ai-usage/report/people/", RequestClass.REPORT),
         ("GET", "/projects/ACME/ai-usage/report/", RequestClass.REPORT),
         ("GET", "/api/v1/projects/ACME/reports/client-activity/", RequestClass.REPORT),
+        ("GET", "/projects/ACME/reports/conversation-requests/", RequestClass.REPORT),
         ("GET", "/admin/ai-spend/entries/", RequestClass.REPORT),
         ("GET", "/admin/audit-log/", RequestClass.REPORT),
         ("GET", "/api/v1/admin/audit-logs/", RequestClass.REPORT),

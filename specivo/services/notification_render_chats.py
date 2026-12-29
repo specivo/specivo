@@ -68,10 +68,14 @@ def _ids(row: Notification, key: str) -> set[int]:
 
 @dataclass(frozen=True, slots=True)
 class Counts:
-    """How many requests a row is about: overdue ones, and others assigned to its reader."""
+    """How many requests a row is about: overdue ones, and others assigned to its reader.
+
+    ``first``: the message the earliest of them begins with; None when there is none.
+    """
 
     overdue: int
     assigned: int
+    first: int | None = None
 
     def __bool__(self) -> bool:
         return bool(self.overdue or self.assigned)
@@ -90,7 +94,8 @@ class Counts:
 def counts_of(row: Notification, held: conversations.chat_reminders.Held) -> Counts:
     overdue = held.reminded & _ids(row, "requests")
     theirs = {i for i in _ids(row, "assigned") if held.assignees.get(i) == row.user_id}
-    return Counts(len(overdue), len(theirs - overdue))
+    firsts = [held.firsts[i] for i in overdue | theirs]
+    return Counts(len(overdue), len(theirs - overdue), min(firsts, default=None))
 
 
 def _chat_view(
@@ -110,13 +115,13 @@ def _chat_view(
     view.accessible = True
     view.project = ProjectView(project.key, project.name)
     ref = conversations.format_ref(chat.kind, project.key, chat.number)
+    counts = counts_of(row, held)
     view.subject = SubjectView(
         ref=ref,
         title=chat.title or ref,
-        url=chat_url(project.key, chat.number),
+        url=chat_url(project.key, chat.number, counts.first),
         type=CHAT_SUBJECT,
     )
-    counts = counts_of(row, held)
     view.title = counts.title()
     if counts.assigned and not counts.overdue:  # why a row was written may be over, and this left of it
         view.reason = NotificationReason.REQUEST_ASSIGNED.value

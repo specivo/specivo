@@ -43,6 +43,19 @@
 </footer>
 {% endmacro %}
 
+{# The chosen person of a search field and a button to clear them (setAssignee in chat-forms.js): goes between the
+   label and the pick_combobox `field_id`, which is described by `field_id`-current. A person the reader may not
+   list has a name but no id. #}
+{% macro chosen_person(field_id, whom, testid, person=none) %}
+<input type="hidden" name="assigned_to_id" value="{{ person.id or '' if person else '' }}">
+<p class="sp-select-chosen"{% if not person %} hidden{% endif %} data-sp-chat-assignee-chosen>
+  <span data-sp-chat-assignee-name data-testid="{{ testid }}-chosen">{{ person.name if person else "" }}</span>
+  <button type="button" class="sp-btn sp-btn-ghost" data-sp-chat-assignee-clear>{% trans %}Clear{% endtrans %}<span class="sp-visually-hidden"> {{ whom }}</span></button>
+</p>
+<span class="sp-visually-hidden" id="{{ field_id }}-current" data-sp-chat-assignee-current data-some="{{ _('Chosen: %(name)s') }}" data-none="{{ _('Nobody chosen') }}">{% if person %}{{ _('Chosen: %(name)s') % {'name': person.name} }}{% else %}{{ _('Nobody chosen') }}{% endif %}</span>
+<span class="sp-visually-hidden" role="status" data-sp-chat-assignee-said></span>
+{% endmacro %}
+
 {# The issues that still hold a copy of hidden or deleted words: `copies` is a QuoteCopiesOut. #}
 {% macro quote_copies(copies) %}
 <div class="sp-import-alert sp-import-alert-warning sp-quote-copies" role="note" data-testid="chat-quote-copies">
@@ -59,4 +72,20 @@
   <p data-testid="chat-quote-copies-hidden">{% trans count=copies.hidden_count %}{{ count }} more issue you cannot see holds a copy; ask someone who can see it to edit it.{% pluralize %}{{ count }} more issues you cannot see hold a copy; ask someone who can see them to edit them.{% endtrans %}</p>
   {% endif %}
 </div>
+{% endmacro %}
+
+{# The pages of a project's conversations beside each other. Imported `with context`: `rights` says whether the
+   reports are for the reader; a page of the reports itself has none. #}
+{% macro section_link(name, label, url, current) %}
+<a href="{{ base }}/projects/{{ project.key }}/{{ url }}/"{% if name == current %} aria-current="page"{% endif %} data-testid="section-{{ name }}">{{ label }}</a>
+{% endmacro %}
+{% macro sections(current) %}
+<nav class="sp-chat-sections" aria-label="{{ _('Conversations') }}" data-testid="chat-sections">
+  {{ section_link("chats", _("Chats"), "conversations", current) }}
+  {{ section_link("requests", _("Client requests"), "conversation-requests", current) }}
+  {% if not rights or rights.reports %}
+  {{ section_link("request-report", _("Request report"), "reports/conversation-requests", current) }}
+  {{ section_link("activity", _("Client activity"), "reports/client-activity", current) }}
+  {% endif %}
+</nav>
 {% endmacro %}

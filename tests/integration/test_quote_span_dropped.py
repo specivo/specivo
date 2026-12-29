@@ -2,7 +2,7 @@
 
 A text edit that changes a linked word drops the link's span (the link then
 covers the whole passage, ``span_dropped_at`` records when). The quotes of the
-linked issue and page (REST, the MCP ``Meetings:`` lines, the Meetings block)
+linked issue and page (REST, the MCP ``Meetings:`` lines, the Conversations block)
 and the link in the transcript's citation panel say so; a quote whose span
 held, or a link without a span, says nothing. Readers who may not open the
 meeting still get nothing at all.
@@ -51,7 +51,7 @@ async def _html(client: AsyncClient, w: World, who: str, url: str) -> str:
 
 
 def _block_url(ref: str) -> str:
-    return f"/partials/issues/{ref}/meeting-quotes/"
+    return f"/partials/issues/{ref}/conversation-quotes/"
 
 
 async def _span(client: AsyncClient, w: World, number: int, target: str, words: str = WORDS) -> None:
@@ -91,7 +91,7 @@ async def test_rest_quotes_carry_span_dropped_at_only_after_an_edit_dropped_the_
     await _span(client, world, number, f"wiki:{world.project.key}/{wiki_page.slug}")
     await _span(client, world, number, issue_key(world, "Kept"), words="for the first release")
     assert (await link(client, world, "author", number, 2, issue_key(world, "Whole"))).status_code == 201
-    wiki_path = f"/api/v1/projects/{world.project.key}/wiki/{wiki_page.slug}/meeting-quotes/"
+    wiki_path = f"/api/v1/projects/{world.project.key}/wiki/{wiki_page.slug}/conversation-quotes/"
 
     before = await _one_quote(client, world, "participant", issue_quotes_path(issue_key(world, "Dropped")))
     assert before["text"] == WORDS and before["span_dropped_at"] is None
@@ -169,7 +169,7 @@ async def test_the_meetings_block_and_the_citation_panel_show_the_note(
     transcript = f"/projects/{world.project.key}/meetings/{number}/transcript/?numbers=2"
 
     block = await _html(client, world, "participant", _block_url(issue_key(world, "Dropped")))
-    assert 'data-testid="meeting-quote"' in block and 'data-testid="quote-span-dropped"' not in block
+    assert 'data-testid="conversation-quote"' in block and 'data-testid="quote-span-dropped"' not in block
     assert 'data-testid="citation-span-dropped"' not in await _html(client, world, "author", transcript)
 
     await _edit(client, world, number, EDITED)
@@ -177,7 +177,7 @@ async def test_the_meetings_block_and_the_citation_panel_show_the_note(
     block = await _html(client, world, "participant", _block_url(issue_key(world, "Dropped")))
     assert 'data-testid="quote-span-dropped"' in block and NOTE in block
     kept = await _html(client, world, "participant", _block_url(issue_key(world, "Kept")))
-    assert 'data-testid="meeting-quote"' in kept and 'data-testid="quote-span-dropped"' not in kept
+    assert 'data-testid="conversation-quote"' in kept and 'data-testid="quote-span-dropped"' not in kept
 
     panel = await _html(client, world, "author", transcript)
     rows = panel.split('data-testid="citation-link"')[1:]

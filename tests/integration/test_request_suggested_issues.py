@@ -19,6 +19,7 @@ from specivo.testing.no_ai import install_guard, remove_ai_configuration
 from tests.integration.conversation_search_world import chunks
 from tests.integration.ingest_world import conversation_of, sent
 from tests.integration.meeting_world import World, add_issue, call, forget_audit_throttle
+from tests.integration.request_page_world import get, inbox_url
 from tests.integration.request_world import build_request_world, client_says, link_to, listed, with_staff
 from tests.integration.suggestion_world import join_chat
 from tests.integration.vector_index_helpers import index_name, private_index_scans
@@ -153,6 +154,23 @@ async def test_the_nearest_a_reader_may_see(
     # The issue it is linked to is no suggestion any more.
     assert (await link_to(client, db_session, world, source, 1, near.display_key)).status_code == 201
     assert [i["ref"] for i in (await _suggested(client, world, "participant", request))["items"]] == [far.display_key]
+
+
+async def test_the_link_dialog_offers_them(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict, model: EmbeddingModel
+) -> None:
+    [request] = await listed(client, world)
+    dialog = inbox_url(world, f"{request['id']}/dialog/link/")
+    assert "request-suggested" not in (await get(client, world, "author", dialog)).text  # nothing is indexed yet
+    await _embed_request(db_session, source, model)
+    near = await _embed_issue(db_session, await add_issue(db_session, world, "gate <b>4</b>"), model, 1, 0.5)
+    private = await add_issue(db_session, world, "secret gate", private_by="participant")
+    await _embed_issue(db_session, private, model, 1, 0)
+    page = (await get(client, world, "author", dialog)).text
+    assert page.count('data-testid="request-suggested-issue"') == 1 and f'value="{near.display_key}"' in page
+    # Enter in the field for another issue presses the first submit button: that must stay "Link".
+    assert page.count('type="submit"') == 1 and f'type="button" name="suggested" value="{near.display_key}"' in page
+    assert "gate &lt;b&gt;4" in page and "secret" not in page and private.display_key not in page
 
 
 async def test_the_place_of_a_hidden_issue_is_not_felt(

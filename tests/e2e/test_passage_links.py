@@ -1,4 +1,4 @@
-"""E2E: selecting passages on the meeting page, the toolbar's actions, the markers, and the Meetings block.
+"""E2E: selecting passages on the meeting page, the toolbar's actions, the markers, and the Conversations block.
 
 A held meeting with 20 passages five seconds apart and a 90-second silent
 recording (no media offset). Passage 12 starts at 0:55. Passage 15 holds
@@ -92,7 +92,7 @@ def _link_from_dialog(page: Page, target: str) -> None:
 
 def _issue_block(page: Page, ref: str):
     page.goto(f"/issue/{ref}/")
-    block = page.get_by_test_id("meeting-quotes-block")
+    block = page.get_by_test_id("conversation-quotes-block")
     expect(block).to_be_visible()
     return block
 
@@ -126,7 +126,7 @@ def test_link_a_passage_then_play_it_from_the_issue(
     ], stored
 
     block = _issue_block(admin_page, issue["key"])
-    quote = block.get_by_test_id("meeting-quote")
+    quote = block.get_by_test_id("conversation-quote")
     expect(quote).to_have_count(1)
     expect(quote.get_by_test_id("quote-speaker")).to_have_text("Nok Sriwan")
     expect(quote.get_by_test_id("quote-text")).to_have_text("Point 12 of the export review.")

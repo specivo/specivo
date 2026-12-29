@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+from playwright.sync_api import Page
 
 from tests.e2e.e2e_helpers import db_value
 
@@ -116,6 +117,15 @@ class ChatBot:
             "text": text,
             **fields,
         }
+
+    def links(self, page: Page, account: str) -> None:
+        """The person signed in on *page* links their account of the chat app, so what it writes is staff's."""
+        ask = """async () => {
+            const made = await window.spFetch('/api/v1/users/me/chat-accounts/', {method: 'POST'});
+            return (await made.json()).code;
+        }"""
+        body = {"external_user_id": account, "link_code": page.evaluate(ask)}
+        _ok(self.http.post(f"/api/v1/conversation-sources/{self.source['id']}/links/", json=body))
 
     def brings(self, api: httpx.Client, key: str, *texts: str, minute: int = 140) -> None:
         """Somebody imports an export file with messages of Dana that the bot never sent."""

@@ -56,7 +56,7 @@
 /* ============================================================
    FILTER TABS & BAR
    ============================================================ */
-.filter-tabs { display: flex; gap: 2px; margin-bottom: var(--sp-space-xl); background: var(--sp-bg-input); border-radius: var(--sp-border-radius); padding: 2px; width: fit-content; }
+.filter-tabs { display: flex; flex-wrap: wrap; max-width: 100%; gap: 2px; margin-bottom: var(--sp-space-xl); background: var(--sp-bg-input); border-radius: var(--sp-border-radius); padding: 2px; width: fit-content; }
 /* The transparent border keeps the size; forced colours paint it (state is not fill only). */
 .filter-tab { padding: 5px 13px; border-radius: 4px; font-size: var(--sp-font-size-sm); cursor: pointer; transition: all 0.15s; color: var(--sp-text-secondary); font-weight: 500; text-decoration: none; border: 1px solid transparent; background: none; font-family: var(--sp-font-body); }
 .filter-tab:hover { color: var(--sp-text-primary); text-decoration: none; }

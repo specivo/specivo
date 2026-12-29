@@ -348,11 +348,12 @@ function readData(el) {
     } catch (_e) {
         return null;
     }
-    if (!data || !data.currency) return null;
+    if (!data) return null;
     if (data.kind) {
         const shape = shapes.get(data.kind);
         return shape && shape.valid(data) ? data : null;
     }
+    if (!data.currency) return null;
     if (!Array.isArray(data.points) || !data.points.length) return null;
     return data;
 }

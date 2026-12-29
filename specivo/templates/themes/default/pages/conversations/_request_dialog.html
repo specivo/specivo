@@ -1,0 +1,64 @@
+{# The dialog of one action (`kind`) on a client request (`view`), read when its button is pressed.
+   request-actions.js sends the form to the REST route in data-url and shows what is wrong in it. #}
+{% from "components/filter_combobox.html" import issue_combobox, pick_combobox %}
+{% from "pages/conversations/_macros.html" import dialog_head, dialog_foot, chosen_person %}
+{% set r = view.request %}
+{% set api = base ~ "/api/v1/projects/" ~ view.project_key ~ "/" %}
+{% set request_api = api ~ "conversation-requests/" ~ r.id ~ "/" %}
+{% set titles = {"issue": _("Create an issue from the request"), "link": _("Link the request to an issue"), "assign": _("Assign the request"), "dismiss": _("No reply needed")} %}
+{% set submits = {"issue": _("Create issue"), "link": _("Link"), "assign": _("Save"), "dismiss": _("Mark as no reply needed")} %}
+{% set urls = {"issue": request_api ~ "issue/", "link": api ~ "conversations/chat/" ~ r.conversation.number ~ "/passages/" ~ r.first_number ~ "/links/", "assign": request_api, "dismiss": request_api ~ "dismiss/"} %}
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-request-dialog" aria-labelledby="sp-request-dialog-title" data-sp-request-dialog="{{ kind }}"
+        data-url="{{ urls[kind] | prefixed }}" data-version="{{ r.lock_version }}" data-message="{{ r.first_number }}" data-testid="request-dialog">
+  <form class="sp-import-form" novalidate>
+    {{ dialog_head("sp-request-dialog", titles[kind]) }}
+    <div class="sp-import-body">
+      <div class="sp-select-source">
+        <p class="form-label" id="sp-request-quoted">{% if r.requester %}{% trans who=r.requester %}Request of %(who)s{% endtrans %}{% else %}{% trans %}Request{% endtrans %}{% endif %} <span class="sp-select-parts">#{{ r.first_number }}</span></p>
+        <blockquote class="sp-select-quote" aria-labelledby="sp-request-quoted" data-testid="request-quote">
+          {%- for m in messages %}<p{% if loop.first %} data-sp-request-words{% endif %}>{{ m.text }}{% if m.imported %} <span class="sp-request-file">{{ _('From an imported file') }}</span>{% endif %}</p>{% endfor -%}
+        </blockquote>
+        {% if more_messages %}<p class="form-hint">{% trans count=more_messages %}and {{ count }} more message{% pluralize %}and {{ count }} more messages{% endtrans %}</p>{% endif %}
+      </div>
+
+      {% if kind == "issue" %}
+      <p class="form-hint">{% trans %}The issue answers the request: it leaves the open ones.{% endtrans %}</p>
+      {% with field_id="sp-request-issue", testid="request-issue" %}{% include "pages/conversations/_issue_fields.html" %}{% endwith %}
+
+      {% elif kind == "link" %}
+      {% if suggested.items %}
+      <div class="form-group" role="group" aria-labelledby="sp-request-suggested" data-testid="request-suggested">
+        <p class="form-label" id="sp-request-suggested">{% trans %}Suggested issues{% endtrans %}</p>
+        <p class="form-hint">{% trans %}The nearest ones by meaning. Pick one to link it.{% endtrans %}{% if suggested.imported %} {% trans %}The request comes from an imported file.{% endtrans %}{% endif %}</p>
+        <ul class="sp-request-suggested">
+          {% for issue in suggested.items %}
+          <li><button type="button" name="suggested" value="{{ issue.ref }}" class="sp-btn sp-btn-ghost" data-testid="request-suggested-issue"><span class="sp-request-ref">{{ issue.ref }}</span> {{ issue.title }}</button></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+      <div class="form-group">
+        <label class="form-label" for="sp-request-target">{% if suggested.items %}{% trans %}Another issue{% endtrans %}{% else %}{% trans %}Issue{% endtrans %}{% endif %}</label>
+        {{ issue_combobox("target", "sp-request-target", _("Issues"), _("ACME-12 or words of its subject"), base ~ "/api/v1/issues/autocomplete/", testid="request-target", maxlength=50, input_class="form-input", required=true, min_chars=2, hint_id="sp-request-target-hint") }}
+        <p class="form-hint" id="sp-request-target-hint">{% trans %}The issue then shows the message to those who may open the chat, and the request leaves the open ones.{% endtrans %}</p>
+      </div>
+
+      {% elif kind == "assign" %}
+      <div class="form-group" data-sp-chat-assignee>
+        <label class="form-label" for="sp-request-person">{% trans %}Who takes care of it{% endtrans %}</label>
+        {{ chosen_person("sp-request-person", _("the person"), "request-person", r.assignee) }}
+        {{ pick_combobox("sp-request-person", _("People"), _("Search people"), base ~ view.base ~ "assignees/", "choice", "sp-chat-assignee-pick", testid="request-person", described_by="sp-request-person-current sp-request-person-hint") }}
+        <p class="form-hint" id="sp-request-person-hint">{% trans %}Only people who may open the chat are listed. Reminders go to this person; with nobody chosen, to the members of the chat.{% endtrans %}</p>
+      </div>
+
+      {% else %}
+      <div class="form-group">
+        <label class="form-label" for="sp-request-reason">{% trans %}Reason (optional){% endtrans %}</label>
+        <input type="text" id="sp-request-reason" name="reason" class="form-input" maxlength="{{ reason_max }}" aria-describedby="sp-request-reason-hint" data-testid="request-reason">
+        <p class="form-hint" id="sp-request-reason-hint">{% trans %}Everybody who may open the chat can read it. Nothing is sent to the client, and the request can be reopened.{% endtrans %}</p>
+      </div>
+      {% endif %}
+    </div>
+    {{ dialog_foot("sp-request-dialog", submits[kind]) }}
+  </form>
+</dialog>

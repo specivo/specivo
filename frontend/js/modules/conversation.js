@@ -14,7 +14,7 @@
 
    Saying who a person is (_person.html, htmx) relabels their messages: the answer's sp:chat-speaker event. */
 
-import { apiErrorMessage } from '../lib/api-error';
+import { errorText, fillIn, initAssignee, initSubject, offerSubject, reachQuote, send, setAssignee, showError } from '../lib/chat-forms';
 import { announce, writeClipboard } from '../lib/clipboard';
 import { codeLength, codePointsBefore, subjectFrom } from './transcript-select-rules';
 
@@ -29,12 +29,14 @@ const state = {
     menuButton: null,
     i18n: {},
     busy: false,
-    /** Request ids by message: an issue that failed is tried again on the same request. */
-    requests: new Map(),
 };
 
 function t(key, values = {}) {
-    return String(state.i18n[key] || '').replace(/%\((\w+)\)s/g, (_m, name) => String(values[name] ?? ''));
+    return fillIn(state.i18n[key], values);
+}
+
+function errorOf(result) {
+    return errorText(result, state.i18n);
 }
 
 function say(message, error = false) {
@@ -204,30 +206,6 @@ function onMenuKey(event) {
     items[(steps[event.key] + items.length) % items.length].focus();
 }
 
-// ---------------------------------------------------------------------------
-// Requests
-// ---------------------------------------------------------------------------
-
-async function send(method, url, body) {
-    const options = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
-    if (body !== undefined) {
-        options.headers['Content-Type'] = 'application/json';
-        options.body = JSON.stringify(body);
-    }
-    try {
-        const response = await window.spFetch(url, options);
-        const json = (response.headers.get('content-type') || '').includes('json');
-        return { ok: response.ok, status: response.status, data: json ? await response.json() : null };
-    } catch (_e) {
-        return { ok: false, status: 0, data: null };
-    }
-}
-
-function errorOf(result) {
-    if (result.status === 401) return t('signedOut');
-    return result.data ? apiErrorMessage(result.data, t('failed')) : t('failed');
-}
-
 function api(path) {
     return state.box.getAttribute('data-api') + path;
 }
@@ -287,36 +265,6 @@ async function showCopies(copies) {
 // Actions and their dialogs
 // ---------------------------------------------------------------------------
 
-/** Add the element *id* to what describes *field*, or take it away. */
-function describe(field, id, add) {
-    const ids = (field.getAttribute('aria-describedby') || '').split(' ').filter((one) => one && one !== id);
-    if (add) ids.push(id);
-    if (ids.length) field.setAttribute('aria-describedby', ids.join(' '));
-    else field.removeAttribute('aria-describedby');
-}
-
-function showError(dialog, message, field = null) {
-    const out = dialog.querySelector('[data-sp-chat-error]');
-    dialog.querySelectorAll('[aria-invalid="true"]').forEach((el) => {
-        el.removeAttribute('aria-invalid');
-        describe(el, out.id, false);
-    });
-    out.textContent = message || '';
-    out.hidden = !message;
-    if (!field) return;
-    field.setAttribute('aria-invalid', 'true');
-    describe(field, out.id, true);
-    field.focus();
-}
-
-function setAssignee(dialog, user) {
-    const box = dialog.querySelector('[data-sp-chat-assignee]');
-    if (!box) return;
-    box.querySelector('input[name="assigned_to_id"]').value = user ? user.value : '';
-    box.querySelector('[data-sp-chat-assignee-name]').textContent = user ? user.label : '';
-    box.querySelector('[data-sp-chat-assignee-chosen]').hidden = !user;
-}
-
 function openDialog(kind, item, opener) {
     const dialog = state.box.querySelector(`[data-sp-chat-dialog="${kind}"]`);
     const words = textOf(item);
@@ -328,22 +276,20 @@ function openDialog(kind, item, opener) {
     dialog.querySelector('[data-sp-chat-quote-file]').hidden = !item.hasAttribute('data-from-file');
     if (kind === 'redact') dialog.querySelector('textarea').value = words;
     if (kind === 'issue') {
-        const copying = dialog.querySelector('[name="copy_quote"]');
-        dialog.querySelector('[name="subject"]').value = copying.disabled ? '' : subjectFrom(words);
+        offerSubject(dialog, subjectFrom(words));
         setAssignee(dialog, null);
     }
     showError(dialog, '');
     dialog.showModal();
+    reachQuote(dialog);
     dialog.spOpener = opener;
     const first = dialog.querySelector('form input:not([type="hidden"]), form select, form textarea');
     if (first) first.focus();
 }
 
-/** The request of message *number*: the open one it has, or a new one. */
+/** The request of message *number*: the open one it has, so also after an issue that failed, or a new one. */
 async function requestOf(number) {
-    if (state.requests.has(number)) return { ok: true, id: state.requests.get(number) };
     const result = await send('POST', api(`passages/${number}/request/`));
-    if (result.ok) state.requests.set(number, result.data.id);
     return { ...result, id: result.ok ? result.data.id : 0 };
 }
 
@@ -370,7 +316,6 @@ const SUBMIT = {
         if (assignee) body.assigned_to_id = Number(assignee);
         const result = await send('POST', `${state.box.getAttribute('data-requests')}${request.id}/issue/`, body);
         if (!result.ok) return { error: errorOf(result) };
-        state.requests.delete(number);
         return { said: t('issueCreated', { ref: result.data.issue_ref }) };
     },
     async redact(form, number) {
@@ -405,6 +350,7 @@ async function submitDialog(dialog) {
         dialog.spOpener = null; // its message is drawn anew and takes the focus
         dialog.close();
         await redraw(dialog.spMessage);
+        document.dispatchEvent(new CustomEvent('sp:request-changed', { detail: {} }));
         await showCopies(done.copies);
         say(done.said);
     } finally {
@@ -422,6 +368,7 @@ async function act(kind, item) {
         say(t(copied ? 'copied' : 'copyFailed'), !copied);
     } else if (kind === 'request') {
         const result = await requestOf(numberOf(item));
+        if (result.ok) document.dispatchEvent(new CustomEvent('sp:request-changed', { detail: {} }));
         say(result.ok ? t('marked') : errorOf(result), !result.ok);
     } else {
         openDialog(kind, item, button);
@@ -442,18 +389,21 @@ function initMenu() {
     state.menu.addEventListener('keydown', onMenuKey);
 }
 
+/** A request was linked to an issue by its mark, not by the menu: its message shows that. */
+function initLinkedRequests() {
+    document.addEventListener('sp:request-changed', (event) => {
+        if (event.detail.message) redraw(event.detail.message);
+    });
+}
+
 function initDialogs() {
     state.box.querySelectorAll('[data-sp-chat-dialog]').forEach((dialog) => {
         dialog.querySelector('form').addEventListener('submit', (event) => {
             event.preventDefault();
             submitDialog(dialog);
         });
-        dialog.addEventListener('sp-chat-assignee-pick', (event) => setAssignee(dialog, event.detail));
-        const clear = dialog.querySelector('[data-sp-chat-assignee-clear]');
-        if (clear) clear.addEventListener('click', () => {
-            setAssignee(dialog, null);
-            document.getElementById('sp-chat-issue-assignee').focus();
-        });
+        initAssignee(dialog);
+        initSubject(dialog);
     });
     const text = document.getElementById('sp-chat-redact-text');
     if (!text) return;
@@ -574,4 +524,5 @@ export function initConversation() {
     initHash();
     initMenu();
     initDialogs();
+    initLinkedRequests();
 }

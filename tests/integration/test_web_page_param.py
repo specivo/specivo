@@ -48,6 +48,8 @@ SUGGESTION_ENDPOINTS = frozenset(
         "/projects/{project_key}/conversations/chat/{number}/people/choices/",
         "/projects/{project_key}/conversations/chat/{number}/members/choices/",
         "/projects/{project_key}/conversations/clients/",
+        "/projects/{project_key}/conversation-requests/chats/",
+        "/projects/{project_key}/conversation-requests/{request_id}/assignees/",
         "/projects/{project_key}/meeting-series/topics/",
         "/projects/{project_key}/meeting-form/versions/",
         "/projects/{project_key}/meeting-form/sprints/",

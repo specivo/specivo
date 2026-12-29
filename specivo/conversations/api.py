@@ -124,6 +124,7 @@ from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
 from specivo.conversations.models.history_import import HistoryImport
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import ERASED_PERSON, ERASED_PLACEHOLDER, REDACTED_PLACEHOLDER
+from specivo.conversations.models.request import REASON_MAX as REQUEST_REASON_MAX
 from specivo.conversations.models.request import Request as ChatRequest
 from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.conversations.models.source import MODE_BACKFILL
@@ -630,6 +631,7 @@ __all__ = [
     "transcript_has_links",
     "user_speaker_counts",
     "EXCERPT_MAX_PARTS",
+    "REQUEST_REASON_MAX",
     "EXCERPT_TITLE_MAX",
     "EXCERPTS_GONE_BY_DELETE",
     "EXCERPTS_GONE_BY_REPLACE",

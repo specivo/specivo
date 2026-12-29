@@ -57,6 +57,10 @@ class RequestConversationOut(BaseModel):
     title: str | None
     client: ClientRefOut | None
 
+    @property
+    def project_key(self) -> str:
+        return self.ref.partition(":")[2].rpartition("/")[0]
+
 
 class RequestOut(BaseModel):
     """A request. It holds no words of the chat: the messages are read there, by their numbers."""
@@ -74,6 +78,9 @@ class RequestOut(BaseModel):
     opened_at: datetime = Field(description="When its first message was sent")
     waiting_since: datetime = Field(description="From when the gap counts; later than opened_at once reopened")
     due_at: datetime = Field(description="Open: the answer is due. Answered: the issue is, where the project wants one")
+    waited_hours: float | None = Field(
+        description="Working hours of the project since waiting_since; null once it needs nothing any more"
+    )
     overdue: bool
     answered_number: int | None = Field(description="The answer; null when a reaction was one")
     answered_at: datetime | None

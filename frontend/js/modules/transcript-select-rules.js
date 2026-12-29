@@ -141,7 +141,8 @@ export function partsLabel(parts) {
  */
 export function subjectFrom(text, limit = 80) {
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
-    const sentence = (/^(.+?[.!?])(\s|$)/.exec(clean) || [null, clean])[1];
+    // The first sentence, and the next while it is as short as a greeting.
+    const sentence = (/^(.{20,}?[.!?])(\s|$)/.exec(clean) || [null, clean])[1];
     const chars = Array.from(sentence);
     if (chars.length <= limit) return sentence;
     const cut = chars.slice(0, limit).join('');

@@ -70,6 +70,8 @@ class Held:
     reminded: frozenset[int]
     #: The assignee of each that still needs something.
     assignees: dict[int, int]
+    #: The first message of each that is there, by its number in the chat.
+    firsts: dict[int, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,20 +138,27 @@ def _with_person(accounts: Collection[int], persons: dict[int, int], among: Coll
 async def held(session: AsyncSession, request_ids: Collection[int]) -> Held:
     """What still holds of what people were told about *request_ids*."""
     if not request_ids:
-        return Held(frozenset(), {})
+        return Held(frozenset(), {}, {})
     rows = await session.execute(
-        select(Request.id, Request.assignee_id, Request.status, Request.remind_at, Request.reminder_level).where(
-            Request.id.in_(sorted(request_ids))
-        )
+        select(
+            Request.id,
+            Request.assignee_id,
+            Request.status,
+            Request.remind_at,
+            Request.reminder_level,
+            Request.first_number,
+        ).where(Request.id.in_(sorted(request_ids)))
     )
     reminded: set[int] = set()
     assignees: dict[int, int] = {}
-    for request_id, assignee_id, status, remind_at, level in rows.tuples():
+    firsts: dict[int, int] = {}
+    for request_id, assignee_id, status, remind_at, level, first in rows.tuples():
+        firsts[request_id] = first
         if level > NOT_REMINDED:
             reminded.add(request_id)
         if assignee_id is not None and request_bursts.still_needs(status, remind_at, level):
             assignees[request_id] = assignee_id
-    return Held(frozenset(reminded), assignees)
+    return Held(frozenset(reminded), assignees, firsts)
 
 
 # ---------------------------------------------------------------------------

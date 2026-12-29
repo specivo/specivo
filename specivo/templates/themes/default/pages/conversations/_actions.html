@@ -2,7 +2,7 @@
    dialogs. Only the actions the reader may do are here; the REST routes check each again. An action about a client
    request belongs next to "Mark as a request". #}
 {% from "components/filter_combobox.html" import issue_combobox, pick_combobox %}
-{% from "pages/conversations/_macros.html" import dialog_head, dialog_foot %}
+{% from "pages/conversations/_macros.html" import dialog_head, dialog_foot, chosen_person %}
 {% macro quoted(id) %}
 <div class="sp-select-source">
   <p class="form-label" id="{{ id }}-quoted">{% trans %}Message{% endtrans %} <span class="sp-select-parts" data-sp-chat-number></span></p>
@@ -33,8 +33,8 @@
       {{ quoted("sp-chat-link") }}
       <div class="form-group">
         <label class="form-label" for="sp-chat-link-target">{% trans %}Issue or page{% endtrans %}</label>
-        {{ issue_combobox("target", "sp-chat-link-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="link-target", maxlength=300, input_class="form-input", required=true, min_chars=2) }}
-        <p class="form-hint">{% trans %}Type an issue key or a few words of its subject; a page as wiki:KEY/page-name.{% endtrans %}</p>
+        {{ issue_combobox("target", "sp-chat-link-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="link-target", maxlength=300, input_class="form-input", required=true, min_chars=2, hint_id="sp-chat-link-target-hint") }}
+        <p class="form-hint" id="sp-chat-link-target-hint">{% trans %}Type an issue key or a few words of its subject; a page as wiki:KEY/page-name.{% endtrans %}</p>
       </div>
     </div>
     {{ dialog_foot("sp-chat-link", _("Link")) }}
@@ -48,34 +48,7 @@
     <div class="sp-import-body">
       {{ quoted("sp-chat-issue") }}
       <p class="form-hint">{% trans %}The message is marked as a request, and the issue answers it.{% endtrans %}</p>
-      <div class="form-group">
-        <label class="form-label" for="sp-chat-issue-tracker">{% trans %}Tracker{% endtrans %}</label>
-        <select id="sp-chat-issue-tracker" name="tracker_id" class="form-input" data-testid="issue-tracker">
-          {% for t in trackers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="form-group">
-        <label class="form-label" for="sp-chat-issue-subject">{% trans %}Subject{% endtrans %}</label>
-        <input type="text" id="sp-chat-issue-subject" name="subject" class="form-input" maxlength="255" required data-testid="issue-subject">
-      </div>
-      <div class="form-group" data-sp-chat-assignee>
-        <label class="form-label" for="sp-chat-issue-assignee">{% trans %}Assignee (optional){% endtrans %}</label>
-        <input type="hidden" name="assigned_to_id" value="">
-        <p class="sp-select-chosen" hidden data-sp-chat-assignee-chosen>
-          <span data-sp-chat-assignee-name data-testid="issue-assignee-chosen"></span>
-          <button type="button" class="sp-btn sp-btn-ghost" data-sp-chat-assignee-clear>{% trans %}Clear{% endtrans %}<span class="sp-visually-hidden"> {% trans %}the assignee{% endtrans %}</span></button>
-        </p>
-        {{ pick_combobox("sp-chat-issue-assignee", _("Members"), _("Search members"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", "sp-chat-assignee-pick", testid="issue-assignee") }}
-      </div>
-      <div class="form-group">
-        <label class="sp-select-check"><input type="checkbox" name="copy_quote" value="1"{% if copy_default %} checked{% endif %}{% if copy_forbidden %} disabled{% endif %} aria-describedby="sp-chat-issue-copy" data-testid="issue-copy-quote"> {% trans %}Copy the message into the issue{% endtrans %}</label>
-        <p class="form-hint{% if not copy_default %} sp-select-warning{% endif %}" id="sp-chat-issue-copy">
-          {%- if copy_forbidden %}{% trans %}Text in this chat was hidden, so its words are not copied into issues. The issue links to the message.{% endtrans %}
-          {%- elif copy_default %}{% trans %}The issue links to the message either way; only people who may open the chat see it there.{% endtrans %}
-          {%- elif project.is_public %}{% trans %}This project is public. Everyone who can see the new issue would read the copied words.{% endtrans %}
-          {%- else %}{% trans %}This chat is open to its members only. Everyone who can see the new issue would read the copied words.{% endtrans %}{% endif -%}
-        </p>
-      </div>
+      {% with field_id="sp-chat-issue", testid="issue" %}{% include "pages/conversations/_issue_fields.html" %}{% endwith %}
     </div>
     {{ dialog_foot("sp-chat-issue", _("Create issue")) }}
   </form>

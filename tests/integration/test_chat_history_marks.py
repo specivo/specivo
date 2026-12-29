@@ -32,6 +32,8 @@ from tests.integration.feed_helpers import fresh, make_feed
 from tests.integration.history_world import bot_sends, chat_of, connected, imported, passages, said, texts
 from tests.integration.ingest_world import START, message, prepare
 from tests.integration.meeting_world import World, add_issue, call, forget_audit_throttle
+from tests.integration.request_page_world import get as page_of
+from tests.integration.request_page_world import inbox, inbox_url
 from tests.integration.request_world import act, build_request_world, client_says, listed, spans, staff_says
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
@@ -385,3 +387,14 @@ async def test_a_request_of_an_invention_keeps_its_mark_when_the_chat_uses_the_i
     read = await _list(db_session, world.user("author"), RequestArgs(project_key=world.project.key))
     assert read.count("(from a file)") == 1
     assert await confirmed() == {1: False, second: True}
+
+
+async def test_the_pages_of_requests_say_what_only_a_file_says(client: AsyncClient, world: World, source: dict) -> None:
+    await imported(client, world, source, said(1, WORDS))
+    base = f"/api/v1/projects/{world.project.key}/conversations/chat/1/passages/1/request/"
+    asked = await call(client, world, "author", "POST", base)
+    assert asked.status_code in (200, 201), asked.text
+    html = await inbox(client, world, "author")
+    assert WORDS in html and 'data-testid="request-from-file"' in html
+    dialog = await page_of(client, world, "author", inbox_url(world, f"{asked.json()['id']}/dialog/link/"))
+    assert dialog.status_code == 200 and WORDS in dialog.text and NOTE in dialog.text

@@ -1,0 +1,113 @@
+{# The inbox of client requests: a project's (`project`), or the reader's own over every project.
+   request-inbox.js reads this page again when a request changes: it puts changed rows of the list in place, the
+   numbers on the tabs, and what stands under the list (data-sp-inbox-*). #}
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs, pagination %}
+{% from "components/filter_combobox.html" import filter_combobox %}
+{% from "pages/conversations/_macros.html" import sections with context %}
+{% from "pages/conversations/_request_macros.html" import request_when, request_age, request_badge, request_outcome, request_actions, request_attrs, request_i18n with context %}
+{% set mine = not project %}
+{% set heading = _("My client requests") if mine else _("Client requests") %}
+{% set tab_labels = {"open": _("Open"), "overdue": _("Overdue"), "unlinked": _("Answered without issue"), "resolved": _("Resolved")} %}
+
+{% block title %}{{ heading }}{% if project %} - {{ project.name }}{% endif %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% if mine %}
+{{ breadcrumbs([{"label": _("Home"), "url": base ~ "/"}, {"label": heading}]) }}
+{% else %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Chats"), "url": base ~ "/projects/" ~ project.key ~ "/conversations/"},
+  {"label": heading}
+]) }}
+{% endif %}
+
+<div class="page-header">
+  <div>
+    <h1>{{ heading }}</h1>
+    <p class="sp-meeting-lead">{% if mine %}{% trans %}Requests of clients assigned to you, in every project.{% endtrans %}{% else %}{% trans %}Messages of clients that wait for a reply.{% endtrans %}{% endif %}</p>
+  </div>
+  {% if not mine %}<div class="page-header-actions"><a class="sp-btn sp-btn-ghost" href="{{ base }}/my/conversation-requests/" data-testid="requests-mine">{% trans %}Assigned to me{% endtrans %}</a></div>{% endif %}
+</div>
+{% if not mine %}{{ sections("requests") }}{% endif %}
+
+<div data-sp-request-inbox data-sp-requests data-i18n='{{ request_i18n() }}'>
+  <nav class="sp-meeting-tabs" aria-label="{{ _('Requests by state') }}" data-testid="request-tabs">
+    {% for tab in tabs %}
+    <a class="sp-meeting-tab{% if ask.tab == tab.name %} sp-meeting-tab-current{% endif %}" href="{{ inbox_url | prefixed }}{% if tab.query %}?{{ tab.query }}{% endif %}"{% if ask.tab == tab.name %} aria-current="page"{% endif %} data-testid="request-tab-{{ tab.name }}">{{ tab_labels[tab.name] }} <span class="sp-meeting-count" data-sp-inbox-count="{{ tab.name }}">{{ tab.count }}</span></a>
+    {% endfor %}
+  </nav>
+
+  {% if not mine and not none_at_all %}
+  <form method="get" action="{{ inbox_url | prefixed }}" class="sp-form-row sp-meeting-filters" data-testid="request-filters">
+    {% if ask.tab != "open" %}<input type="hidden" name="tab" value="{{ ask.tab }}">{% endif %}
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-request-client">{% trans %}Client{% endtrans %}</label>
+      {{ filter_combobox("client", _("Client"), _("Any client"), base ~ "/projects/" ~ project.key ~ "/conversations/clients/", "choice", chip=chips.client, input_id="sp-request-client") }}
+    </div>
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-request-assignee">{% trans %}Assignee{% endtrans %}</label>
+      {{ filter_combobox("assignee", _("Assignee"), _("Anyone"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", chip=chips.assignee, input_id="sp-request-assignee") }}
+    </div>
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-request-chat">{% trans %}Chat{% endtrans %}</label>
+      {{ filter_combobox("chat", _("Chat"), _("Any chat"), (inbox_url | prefixed) ~ "chats/", "choice", chip=chips.chat, input_id="sp-request-chat") }}
+    </div>
+    <noscript><button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button></noscript>
+    {% if ask.filtered %}<a class="sp-meeting-clear" href="{{ inbox_url | prefixed }}{% if unfiltered_query %}?{{ unfiltered_query }}{% endif %}">{% trans %}Clear filters{% endtrans %}</a>{% endif %}
+  </form>
+  {% endif %}
+
+  <p class="sp-review-message" role="status" aria-live="polite" data-sp-request-status data-testid="request-status"></p>
+
+  <h2 class="sp-visually-hidden" id="sp-request-heading" tabindex="-1" data-sp-inbox-heading>{{ tab_labels[ask.tab] }}</h2>
+  <ol class="sp-meeting-list" aria-labelledby="sp-request-heading" data-sp-inbox-list data-testid="request-list"{% if not views %} hidden{% endif %}>
+    {% for view in views %}
+    {% set r = view.request %}
+    <li class="sp-request{% if r.overdue %} sp-request-overdue{% endif %}" id="sp-request-{{ r.id }}" tabindex="-1" {{ request_attrs(view) }} data-testid="request-row">
+      <div class="sp-request-head">
+        <span class="sp-request-client" data-testid="request-client">{{ r.conversation.client.name if r.conversation.client else _("No client") }}</span>
+        {{ request_badge(view) }}
+      </div>
+      <a class="sp-request-words" href="{{ view.url | prefixed }}" data-testid="request-words">{{ view.words or _("The message is not there any more") }}</a>
+      {% if view.from_file %}<span class="sp-request-file" data-testid="request-from-file">{{ _('From an imported file') }}</span>{% endif %}
+      <p class="sp-meeting-row-meta">
+        {% if view.waited %}{{ request_age(view) }}<span data-testid="request-due">{{ request_when(view) }}</span>
+        {% else %}<span data-testid="request-outcome">{{ request_outcome(view) }}</span>{% endif %}
+        <span data-testid="request-assignee">{% if r.assignee %}{% trans name=r.assignee.name %}Assigned to %(name)s{% endtrans %}{% else %}{% trans %}Nobody assigned{% endtrans %}{% endif %}</span>
+      </p>
+      <p class="sp-meeting-row-meta">
+        {% if mine %}<span>{{ view.project_key }}</span>{% endif %}
+        <span class="sp-meeting-location">{{ r.conversation.title or _("Chat %(number)s") % {"number": r.conversation.number} }}</span>
+        <span>{% if r.requester %}{% trans who=r.requester, when=r.opened_at | localdt(user.timezone) %}%(who)s, %(when)s{% endtrans %}{% else %}{{ r.opened_at | localdt(user.timezone) }}{% endif %}</span>
+      </p>
+      {{ request_actions(view) }}
+    </li>
+    {% endfor %}
+  </ol>
+  <div data-sp-inbox-rest>
+    {% if not views and none_at_all %}
+    <div class="sp-meeting-empty" tabindex="-1" data-sp-inbox-none data-testid="requests-empty">
+      {% if mine %}
+      <h2>{% trans %}Nothing is assigned to you{% endtrans %}</h2>
+      <p>{% trans %}A request of a client appears here once somebody assigns it to you.{% endtrans %}</p>
+      {% else %}
+      <h2>{% trans %}No client requests yet{% endtrans %}</h2>
+      <p>{% trans %}When a client writes in a recorded chat, the message waits here until somebody of the project replies in the chat, links an issue, or says that it needs no reply.{% endtrans %}</p>
+      {% endif %}
+    </div>
+    {% elif not views and not paging.past_end(total) %}
+    <p class="sp-meeting-none" tabindex="-1" data-sp-inbox-none data-testid="requests-none">
+      {%- if ask.filtered %}{% trans %}No requests match these filters.{% endtrans %}
+      {%- elif ask.tab == "open" %}{% trans %}No client waits for a reply.{% endtrans %}
+      {%- elif ask.tab == "overdue" %}{% trans %}Nothing is overdue.{% endtrans %}
+      {%- elif ask.tab == "unlinked" %}{% trans %}Every answered request has its issue.{% endtrans %}
+      {%- else %}{% trans %}No request is resolved yet.{% endtrans %}{% endif -%}
+    </p>
+    {% endif %}
+    {{ pagination(total, paging, inbox_url, query=filter_query) }}
+  </div>
+</div>
+{% endblock %}

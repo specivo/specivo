@@ -1,0 +1,26 @@
+{# The fields of "Create issue" about words of a chat: the dialog of a message and that of a request.
+   `field_id` starts the ids, `testid` the test ids. #}
+<div class="form-group">
+  <label class="form-label" for="{{ field_id }}-tracker">{% trans %}Tracker{% endtrans %}</label>
+  <select id="{{ field_id }}-tracker" name="tracker_id" class="form-input" data-testid="{{ testid }}-tracker">
+    {% for t in trackers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+  </select>
+</div>
+<div class="form-group">
+  <label class="form-label" for="{{ field_id }}-subject">{% trans %}Subject{% endtrans %}</label>
+  <input type="text" id="{{ field_id }}-subject" name="subject" class="form-input" maxlength="255" required data-testid="{{ testid }}-subject">
+</div>
+<div class="form-group" data-sp-chat-assignee>
+  <label class="form-label" for="{{ field_id }}-assignee">{% trans %}Assignee (optional){% endtrans %}</label>
+  {{ chosen_person(field_id ~ "-assignee", _("the assignee"), testid ~ "-assignee") }}
+  {{ pick_combobox(field_id ~ "-assignee", _("Members"), _("Search members"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", "sp-chat-assignee-pick", testid=testid ~ "-assignee", described_by=field_id ~ "-assignee-current") }}
+</div>
+<div class="form-group">
+  <label class="sp-select-check"><input type="checkbox" name="copy_quote" value="1"{% if copy_default %} checked{% endif %}{% if copy_forbidden %} disabled{% endif %} aria-describedby="{{ field_id }}-copy" data-testid="{{ testid }}-copy-quote"> {% trans %}Copy the message into the issue{% endtrans %}</label>
+  <p class="form-hint{% if not copy_default %} sp-select-warning{% endif %}" id="{{ field_id }}-copy" data-testid="{{ testid }}-copy-hint">
+    {%- if copy_forbidden %}{% trans %}Text in this chat was hidden, so its words are not copied into issues. The issue links to the message.{% endtrans %}
+    {%- elif copy_default %}{% trans %}The issue links to the message either way; only people who may open the chat see it there.{% endtrans %}
+    {%- elif project.is_public %}{% trans %}This project is public. Everyone who can see the new issue would read the copied words.{% endtrans %}
+    {%- else %}{% trans %}This chat is open to its members only. Everyone who can see the new issue would read the copied words.{% endtrans %}{% endif -%}
+  </p>
+</div>
