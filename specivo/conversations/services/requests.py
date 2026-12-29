@@ -80,10 +80,17 @@ async def get(session: AsyncSession, chat: Conversation, request_id: int, lock_v
 
 
 async def mark(
-    session: AsyncSession, conversation: Conversation, number: int, stamp: Mapping[str, Any], actor: User
+    session: AsyncSession,
+    conversation: Conversation,
+    number: int,
+    stamp: Mapping[str, Any],
+    actor: User,
+    lock_version: int | None = None,
 ) -> Request:
-    """Make message *number* a request; *stamp*: core's provenance columns."""
+    """Make message *number* a request; *stamp*: core's provenance columns. 409 when it is not at *lock_version*."""
     chat = await begin(session, conversation, actor)
+    if lock_version is not None:
+        await _check_message(session, chat, number, lock_version)
     clients, staff = await request_tracking.said(session, chat, Passage.number == number, of_files=True)
     if not clients and not staff:
         await _refuse_message(session, chat, number)
@@ -100,6 +107,17 @@ async def mark(
     request = await _open(session, chat, message, stamp)
     await done(session, chat, actor)
     return request
+
+
+async def _check_message(session: AsyncSession, chat: Conversation, number: int, lock_version: int) -> None:
+    """409 when the message was edited or hidden since it was read; a missing one is refused as any other."""
+    now = await session.scalar(
+        select(Passage.lock_version).where(
+            Passage.kind == chat.kind, Passage.conversation_id == chat.id, Passage.number == number
+        )
+    )
+    if now is not None and now != lock_version:
+        raise ConflictError(_("A message was changed since you read it; read it again and try again"))
 
 
 async def _open(session: AsyncSession, chat: Conversation, message: Message, stamp: Mapping[str, Any]) -> Request:

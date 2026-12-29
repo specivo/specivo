@@ -34,6 +34,17 @@ class RequestUpdate(BaseModel):
     assignee_id: int | None = Field(gt=0, le=2_147_483_647)
 
 
+class RequestMark(BaseModel):
+    """``POST .../chat/{n}/passages/{number}/request/``: the message becomes a request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lock_version: int | None = Field(
+        default=None,
+        description="The lock_version of the message as you read it: 409 when it was edited or hidden since",
+    )
+
+
 class RequestDismiss(BaseModel):
     """``POST .../conversation-requests/{id}/dismiss/``: it needs no answer and no issue."""
 

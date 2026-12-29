@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import api as conversations
 from specivo.conversations.schemas.request import (
     RequestDismiss,
+    RequestMark,
     RequestOut,
     RequestReopen,
     RequestStatus,
@@ -185,6 +186,7 @@ async def mark_message(
     number: int,
     passage_number: MessageNumber,
     request: Request,
+    data: RequestMark | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> RequestOut:
@@ -192,7 +194,8 @@ async def mark_message(
     _project, chat = await find_chat(
         db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
     )
-    marked = await _requests.mark(db, chat, passage_number, stamp(current_user).columns(), current_user)
+    version = data.lock_version if data else None
+    marked = await _requests.mark(db, chat, passage_number, stamp(current_user).columns(), current_user, version)
     await chat_links.settle(db, chat, [passage_number], current_user)
     return await _lists.item_out(db, current_user, marked, chat)
 

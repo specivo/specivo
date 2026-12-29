@@ -177,12 +177,16 @@ def test_the_subject_holds_words_of_the_chat_only_while_they_are_copied(
     copying.uncheck()
     expect(subject).to_have_value("Gate")
     # In a chat of the whole project the words are copied from the start.
-    url = f"/api/v1/projects/{key}/conversations/chat/1/"
-    version = api_client.get(url).json()["lock_version"]
-    api_client.patch(url, json={"access": "project", "lock_version": version}).raise_for_status()
+    _open_to(api_client, key, "project")
     subject, copying = _issue_dialog(admin_page, key, where)
     expect(copying).to_be_checked()
     expect(subject).to_have_value(offered)
+
+
+def _open_to(api: httpx.Client, key: str, access: str) -> None:
+    url = f"/api/v1/projects/{key}/conversations/chat/1/"
+    version = api.get(url).json()["lock_version"]
+    api.patch(url, json={"access": access, "lock_version": version}).raise_for_status()
 
 
 def _burst(chat: ChatBot) -> None:
@@ -241,6 +245,17 @@ def test_an_issue_from_a_request_copies_what_the_dialog_shows(
     assert "The code is 7731" in text and "And another secret" in text
 
 
+def _edited(chat: ChatBot) -> None:
+    chat.send(chat.says("1", "The code is 7731", minute=10, thread={"external_id": "t1"}, version=1))
+
+
+def _parts(page: Page, where: str) -> tuple[Locator, str, Locator]:
+    """The "Create issue" dialog, how the test ids of its parts begin, and the page's line that says what happened."""
+    if where == "inbox":
+        return page.get_by_test_id("request-dialog"), "sp-request-dialog", page.get_by_test_id("request-status")
+    return page.get_by_test_id("issue-dialog"), "sp-chat-issue", page.get_by_test_id("chat-message-status")
+
+
 @pytest.mark.parametrize("where", ["inbox", "message"])
 def test_an_issue_copies_the_words_that_were_read(
     admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str, where: str
@@ -249,9 +264,8 @@ def test_an_issue_copies_the_words_that_were_read(
     subject, copying = _issue_dialog(admin_page, key, where)
     copying.check()
     expect(subject).not_to_have_value("")
-    chat.send(chat.says("1", "The code is 7731", minute=10, thread={"external_id": "t1"}, version=1))
-    name, prefix = ("request-dialog", "sp-request-dialog") if where == "inbox" else ("issue-dialog", "sp-chat-issue")
-    dialog = admin_page.get_by_test_id(name)
+    _edited(chat)
+    dialog, prefix, _line = _parts(admin_page, where)
     submit = dialog.get_by_test_id(f"{prefix}-submit")
     submit.click()
     expect(dialog.get_by_test_id(f"{prefix}-error")).to_contain_text("This is what it says now")
@@ -267,6 +281,61 @@ def test_an_issue_copies_the_words_that_were_read(
     expect(admin_page.get_by_test_id(line)).to_contain_text("created.")
     issue = _only_issue(api_client, key)
     assert (issue["subject"], issue["description"]) == ("The code is 7731", "> The code is 7731")
+
+
+@pytest.mark.parametrize("where", ["inbox", "message"])
+def test_words_nobody_wanted_copied_stay_out_after_an_edit(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str, where: str
+) -> None:
+    """In a chat open to its project the box is ticked from the start; who unticked it is not asked again."""
+    _open_to(api_client, key, "project")
+    subject, copying = _issue_dialog(admin_page, key, where)
+    expect(copying).to_be_checked()
+    copying.uncheck()
+    subject.fill("Look at berth four")
+    _edited(chat)
+    dialog, prefix, line = _parts(admin_page, where)
+    dialog.get_by_test_id(f"{prefix}-submit").click()
+    expect(dialog.get_by_test_id(f"{prefix}-error")).to_contain_text("This is what it says now")
+    expect(copying).not_to_be_checked()
+    expect(subject).to_have_value("Look at berth four")
+    dialog.get_by_test_id(f"{prefix}-submit").click()
+    expect(line).to_contain_text("created.")
+    issue = _only_issue(api_client, key)
+    assert (issue["subject"], issue["description"] or "") == ("Look at berth four", "")
+
+
+@pytest.mark.parametrize("where", ["inbox", "message"])
+def test_a_dialog_closed_while_the_new_words_are_read(admin_page: Page, chat: ChatBot, key: str, where: str) -> None:
+    """The page does not say "This is what it says now" when no dialog shows it."""
+    subject, _copying = _issue_dialog(admin_page, key, where)
+    subject.fill("Look at berth four")
+    _edited(chat)
+    held: list[Route] = []
+    read = "**/dialog/issue/" if where == "inbox" else "**/issue-copying/"
+    admin_page.route(read, lambda route: held.append(route))
+    dialog, prefix, line = _parts(admin_page, where)
+    with admin_page.expect_request(read):
+        dialog.get_by_test_id(f"{prefix}-submit").click()
+    admin_page.keyboard.press("Escape")
+    expect(dialog.locator("form:visible")).to_have_count(0)
+    held[0].continue_()
+    expect(line).to_have_text("A message was changed since you read it; read it again and try again")
+
+
+def test_what_was_typed_survives_when_the_new_words_do_not_come(admin_page: Page, chat: ChatBot, key: str) -> None:
+    subject, _copying = _issue_dialog(admin_page, key, "message")
+    subject.fill("Look at berth four")
+    _edited(chat)
+    admin_page.route("**/messages/?*", lambda route: route.abort())
+    dialog, prefix, _line = _parts(admin_page, "message")
+    dialog.get_by_test_id(f"{prefix}-submit").click()
+    expect(dialog.get_by_test_id(f"{prefix}-error")).to_contain_text("A message was changed since you read it")
+    expect(subject).to_have_value("Look at berth four")
+    admin_page.unroute("**/messages/?*")
+    dialog.get_by_test_id(f"{prefix}-submit").click()
+    expect(dialog.get_by_test_id(f"{prefix}-error")).to_contain_text("This is what it says now")
+    expect(subject).to_have_value("Look at berth four")
 
 
 def test_a_dialog_closed_while_it_sends(admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str) -> None:
@@ -316,17 +385,11 @@ def test_the_choice_to_copy_follows_the_chat(
     admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str
 ) -> None:
     """The page is open while an owner restricts the chat: the dialog of a message knows."""
-    url = f"/api/v1/projects/{key}/conversations/chat/1/"
-
-    def access(value: str) -> None:
-        version = api_client.get(url).json()["lock_version"]
-        api_client.patch(url, json={"access": value, "lock_version": version}).raise_for_status()
-
-    access("project")
+    _open_to(api_client, key, "project")
     subject, copying = _issue_dialog(admin_page, key, "message")
     expect(copying).to_be_checked()
     admin_page.keyboard.press("Escape")
-    access("members")
+    _open_to(api_client, key, "members")
     ChatPage(admin_page).open_menu(1)
     admin_page.get_by_test_id("menu-issue").click()
     expect(copying).not_to_be_checked()

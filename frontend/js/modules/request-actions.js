@@ -8,7 +8,8 @@
    {id, said, message}: request-inbox.js and chat-requests.js read their page anew and then say `said`. */
 
 import {
-    assigneeTouched, errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, offerSubjectAnew, reachQuote, readPage, readTexts, send, showError, takeFrom,
+    assigneeTouched, errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, offerSubjectAnew, reachQuote, readPage, readTexts, send, showError, takeCopying,
+    takeFrom,
 } from '../lib/chat-forms';
 import { subjectFrom } from './transcript-select-rules';
 
@@ -113,7 +114,8 @@ async function showAnew(dialog) {
     const fresh = page && page.querySelector('[data-sp-request-dialog]');
     if (!fresh || SHOWN.every((name) => fresh.getAttribute(name) === dialog.getAttribute(name))) return false;
     SHOWN.forEach((name) => dialog.setAttribute(name, fresh.getAttribute(name)));
-    ['.sp-select-source', '[data-sp-issue-copying]'].forEach((part) => takeFrom(fresh, dialog, part));
+    takeFrom(fresh, dialog, '.sp-select-source');
+    takeCopying(fresh, dialog);
     offerSubjectAnew(dialog, subjectFrom(firstWords(dialog)));
     reachQuote(dialog);
     return true;
@@ -122,7 +124,8 @@ async function showAnew(dialog) {
 /** Why the server refused; an issue about words that changed is shown the new ones. */
 async function refusalOf(dialog, result) {
     const issue = dialog.getAttribute('data-sp-request-dialog') === 'issue';
-    if (issue && result.status === 409 && dialog.open && await showAnew(dialog)) return t('reworded');
+    // Closed while the new words were read: nobody sees them there, so the server's words say it.
+    if (issue && result.status === 409 && dialog.open && await showAnew(dialog) && dialog.open) return t('reworded');
     return errorText(result, state.texts);
 }
 

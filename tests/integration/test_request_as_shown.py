@@ -153,6 +153,26 @@ async def test_a_message_hidden_since_it_was_read_makes_no_issue(
     assert late.status_code == 409, late.text
 
 
+async def test_a_message_edited_since_it_was_read_becomes_no_request(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    """Else an issue that is refused for the same reason would leave an open request behind."""
+    await sent(client, world, source, staff_says("s1", 1, text=SHOWN))
+    read = await _versions(client, db_session, world, source)
+    await sent(client, world, source, staff_says("s1", 1, text=MARKER, version=1))
+    url = await in_chat(db_session, world, source, "passages/1/request/")
+    late = await call(client, world, "author", "POST", url, json={"lock_version": read[1]})
+    assert late.status_code == 409 and "7731" not in late.text, late.text
+    assert await listed(client, world) == []
+    assert (await call(client, world, "author", "POST", url, json={"version": 1})).status_code == 422
+    fresh = await _versions(client, db_session, world, source)
+    marked = await call(client, world, "author", "POST", url, json={"lock_version": fresh[1]})
+    assert (marked.status_code, marked.json()["status"]) == (200, "open"), marked.text
+    # Without a version it is marked as it is now, as before.
+    again = await call(client, world, "author", "POST", url)
+    assert again.json()["id"] == marked.json()["id"]
+
+
 async def test_there_is_one_version_for_each_message(
     client: AsyncClient, world: World, db_session: AsyncSession, source: dict
 ) -> None:

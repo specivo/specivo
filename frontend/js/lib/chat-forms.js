@@ -140,6 +140,14 @@ export function takeFrom(page, dialog, selector) {
     dialog.querySelector(selector).replaceWith(document.importNode(page.querySelector(selector), true));
 }
 
+/** The choice to copy the words, in the open *dialog*, as *page* gives it now. A box that is not ticked stays so: the
+    reader may have said no. One that is ticked is not kept: the words, or who may read them, are others now. */
+export function takeCopying(page, dialog) {
+    const wanted = dialog.querySelector('[name="copy_quote"]').checked;
+    takeFrom(page, dialog, '[data-sp-issue-copying]');
+    if (!wanted) dialog.querySelector('[name="copy_quote"]').checked = false;
+}
+
 export function initSubject(dialog) {
     dialog.addEventListener('change', (event) => {
         if (event.target.name === 'copy_quote') followCopying(dialog);
