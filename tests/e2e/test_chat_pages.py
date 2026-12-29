@@ -217,7 +217,7 @@ def test_a_late_answer_to_earlier_text_is_not_shown(
     expect(menu.get_by_text("Searching")).to_be_visible()
     # Every text the list shows from here on; the earlier answer is let go in the pause before the next question.
     menu.evaluate(
-        """el => { window.spSeen = []; const note = () => { if (el.offsetParent) window.spSeen.push(el.innerText); };
+        """el => { window.spSeen = []; const note = () => { if (el.checkVisibility()) window.spSeen.push(el.innerText); };
         new MutationObserver(note).observe(el, {attributes: true, childList: true, subtree: true}); }"""
     )
     field.fill("Spring sale")
