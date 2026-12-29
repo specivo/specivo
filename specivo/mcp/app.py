@@ -23,7 +23,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import replica_stickiness
-from specivo.core.database import get_session_factory, read_session, replica_configured
+from specivo.core.database import get_session_factory, read_session, replica_configured, request_pin_keys
 from specivo.core.exceptions import AppError
 from specivo.core.statement_timeout import (
     RequestClass,
@@ -151,7 +151,7 @@ async def _session_and_user(*, replica_read: bool) -> AsyncGenerator[tuple]:
                     logger.debug("AgentSession tracking failed", exc_info=True)
                 # Who acts and for whom, for the provenance of what the tool writes.
                 await acting_principal.activate_checked(session, user, api_key, agent_session_id)
-                async with _tool_session(session, api_key.id, replica_read=replica_read) as tool_db:
+                async with _tool_session(session, replica_read=replica_read) as tool_db:
                     session_token = agent_session_id_var.set(agent_session_id)
                     key_token = mcp_api_key_id_var.set(api_key.id)
                     try:
@@ -168,35 +168,40 @@ async def _session_and_user(*, replica_read: bool) -> AsyncGenerator[tuple]:
 
 
 @asynccontextmanager
-async def _tool_session(session: AsyncSession, key_id: int, *, replica_read: bool) -> AsyncGenerator[AsyncSession]:
+async def _tool_session(session: AsyncSession, *, replica_read: bool) -> AsyncGenerator[AsyncSession]:
     if not replica_configured():
         yield session
         await session.commit()
         return
 
-    key = replica_stickiness.api_key_pin(key_id)
-    # The key, its account and any agent-session updates have already been
-    # resolved on the primary. Only the tool's application writes pin it.
-    marker = replica_stickiness.watch_writes(session)
-    wrote = False
-    try:
-        if replica_read:
-            with defer_tool_audit() as audit_rows:
-                async with read_session(session, key) as reader:
+    keys = request_pin_keys()
+    # Authentication and agent-session bookkeeping have already run.
+    with replica_stickiness.watch_writes(session) as marker:
+        wrote = False
+        try:
+            if replica_read:
+                async with _read_tool_session(session, keys) as reader:
                     yield reader
-            # A fallback tool may have pending work on this session. Track
-            # that flush before writing the audit rows and session counters.
-            await session.flush()
-            with replica_stickiness.ignore_bookkeeping(session):
-                for row in audit_rows:
-                    await write_tool_row(session, row)
-        else:
-            yield session
-        await session.commit()
-        wrote = current_class() is RequestClass.WRITE
-    finally:
-        if marker.committed or wrote:
-            await replica_stickiness.pin(key)
+            else:
+                yield session
+            await session.commit()
+            wrote = not replica_read and current_class() is RequestClass.WRITE
+        finally:
+            if keys and (marker.committed or wrote):
+                await replica_stickiness.pin(*keys)
+
+
+@asynccontextmanager
+async def _read_tool_session(session: AsyncSession, keys: tuple[str, ...]) -> AsyncGenerator[AsyncSession]:
+    with defer_tool_audit() as audit_rows:
+        async with read_session(session, *keys) as reader:
+            yield reader
+    # A fallback tool may have pending work on this session. Track that
+    # flush before writing the audit rows and session counters.
+    await session.flush()
+    with replica_stickiness.ignore_bookkeeping(session):
+        for row in audit_rows:
+            await write_tool_row(session, row)
 
 
 _INTERNAL_TOOL_ERROR = "Internal error while executing tool"

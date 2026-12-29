@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from math import ceil
 from time import monotonic
 
 from sqlalchemy import event
@@ -35,10 +36,14 @@ def _mark_committed(writes: list[CommittedWrites]) -> None:
 _writes = AfterCommitQueue("specivo.replica.writes", _mark_committed)
 
 
-def watch_writes(session: AsyncSession) -> CommittedWrites:
+@contextmanager
+def watch_writes(session: AsyncSession) -> Iterator[CommittedWrites]:
     marker = CommittedWrites()
     session.info[_WATCH] = marker
-    return marker
+    try:
+        yield marker
+    finally:
+        session.info.pop(_WATCH, None)
 
 
 def has_application_writes(session: AsyncSession) -> bool:
@@ -84,19 +89,27 @@ def user_pin(user_id: int) -> str:
     return f"specivo:replica:sticky:user:{user_id}"
 
 
-async def pinned(key: str) -> bool:
+async def pinned(*keys: str) -> bool:
     if monotonic() < _primary_until:
         return True
     try:
-        return bool(await (await get_redis()).exists(key))
+        return bool(await (await get_redis()).exists(*keys))
     except REDIS_ERRORS:
         return True
 
 
-async def pin(key: str) -> None:
+async def pin(*keys: str) -> None:
     global _primary_until
-    seconds = get_database_settings().replica_sticky_seconds
+    settings = get_database_settings()
+    seconds = ceil(max(settings.replica_sticky_seconds, settings.replica_max_lag_seconds))
     try:
-        await (await get_redis()).set(key, "1", ex=seconds)
+        redis = await get_redis()
+        if len(keys) == 1:
+            await redis.set(keys[0], "1", ex=seconds)
+            return
+        async with redis.pipeline() as pipe:
+            for key in keys:
+                pipe.set(key, "1", ex=seconds)
+            await pipe.execute()
     except REDIS_ERRORS:
         _primary_until = monotonic() + seconds

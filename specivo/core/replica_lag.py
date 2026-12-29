@@ -12,12 +12,27 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 CHECK_SECONDS = 5
 PROBE_TIMEOUT_SECONDS = 2
 
-_PRIMARY = text("SELECT pg_current_wal_flush_lsn()::text, clock_timestamp()")
+# The standby's checkpoint describes its last restartpoint. After a
+# promotion the primary's live WAL timeline can advance before its checkpoint.
+_PRIMARY = text("""
+    SELECT pg_current_wal_flush_lsn()::text, clock_timestamp(), system_identifier, timeline_id,
+           timeline_id = (pg_split_walfile_name(pg_walfile_name(pg_current_wal_insert_lsn()))).timeline_id
+    FROM pg_control_system(), pg_control_checkpoint()
+""")
 _REPLAY = text("""
-    SELECT pg_is_in_recovery(),
+    WITH standby AS (
+        SELECT pg_is_in_recovery() AS in_recovery,
+               system_identifier = :system_id AND timeline_id = :timeline
+                   AND min_recovery_end_timeline IN (0, timeline_id) AS same_history
+        FROM pg_control_system(), pg_control_checkpoint(), pg_control_recovery()
+    )
+    SELECT in_recovery, same_history,
            EXTRACT(EPOCH FROM CAST(:primary_time AS timestamptz) - pg_last_xact_replay_timestamp())::float,
-           pg_last_wal_receive_lsn() <= pg_last_wal_replay_lsn()
-               AND pg_last_wal_replay_lsn() >= CAST(CAST(:primary_lsn AS text) AS pg_lsn)
+           CASE WHEN in_recovery AND same_history THEN
+               pg_last_wal_receive_lsn() <= pg_last_wal_replay_lsn()
+                   AND pg_last_wal_replay_lsn() >= CAST(CAST(:primary_lsn AS text) AS pg_lsn)
+           END
+    FROM standby
 """)
 
 
@@ -44,15 +59,26 @@ class ReplicaLag:
         try:
             async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
                 async with primary.connect() as conn:
-                    lsn, primary_time = (await conn.execute(_PRIMARY)).one()
+                    lsn, primary_time, system_id, timeline, stable = (await conn.execute(_PRIMARY)).one()
+                if not stable:
+                    self.reject("unknown")
+                    return
                 async with replica.connect() as conn:
-                    result = await conn.execute(_REPLAY, {"primary_lsn": lsn, "primary_time": primary_time})
-                    standby, age, caught_up = result.one()
+                    result = await conn.execute(
+                        _REPLAY,
+                        {
+                            "primary_lsn": lsn,
+                            "primary_time": primary_time,
+                            "system_id": system_id,
+                            "timeline": timeline,
+                        },
+                    )
+                    standby, same_history, age, caught_up = result.one()
         except Exception:  # noqa: BLE001 - drivers can raise at connect or checkout; report no connection details
             self.reject("unreachable")
             return
 
-        if not standby or age is None or (age < 0 and not caught_up):
+        if not standby or not same_history or age is None or (age < 0 and not caught_up):
             self.reject("unknown")
             return
 

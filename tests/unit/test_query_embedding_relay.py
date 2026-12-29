@@ -378,6 +378,19 @@ async def test_a_read_with_writes_keeps_its_connection(
     assert session.commit.await_count == (1 if released else 0)
 
 
+async def test_replica_search_releases_its_connection_and_bounds_wait_for_primary(paths, monkeypatch):
+    monkeypatch.setattr(get_settings(), "search_query_embedder", "worker")
+    primary = _read_session()
+    replica = _read_session(info={"specivo.primary_session": primary})
+    with request_class(RequestClass.READ):
+        await embed_query_text(
+            EmbeddingService(), "q", _model(), before_wait=query_embedding_relay.connection_release(replica)
+        )
+    replica.commit.assert_awaited_once()
+    primary.commit.assert_not_awaited()
+    assert paths.worker.await_args.kwargs["wait_seconds"] == query_embedding_relay.HELD_CONNECTION_WAIT_SECONDS
+
+
 async def test_the_query_is_capped_before_it_leaves(paths: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "search_query_embedder", "worker")
     await embed_query_text(EmbeddingService(), "y" * 5000, _model())

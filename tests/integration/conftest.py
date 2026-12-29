@@ -45,7 +45,7 @@ def _replica_visibility_sweep(request: pytest.FixtureRequest, monkeypatch: pytes
         yield
         return
 
-    async def unpinned(_key: str) -> bool:
+    async def unpinned(*_keys: str) -> bool:
         return False
 
     connection = request.getfixturevalue("_test_connection")

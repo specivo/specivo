@@ -9,13 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import replica_stickiness
 from specivo.core.constants import MAX_QUERY_CHARS, MCP_SEARCH_MAX_LIMIT, SEARCH_SNIPPET_MAX_CHARS
-from specivo.core.database import read_session
+from specivo.core.database import read_session, replica_configured, request_pin_keys
 from specivo.core.exceptions import (
     AppError,
     ValidationError,
 )
 from specivo.core.search_limits import mcp_search_allowed
-from specivo.mcp.client_context import agent_session_id_var, mcp_api_key_id_var
+from specivo.mcp.client_context import agent_session_id_var
 from specivo.mcp.mirror_lines import marked, outside_comment_ids, outside_issue_ids
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.tools.links import _one_line_in_place
@@ -55,9 +55,8 @@ async def _search(
     # The tool has no offset; its limit is the only depth a caller controls.
     limit = max(1, min(limit, MCP_SEARCH_MAX_LIMIT))
 
-    key_id = mcp_api_key_id_var.get()
-    key = replica_stickiness.api_key_pin(key_id) if key_id is not None else None
-    async with read_session(session, key) as reader:
+    pins = request_pin_keys() if replica_configured() else ()
+    async with read_session(session, *pins) as reader:
         keys = project_keys if project_keys is not None else ([project_key] if project_key else [])
         projects = await search_projects.resolve(reader, user, keys)
         project_ids = [project.id for project in projects] if keys else None
@@ -98,7 +97,8 @@ async def _search(
             agent_session_id=agent_session_id_var.get(),
         )
 
-    await search_impressions.log_search(session, user, query, audit, build)
+    with replica_stickiness.ignore_bookkeeping(session):
+        await search_impressions.log_search(session, user, query, audit, build)
     return "\n".join(lines)
 
 

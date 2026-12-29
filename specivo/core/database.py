@@ -3,14 +3,15 @@
 import asyncio
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import Depends, Request
 from sqlalchemy import event
-from sqlalchemy.engine import Connection
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.engine import Connection, ExceptionContext
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, SessionTransaction
 
@@ -140,22 +141,25 @@ async def get_db(request: Request = None) -> AsyncGenerator[AsyncSession]:  # ty
     """
     factory = get_session_factory()
     async with factory() as session:
-        marker = replica_stickiness.watch_writes(session) if request is not None and replica_configured() else None
-        committed = False
-        try:
-            yield session
-            await session.commit()
-            committed = True
-        except Exception:
-            await session.rollback()
-            raise
-        finally:
-            if (
-                marker is not None
-                and (marker.committed or (committed and request.method not in {"GET", "HEAD"}))
-                and (key := _request_key()) is not None
-            ):
-                await replica_stickiness.pin(key)
+        watch = (
+            replica_stickiness.watch_writes(session) if request is not None and replica_configured() else nullcontext()
+        )
+        with watch as marker:
+            committed = False
+            try:
+                yield session
+                await session.commit()
+                committed = True
+            except Exception:
+                await session.rollback()
+                raise
+            finally:
+                if (
+                    marker is not None
+                    and (marker.committed or (committed and request.method not in {"GET", "HEAD"}))
+                    and (keys := request_pin_keys())
+                ):
+                    await replica_stickiness.pin(*keys)
 
 
 DB_SESSION: Any = Depends(get_db, scope="function")
@@ -215,8 +219,12 @@ async def replica_lifespan() -> AsyncIterator[None]:
         return
     sessions = async_sessionmaker(engine, sync_session_class=ReplicaSession, expire_on_commit=False)
     lag = ReplicaLag(settings.replica_max_lag_seconds)
+    watch_replica_errors(engine, lag)
+    # Probe both servers independently of traffic in the request pools.
+    primary_probe = _make_engine(get_settings().database_url, 1, 0)
+    standby_probe = _make_engine(url, 1, 0)
     _replica = Replica(sessions, lag)
-    task = asyncio.create_task(lag.run(get_engine(), engine), name="database-replica-lag")
+    task = asyncio.create_task(lag.run(primary_probe, standby_probe), name="database-replica-lag")
     try:
         yield
     finally:
@@ -224,19 +232,35 @@ async def replica_lifespan() -> AsyncIterator[None]:
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
-        await engine.dispose()
+        await asyncio.gather(engine.dispose(), primary_probe.dispose(), standby_probe.dispose())
+
+
+def watch_replica_errors(engine: AsyncEngine, lag: ReplicaLag) -> None:
+    @event.listens_for(engine.sync_engine, "handle_error")
+    def reject_failed_read(context: ExceptionContext) -> None:
+        # A failed pre-ping can be repaired during checkout. Report only
+        # failures that reach a reader, including errors caught by services.
+        if not context.is_pre_ping and (context.is_disconnect or _replica_error(context.sqlalchemy_exception)):
+            lag.reject("unreachable")
+
+
+def _replica_error(error: BaseException | None) -> bool:
+    if isinstance(error, DBAPIError):
+        sqlstate = getattr(error.orig, "sqlstate", "") or ""
+        return error.connection_invalidated or sqlstate.startswith("08") or sqlstate in {"40001", "57P01", "57P03"}
+    return isinstance(error, OSError)
 
 
 @asynccontextmanager
-async def read_session(primary: AsyncSession, key: str | None) -> AsyncIterator[AsyncSession]:
+async def read_session(primary: AsyncSession, *keys: str) -> AsyncIterator[AsyncSession]:
     """Route one read, preserving the caller's primary session on fallback."""
     replica = _replica
     if (
         replica is None
-        or key is None
+        or not keys
         or replica.lag.status != "ok"
         or replica_stickiness.has_application_writes(primary)
-        or await replica_stickiness.pinned(key)
+        or await replica_stickiness.pinned(*keys)
     ):
         yield primary
         return
@@ -247,8 +271,14 @@ async def read_session(primary: AsyncSession, key: str | None) -> AsyncIterator[
             # runs. Only a failure at this boundary can safely fall back.
             async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
                 await session.connection()
-        except SQLAlchemyError, OSError, TimeoutError:
-            replica.lag.reject("unreachable")
+        except PoolTimeout, TimeoutError:
+            # The pool can be busy while the standby remains healthy.
+            pass
+        except (DBAPIError, OSError) as exc:
+            if _replica_error(exc):
+                replica.lag.reject("unreachable")
+            else:
+                raise
         else:
             if replica.lag.status == "ok":
                 yield session
@@ -263,14 +293,16 @@ def identity_session(session: AsyncSession) -> AsyncSession:
     return session if primary is None else primary
 
 
-def _request_key() -> str | None:
+def request_pin_keys() -> tuple[str, ...]:
     from specivo.services import acting_principal
 
     principal = acting_principal.current()
     if principal is not None and principal.api_key_id is not None:
-        return replica_stickiness.api_key_pin(principal.api_key_id)
+        key = replica_stickiness.api_key_pin(principal.api_key_id)
+        person_id = principal.on_behalf_of_id
+        return (key,) if person_id is None else (key, replica_stickiness.user_pin(person_id))
     user_id = acting_principal.signed_in_user_id()
-    return replica_stickiness.user_pin(user_id) if user_id is not None else None
+    return () if user_id is None else (replica_stickiness.user_pin(user_id),)
 
 
 async def get_read_db(db: DbSession) -> AsyncGenerator[AsyncSession]:
@@ -278,7 +310,7 @@ async def get_read_db(db: DbSession) -> AsyncGenerator[AsyncSession]:
     if _replica is None:
         yield db
         return
-    async with read_session(db, _request_key()) as session:
+    async with read_session(db, *request_pin_keys()) as session:
         yield session
 
 

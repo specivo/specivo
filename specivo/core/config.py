@@ -7,7 +7,7 @@ from functools import lru_cache
 from importlib.metadata import version as _pkg_version
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from specivo.core.constants import MEETING_MEDIA_MAX_SIZE_MB_CEILING
@@ -219,7 +219,7 @@ class DatabaseUrlError(ValueError):
     """A DATABASE_URL Specivo refuses. The message never holds the URL (it has the password)."""
 
 
-def normalize_database_url(url: str) -> str:
+def normalize_database_url(url: str, *, setting: str = "DATABASE_URL") -> str:
     """``url`` as Specivo connects with it: through asyncpg, with libpq's TLS mode spelled the asyncpg way.
 
     - Any PostgreSQL URL (``postgresql://``, ``postgres://``, ``postgresql+psycopg://``)
@@ -247,21 +247,21 @@ def normalize_database_url(url: str) -> str:
     for option, variable in _LIBPQ_SSL_FILE_OPTIONS.items():
         if option in query:
             raise DatabaseUrlError(
-                f"DATABASE_URL holds {option}=, which the database driver does not read from the URL. "
+                f"{setting} holds {option}=, which the database driver does not read from the URL. "
                 f"Remove it and set {variable} to the file's path in the containers' environment (.env) "
                 f"instead. See {GUIDE_DATABASE_TLS_URL}"
             )
     unsupported = [option for option in _LIBPQ_ONLY_OPTIONS if option in query]
     if unsupported:
         raise DatabaseUrlError(
-            f"DATABASE_URL holds {', '.join(unsupported)}, which the database driver (asyncpg) does not support. "
+            f"{setting} holds {', '.join(unsupported)}, which the database driver (asyncpg) does not support. "
             f"Remove it; for TLS, sslmode= (or ssl=) and the PGSSL* variables are what it reads. "
             f"See {GUIDE_DATABASE_TLS_URL}"
         )
     if "sslmode" in query:
         mode = query.pop("sslmode")
         if isinstance(mode, tuple) or ("ssl" in query and query["ssl"] != mode):
-            raise DatabaseUrlError("DATABASE_URL sets the TLS mode more than once (sslmode= and ssl=). Keep one.")
+            raise DatabaseUrlError(f"{setting} sets the TLS mode more than once (sslmode= and ssl=). Keep one.")
         query["ssl"] = mode
         changed = True
     if not changed:
@@ -769,8 +769,8 @@ class Settings(BaseSettings):
 
     @field_validator("database_url", "database_replica_url")
     @classmethod
-    def database_url_for_asyncpg(cls, v: str) -> str:
-        return normalize_database_url(v)
+    def database_url_for_asyncpg(cls, v: str, info: ValidationInfo) -> str:
+        return normalize_database_url(v, setting=(info.field_name or "database_url").upper())
 
     @field_validator("smtp_message_id_domain")
     @classmethod
