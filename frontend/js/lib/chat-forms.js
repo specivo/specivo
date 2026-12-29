@@ -1,6 +1,6 @@
 /* What the dialogs about a chat's messages and requests share: sending to the REST API, saying what is wrong in
    the dialog, the assignee field (a picker, the chosen person, a button that clears them), and the subject that is
-   offered for an issue only while the words of the message are copied.
+   offered for an issue only while the words of the message are copied (a meeting's transcript uses it too).
    Every text of the page or the server is set with textContent. */
 
 import { apiErrorMessage } from './api-error';
@@ -110,8 +110,8 @@ export function initAssignee(dialog) {
     });
 }
 
-/* The subject of a new issue. Everybody who sees the issue reads it, so words of the message are offered only
-   while "Copy the message" is ticked; what the reader typed is never touched. */
+/* The subject of a new issue. Everybody who sees the issue reads it, so words of the message or
+   the meeting are offered only while the box to copy them is ticked; what the reader typed is never touched. */
 
 function followCopying(dialog) {
     const subject = dialog.querySelector('[name="subject"]');

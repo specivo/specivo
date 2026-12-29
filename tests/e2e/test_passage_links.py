@@ -14,7 +14,7 @@ import re
 
 import httpx
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
@@ -285,6 +285,48 @@ def test_keyboard_only_decision_and_issue_from_a_restricted_meeting(
     admin_page.keyboard.press("Escape")
     expect(_passage(admin_page, 10).get_by_test_id("passage-citations")).to_be_hidden()
     expect(marker).to_be_focused()
+
+
+def test_the_subject_holds_words_of_the_meeting_only_while_they_are_copied(
+    admin_page: Page, api_client: httpx.Client, project: str, meeting: int
+) -> None:
+    words = "Point 10 of the export review."
+
+    def dialog_of(number: int) -> tuple[Locator, Locator]:
+        _open(admin_page, project, number)
+        _passage(admin_page, 10).get_by_test_id("passage-menu").focus()
+        admin_page.keyboard.press("i")
+        dialog = admin_page.get_by_test_id("issue-dialog")
+        expect(dialog.get_by_test_id("selection-quote")).to_have_text(words)
+        return dialog.get_by_test_id("issue-subject"), dialog.get_by_test_id("issue-copy-quote")
+
+    # A project's own meeting: the words are copied from the start.
+    subject, copying = dialog_of(meeting)
+    expect(copying).to_be_checked()
+    expect(subject).to_have_value(words)
+    copying.uncheck()
+    expect(subject).to_have_value("")
+
+    # A restricted one: only when somebody asks for it.
+    subject, copying = dialog_of(_meeting(api_client, project, title="Partner terms", visibility="participants"))
+    expect(copying).not_to_be_checked()
+    expect(subject).to_have_value("")
+    copying.check()
+    expect(subject).to_have_value(words)
+    copying.uncheck()
+    expect(subject).to_have_value("")
+    # What somebody typed stays, whatever they do with the box.
+    subject.fill("Review the partner terms")
+    copying.check()
+    copying.uncheck()
+    expect(subject).to_have_value("Review the partner terms")
+    admin_page.get_by_test_id("sp-select-issue-submit").click()
+    expect(admin_page.get_by_test_id("review-message")).to_contain_text("created")
+    ref = re.search(rf"{project}-\d+", admin_page.get_by_test_id("review-message").inner_text())
+    assert ref is not None
+    issue = api_client.get(f"/api/v1/issues/{ref.group(0)}/").json()
+    assert issue["subject"] == "Review the partner terms"
+    assert "Point 10" not in (issue["description"] or ""), issue
 
 
 def test_remove_a_link_from_its_marker(admin_page: Page, api_client: httpx.Client, project: str, meeting: int) -> None:
