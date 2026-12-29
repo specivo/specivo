@@ -123,7 +123,7 @@ async def _out(db: AsyncSession, project: Project, meeting: Meeting, user: User)
     status_code=status.HTTP_201_CREATED,
     openapi_extra=_UPLOAD_BODY,
     responses={
-        409: {"description": "conversation_on_hold: a legal hold keeps the recording the meeting has"},
+        409: {"description": "conversation_on_hold or conflict: the recording the meeting has is kept"},
         413: {"description": "media_too_large, or media_quota_exceeded (the project's recordings quota)"},
         415: {"description": "media_type_not_allowed"},
         429: {"description": "media_uploads_busy: the caller, or the instance, runs as many media uploads as allowed"},
@@ -139,7 +139,7 @@ async def upload_media(
 ) -> MeetingOut:
     """Upload the meeting's recording, replacing the one it has; see the module docstring."""
     project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
-    await refuse_replacing_held(db, meeting)
+    await refuse_replacing_held(db, meeting, current_user)
     upload_dir = AttachmentService.upload_dir()
     # Free space, the caller's and the instance's upload slots (held until the commit) and the quota, before the body.
     async with meeting_media_limits.admit(db, meeting, current_user, request, upload_dir) as admission:
@@ -159,7 +159,7 @@ async def upload_media(
 @router.delete(
     _PATH,
     response_model=MeetingOut,
-    responses={409: {"description": "conversation_on_hold: a legal hold keeps the recording"}},
+    responses={409: {"description": "conversation_on_hold or conflict: the recording is kept"}},
 )
 async def delete_media(
     project_key: str,

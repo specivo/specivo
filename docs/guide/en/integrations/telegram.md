@@ -31,9 +31,10 @@ An administrator does this once.
 
 1. [Fill in who records and whom to ask](../install/recording-chats.md#fill-in-who-you-are). Without that there
    is no notice to post, and nothing is recorded.
-2. [Set up a source](chat-sources.md#set-up-a-source) of the kind `telegram`, with a service account, its role
-   and an API key. Leave the service account's **works for** empty: the bot acts for nobody.
-3. Note the `id` of the source.
+2. [Set up a source](chat-sources.md#set-up-a-source) of the kind **Telegram** under **Admin → Conversations →
+   Sources**, and let Specivo create the service account. If you use an account you have, its **works for** has to
+   be empty: the bot acts for nobody.
+3. Copy the API key, which is shown once, and the source id.
 
 ### 3. Start the bot
 

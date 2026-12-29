@@ -102,6 +102,11 @@ _REFERENCED: dict[str, Any] = {
 }
 
 
+def bot_accounts() -> tuple[Any, ...]:
+    """The conditions on an account a chat source can be given: an active service account, and no administrator."""
+    return User.is_service_account, User.status == "active", User.is_admin.is_(False)
+
+
 def _view_of(kind: str) -> tuple[str, Permission]:
     view = _VIEW.get(kind)
     if view is None:
@@ -286,11 +291,8 @@ class CorePeople:
         )
         return {agent: person for agent, person in rows.tuples() if person is not None}
 
-    async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
-        found = await session.scalar(
-            select(User.id).where(User.id == user_id, User.is_service_account, User.status == "active")
-        )
-        return found is not None
+    async def may_be_bot(self, session: AsyncSession, user_id: int) -> bool:
+        return await session.scalar(select(User.id).where(User.id == user_id, *bot_accounts())) is not None
 
     async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
         wanted = sorted(set(ids))

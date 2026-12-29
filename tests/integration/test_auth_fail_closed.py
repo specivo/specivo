@@ -415,10 +415,10 @@ class TestAdminUserAudit:
     async def test_lock_stands_when_its_audit_write_fails(
         self, admin_browser_client: AsyncClient, db_session: AsyncSession, monkeypatch, caplog
     ):
-        from specivo.api.v1.admin import users as admin_users
+        from specivo.services import account_admin
 
         target = await _user(db_session, login="fc_lock_target")
-        monkeypatch.setattr(admin_users._audit, "log_event", AsyncMock(side_effect=_boom))
+        monkeypatch.setattr(account_admin._audit, "log_event", AsyncMock(side_effect=_boom))
 
         with caplog.at_level(logging.WARNING, logger=AUDIT_LOGGER):
             resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/lock/")
@@ -434,12 +434,12 @@ class TestAdminUserAudit:
     async def test_new_key_is_never_logged_when_its_audit_write_fails(
         self, admin_browser_client: AsyncClient, db_session: AsyncSession, monkeypatch, caplog
     ):
-        from specivo.api.v1.admin import users as admin_users
+        from specivo.services import account_admin
 
         agent = ServiceAccountFactory.build(login="fc_key_target")
         db_session.add(agent)
         await db_session.commit()
-        monkeypatch.setattr(admin_users._audit, "log_event", AsyncMock(side_effect=_boom))
+        monkeypatch.setattr(account_admin._audit, "log_event", AsyncMock(side_effect=_boom))
 
         with caplog.at_level(logging.DEBUG):
             resp = await admin_browser_client.post(f"/api/v1/admin/users/{agent.id}/api-keys/", json={"name": "fc"})

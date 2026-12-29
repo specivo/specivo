@@ -11,7 +11,7 @@
       <p>{% trans %}No bot works in this project, so there is nothing to connect a chat with yet.{% endtrans %}</p>
       {% if user.is_admin %}
       <p>{% trans %}Register the bot as a chat source and give its account a role in the project that may send messages. See "Chat sources" in the user guide.{% endtrans %}</p>
-      <p><a href="{{ base }}/admin/">{% trans %}Open the administration{% endtrans %}</a></p>
+      <p><a href="{{ base }}/admin/conversations/sources/" data-testid="connect-sources">{% trans %}Open the chat sources{% endtrans %}</a></p>
       {% else %}
       <p>{% trans %}Ask an administrator of this instance to add a bot to the project.{% endtrans %}</p>
       {% endif %}

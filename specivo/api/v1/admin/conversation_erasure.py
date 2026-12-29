@@ -31,9 +31,11 @@ RequestId = Annotated[int, Path(gt=0, le=9_223_372_036_854_775_807)]
 
 
 @router.post("/", response_model=ErasurePreviewOut, status_code=status.HTTP_201_CREATED)
-async def create_erasure_request(data: ErasureRequestCreate, db: DbSession, admin: AdminInBrowser) -> ErasurePreviewOut:
+async def create_erasure_request(
+    data: ErasureRequestCreate, db: DbSession, admin: AdminInBrowser, request: Request
+) -> ErasurePreviewOut:
     """Whom the request means and what it would change. Nothing is erased before it is confirmed."""
-    return await conversation_erasure.preview(db, data, admin)
+    return await conversation_erasure.preview(db, data, admin, request)
 
 
 @router.post("/{request_id}/confirm/", response_model=ErasureReportOut, status_code=status.HTTP_202_ACCEPTED)
@@ -43,8 +45,10 @@ async def confirm_erasure_request(
     """Start the erasure; it runs in the background and cannot be undone.
 
     409 `conversation_on_hold` while a legal hold keeps any of the conversations: then nothing is erased.
+    409 `preview_changed` when the preview named by `fingerprint` is not what would be erased now: look at the
+    new one in `details.preview` and send its fingerprint.
     """
-    return await conversation_erasure.confirm(db, request_id, data.phrase, admin, request)
+    return await conversation_erasure.confirm(db, request_id, data, admin, request)
 
 
 @router.get("/{request_id}/", response_model=ErasureReportOut)

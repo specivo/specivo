@@ -8,15 +8,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.api.v1.hermes_receivers import created_out, patched_out
 from specivo.core.access_tokens import request_session_id
 from specivo.core.database import DB_SESSION
-from specivo.core.email_address import email_taken_by
-from specivo.core.exceptions import AppError, ConflictError, NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.realtime.control import user_disabled
@@ -37,35 +36,19 @@ from specivo.schemas.user import (
     UserOut,
     UserReactivatedOut,
 )
+from specivo.services.account_admin import add_account, audit_account_change
 from specivo.services.anonymous_user_service import real_users_clause, refuse_system_user
 from specivo.services.api_key_scope import project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
-from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_utils import hash_password
 from specivo.services.browser_session import require_browser_session
 from specivo.services.calendar_feed_revocation import admin_revoke_feeds
 from specivo.services.email_change_service import EmailChangeService
 from specivo.services.hermes_receiver_service import HermesReceiverService
-from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.sso.identity_service import IdentityService
 from specivo.services.user_service import UserService
 
 router = APIRouter(tags=["admin-users"])
-_audit = SecurityAuditService()
-
-
-async def _audit_member_change(
-    db: AsyncSession, request: Request, admin: User, action: str, target: User, **extra: int | str
-) -> None:
-    """Audit an administrator's change to an account; a failed write is logged and never undoes the change."""
-    async with best_effort_audit(db, action, user_id=admin.id, target_user_id=target.id):
-        await _audit.log_event(
-            session=db,
-            event_type=AuditEvent.MEMBER_CHANGE,
-            user_id=admin.id,
-            details={"action": action, "target_user_id": target.id, "target_login": target.login, **extra},
-            request=request,
-        )
 
 
 class ResetPasswordRequest(BaseModel):
@@ -163,17 +146,6 @@ async def create_user(
             field="password",
         )
 
-    existing = await db.execute(
-        select(User).where(
-            or_(
-                func.lower(User.login) == data.login.lower(),
-                email_taken_by(User.email, data.email),
-            )
-        )
-    )
-    if existing.scalar_one_or_none():
-        raise ConflictError(message="A user with this login or email already exists")
-
     now = utcnow()
     user = User(
         login=data.login,
@@ -193,11 +165,7 @@ async def create_user(
             has_password=bool(data.password),
         ),
     )
-    db.add(user)
-    await db.flush()
-    await db.refresh(user)
-
-    await _audit_member_change(db, request, admin, "user_created", user)
+    await add_account(db, user, admin, request)
 
     await db.commit()  # commit before response to avoid reload race condition
     return UserOut.model_validate(user)
@@ -246,7 +214,7 @@ async def reset_password(
     revoked = await _user_svc.revoke_sessions_and_feeds(db, user.id, reason="admin_password_reset", actor_id=admin.id)
     await db.flush()
 
-    await _audit_member_change(
+    await audit_account_change(
         db,
         request,
         admin,
@@ -387,7 +355,7 @@ async def lock_user(
     user_disabled(db, user.id)
     await db.refresh(user)
 
-    await _audit_member_change(db, request, admin, "user_locked", user)
+    await audit_account_change(db, request, admin, "user_locked", user)
 
     return UserOut.model_validate(user)
 
@@ -415,7 +383,7 @@ async def unlock_user(
     await db.flush()
     await db.refresh(user)
 
-    await _audit_member_change(db, request, admin, "user_unlocked", user)
+    await audit_account_change(db, request, admin, "user_unlocked", user)
 
     return UserOut.model_validate(user)
 
@@ -488,7 +456,7 @@ async def reactivate_user(
     inactive = await _user_svc.reactivate(db, user, actor_id=admin.id)
     await db.refresh(user)
 
-    await _audit_member_change(db, request, admin, "user_reactivated", user)
+    await audit_account_change(db, request, admin, "user_reactivated", user)
 
     await db.commit()  # commit before response to avoid reload race condition
     return UserReactivatedOut.model_validate(
@@ -613,7 +581,7 @@ async def create_user_api_key(
         check_scope_access=False,
     )
 
-    await _audit_member_change(db, request, admin, "api_key_created", target, key_name=body.name)
+    await audit_account_change(db, request, admin, "api_key_created", target, key_name=body.name)
 
     return ApiKeyCreated(
         id=key.id,
@@ -643,7 +611,7 @@ async def delete_user_api_key(
     target = await _get_user_or_404(db, user_id)
     await _api_key_svc.delete(session=db, user_id=target.id, key_id=key_id)
 
-    await _audit_member_change(db, request, admin, "api_key_revoked", target, key_id=key_id)
+    await audit_account_change(db, request, admin, "api_key_revoked", target, key_id=key_id)
 
     return Response(status_code=204)
 

@@ -148,7 +148,7 @@ async def delete_message(session: AsyncSession, conversation: Conversation, numb
         raise NotFoundError(_("The conversation has no message with this number"))
     if passage.state == STATE_DELETED:
         return
-    await retention.refuse_held(session, conversation.id)
+    await retention.refuse_held(session, conversation.id, conversation.project_id, actor)
     if await transcript_redaction.redacted_among(session, conversation, [number], kept=True):
         await redaction_rights.require_purge(session, actor, conversation.project_id)
     await purge(session, conversation, passage, actor, BY_PERSON)

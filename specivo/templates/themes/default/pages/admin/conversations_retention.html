@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "pages/admin/_conversations_macros.html" import conversation_name, kinds_name %}
+
+{# Administration → Conversations → Retention and storage: read only. #}
+
+{% macro months_kept(count) -%}
+{% if count %}{% trans count=count %}{{ count }} month besides the current one{% pluralize %}{{ count }} months besides the current one{% endtrans %}{% else %}{% trans %}Everything is kept{% endtrans %}{% endif %}
+{%- endmacro %}
+
+{% block title %}{% trans %}Retention and storage{% endtrans %} - {% trans %}Conversations{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+<p class="sp-im-lead">{% trans %}How long messages and transcripts are kept, and what is deleted next. The settings are in the environment of the server; restart the API and the workers after a change.{% endtrans %}</p>
+
+{% if health == "missing" %}<div class="flash flash-error" role="status" data-testid="retention-health">{% trans %}Next month's storage is not ready. The daily partition task, or a restart of the Celery worker, makes it.{% endtrans %}</div>
+{% elif health == "blocked" %}<div class="flash flash-warning" role="status" data-testid="retention-health">{% trans %}Some months cannot be deleted, because history of another month points into them. They are listed below.{% endtrans %}</div>
+{% elif health == "unknown" %}<div class="flash flash-warning" role="status" data-testid="retention-health">{% trans %}The state of the storage was not checked in the last two days. Check that the Celery worker and beat run.{% endtrans %}</div>{% endif %}
+
+<section class="sp-im-block" aria-labelledby="retention-settings-title">
+  <h2 class="sp-card-h3 sp-conv-h" id="retention-settings-title">{% trans %}Settings{% endtrans %}</h2>
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-im-table" data-testid="retention-settings">
+      <thead><tr><th scope="col">{% trans %}What{% endtrans %}</th><th scope="col">{% trans %}Now{% endtrans %}</th><th scope="col">{% trans %}Setting{% endtrans %}</th></tr></thead>
+      <tbody>
+        {% for label, value, name in (
+          (_("Chats"), months_kept(plan.settings.chat_months), "CONVERSATION_RETENTION_CHAT_MONTHS"),
+          (_("E-mail"), months_kept(plan.settings.email_months), "CONVERSATION_RETENTION_EMAIL_MONTHS"),
+          (_("Meetings"), months_kept(plan.settings.meeting_months), "CONVERSATION_RETENTION_MEETING_MONTHS"),
+          (_("Search by meaning"), {"off": _("Off for conversations"), "all": _("Covers everything")}.get(embeddings, _("Covers the last 12 months")), "CONVERSATION_EMBEDDINGS"),
+        ) %}
+        <tr><td class="sp-im-main">{{ label }}</td><td data-label="{{ _('Now') }}">{{ value }}</td><td data-label="{{ _('Setting') }}"><span class="sp-im-mono">{{ name }}</span></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="form-hint">{% trans %}A project or a chat can keep its messages for a shorter time.{% endtrans %}</p>
+</section>
+
+<section class="sp-im-block" aria-labelledby="retention-next-title" data-testid="retention-plan">
+  <h2 class="sp-card-h3 sp-conv-h" id="retention-next-title">{% trans %}Next run{% endtrans %}</h2>
+  <p class="sp-im-lead" data-testid="retention-summary">
+    {% if plan.message_count or plan.request_count %}
+    {% trans count=plan.message_count, at=plan.next_run_at | localdt(user.timezone) %}{{ count }} message is deleted on %(at)s.{% pluralize %}{{ count }} messages are deleted on %(at)s.{% endtrans %}
+    {% if plan.request_count %}{% trans count=plan.request_count %}{{ count }} client request is deleted with them.{% pluralize %}{{ count }} client requests are deleted with them.{% endtrans %}{% endif %}
+    {% trans %}This is worked out from what is stored now. What a run deletes can only be restored from a backup.{% endtrans %}
+    {% else %}
+    {% trans at=plan.next_run_at | localdt(user.timezone) %}Nothing is due to be deleted on %(at)s.{% endtrans %}
+    {% endif %}
+  </p>
+  {% if plan.months %}
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-im-table" data-testid="retention-months">
+      <caption class="sp-conv-caption">{% trans %}Months past their time{% endtrans %}</caption>
+      <thead><tr><th scope="col">{% trans %}Month{% endtrans %}</th><th scope="col">{% trans %}Kind{% endtrans %}</th><th scope="col">{% trans %}What happens{% endtrans %}</th><th scope="col">{% trans %}Messages{% endtrans %}</th></tr></thead>
+      <tbody>
+        {% for month in plan.months %}
+        <tr data-testid="retention-month" data-action="{{ month.action }}">
+          <td class="sp-im-main">{{ month.month }}</td>
+          <td data-label="{{ _('Kind') }}">{{ kinds_name(month.kind) }}</td>
+          <td data-label="{{ _('What happens') }}">{% if month.action == "drop" %}{% trans %}The whole month is deleted{% endtrans %}{% elif month.action == "held" %}{% trans %}Only messages without a legal hold are deleted{% endtrans %}{% else %}{% trans %}It stays: history of another month points into it{% endtrans %}{% endif %}</td>
+          <td data-label="{{ _('Messages') }}">{{ month.messages }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% if plan.conversations %}
+  <div class="sp-table-scroll sp-conv-second">
+    <table class="sp-table sp-im-table" data-testid="retention-conversations">
+      <caption class="sp-conv-caption">{% trans %}Conversations that lose single messages{% endtrans %}</caption>
+      <thead><tr><th scope="col">{% trans %}Conversation{% endtrans %}</th><th scope="col">{% trans %}Messages{% endtrans %}</th></tr></thead>
+      <tbody>
+        {% for one in plan.conversations %}
+        <tr data-testid="retention-conversation"><td class="sp-im-main">{{ conversation_name(one.kind, one.project_key, one.number) }}</td><td data-label="{{ _('Messages') }}">{{ one.messages }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if plan.conversation_count > plan.conversations | length %}<p class="form-hint">{% trans shown=plan.conversations | length, total=plan.conversation_count %}The first %(shown)s of %(total)s.{% endtrans %}</p>{% endif %}
+  {% endif %}
+</section>
+
+<section class="sp-im-block" aria-labelledby="retention-holds-title" data-testid="retention-holds">
+  <h2 class="sp-card-h3 sp-conv-h" id="retention-holds-title">{% trans %}Legal holds{% endtrans %}</h2>
+  {% if holds.total %}
+  <p class="sp-im-lead">{% trans count=holds.total %}{{ count }} conversation is kept whatever the settings say. No erasure can touch it.{% pluralize %}{{ count }} conversations are kept whatever the settings say. No erasure can touch them.{% endtrans %}</p>
+  {% if holds.named %}<ul class="sp-conv-refs" data-testid="retention-held">{% for one in holds.named %}<li>{{ conversation_name(one.kind, one.project_key, one.number) }}</li>{% endfor %}</ul>{% endif %}
+  {% if holds.total > holds.named | length %}<p class="form-hint">{% trans count=holds.total - holds.named | length %}{{ count }} more is not listed.{% pluralize %}{{ count }} more are not listed.{% endtrans %}</p>{% endif %}
+  {% else %}
+  <p class="sp-text-muted" data-testid="retention-no-holds">{% trans %}No conversation is on legal hold.{% endtrans %}</p>
+  {% endif %}
+</section>
+
+{% include "pages/admin/_conversation_partitions.html" %}
+{% endblock %}

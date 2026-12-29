@@ -456,9 +456,8 @@ class TranscriptService:
         return TranscriptPreviewOut(
             format=result.format,
             passage_count=len(result.passages),
-            deletes_history_on_replace=(
-                conversation is not None and conversation.passage_sequence > 0 and not conversation.legal_hold
-            ),
+            # Also with a legal hold, which refuses the replacement: not every reader may know of one.
+            deletes_history_on_replace=conversation is not None and conversation.passage_sequence > 0,
             speakers=[SpeakerCountOut(label=s.label, count=s.count) for s in result.speakers],
             passages=[
                 ParsedPassageOut(
@@ -497,7 +496,8 @@ class TranscriptService:
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
         owner = await policy.begin_import(session, conversation, actor, request)
-        await retention.check_import(session, conversation, policy.base_time(owner), upload.mode == MODE_REPLACE)
+        replaces = upload.mode == MODE_REPLACE
+        await retention.check_import(session, conversation, policy.base_time(owner), replaces, actor)
         await _check_not_purged(session, policy, owner, actor, conversation, upload)
         consequences = await self._consequences(session, conversation, upload)
         refusal = _needs_confirmation(consequences, upload)

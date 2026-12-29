@@ -26,6 +26,7 @@ from sqlalchemy import select
 from specivo.conversations import api as conversations
 from specivo.conversations.schemas.chat_people import AccountSourceOut, ChatPersonIn, ChatPersonOut
 from specivo.conversations.schemas.conversation import ConversationListItem, MemberIn, MemberOut, MembersReplace
+from specivo.core.account_status import may_use_api_key
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
@@ -103,7 +104,7 @@ async def connectable_sources(session: AsyncSession, project: Project) -> list[A
     allowed = {
         account
         for account, bot in bots.items()
-        if bot.status == "active" and await check_permission(bot, project.id, Permission.INGEST_CONVERSATIONS, session)
+        if may_use_api_key(bot) and await check_permission(bot, project.id, Permission.INGEST_CONVERSATIONS, session)
     }
     return [source for source, account in active if account in allowed]
 

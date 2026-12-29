@@ -1,0 +1,14 @@
+{# Breadcrumbs of the clients pages. client: the client the page is about, if any; crumb: the last one. #}
+<div class="breadcrumbs">
+  <a href="{{ base }}/">{% trans %}Home{% endtrans %}</a>
+  <span class="sep">/</span>
+  {% if crumb is defined and crumb %}
+  <a href="{{ base }}/clients/">{% trans %}Clients{% endtrans %}</a>
+  <span class="sep">/</span>
+  {% if client is defined and client and crumb != client.name %}<a href="{{ base }}/clients/{{ client.key }}/">{{ client.name }}</a>
+  <span class="sep">/</span>{% endif %}
+  <span class="current">{{ crumb }}</span>
+  {% else %}
+  <span class="current">{% trans %}Clients{% endtrans %}</span>
+  {% endif %}
+</div>

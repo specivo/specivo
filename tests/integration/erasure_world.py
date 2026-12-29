@@ -39,11 +39,25 @@ async def preview(client: AsyncClient, world: World, **body: Any) -> dict:
 
 
 async def confirm(
-    client: AsyncClient, world: World, request_id: int, phrase: str | None = None, who: str = "admin"
+    client: AsyncClient,
+    world: World,
+    request_id: int,
+    phrase: str | None = None,
+    who: str = "admin",
+    fingerprint: str | None = None,
 ) -> Response:
+    """Confirm what the preview with this *fingerprint* showed; without one, what a new preview shows."""
     headers = await admin_headers(client, world, who)
-    body = {"phrase": f"ERASE {request_id}" if phrase is None else phrase}
-    return await client.post(f"{ERASURES}{request_id}/confirm/", json=body, headers=headers)
+    body = {"phrase": f"ERASE {request_id}" if phrase is None else phrase, "fingerprint": fingerprint or ""}
+    url = f"{ERASURES}{request_id}/confirm/"
+    resp = await client.post(url, json=body, headers=headers)
+    if fingerprint is not None or resp.status_code != 409:
+        return resp
+    error = resp.json()["errors"][0]
+    if error["code"] != "preview_changed":
+        return resp
+    body["fingerprint"] = error["details"]["preview"]["fingerprint"]
+    return await client.post(url, json=body, headers=headers)
 
 
 async def report(client: AsyncClient, world: World, request_id: int) -> dict:

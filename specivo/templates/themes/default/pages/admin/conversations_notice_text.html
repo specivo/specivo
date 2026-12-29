@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import pagination %}
+{% from "pages/admin/_conversations_macros.html" import refused %}
+
+{# Administration → Conversations → Recording notice → one language: its text, the preview, and the versions. #}
+
+{% block title %}{{ language }} - {% trans %}Recording notice{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+<h2 class="sp-im-source-name sp-conv-title">{% trans language=language %}Notice in “%(language)s”{% endtrans %}</h2>
+{% if notice == "published" and current %}<div class="flash flash-success" role="status" data-testid="notice-published">{% trans version=current.version %}Version %(version)s published. New chats get it from now on.{% endtrans %}</div>
+{% elif notice == "same" %}<div class="flash flash-success" role="status" data-testid="notice-same">{% trans %}The text is the same as before, so there is no new version.{% endtrans %}</div>{% endif %}
+
+<div class="sp-im-settings">
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="notice-text-title">
+    <h3 class="sp-card-h3 sp-conv-h" id="notice-text-title">{% if current %}{% trans %}Text{% endtrans %}{% else %}{% trans %}New text{% endtrans %}{% endif %}</h3>
+    <form method="post" action="{{ base }}/admin/conversations/notice/{{ language }}/" novalidate data-testid="notice-text-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if form.error %}{{ refused(_("Nothing was published. Check the text."), "notice-text-problem") }}{% endif %}
+      <div class="form-group">
+        <label class="form-label" for="notice-text">{% trans %}What the bot posts{% endtrans %}</label>
+        <textarea class="form-input sp-conv-text" id="notice-text" name="text" rows="9" maxlength="{{ text_max }}" required lang="{{ language }}"{% if form.error %} aria-invalid="true"{% endif %} aria-describedby="{{ 'notice-text-error ' if form.error else '' }}notice-text-hint" data-testid="notice-text">{{ form.text }}</textarea>
+        {% if form.error %}<p class="form-error" id="notice-text-error" data-testid="notice-text-error">{{ form.error }}</p>{% endif %}
+        <p class="form-hint" id="notice-text-hint">{% trans %}Plain text. [organisation] and [contact] are filled in for you.{% endtrans %}</p>
+      </div>
+      {% if form.previewed %}
+      <div class="form-group" data-testid="notice-preview">
+        <p class="form-label" id="notice-preview-title">{% trans %}Preview{% endtrans %}</p>
+        {% if form.preview is not none %}
+        <div class="sp-conv-preview" lang="{{ language }}" role="group" aria-labelledby="notice-preview-title" tabindex="-1" data-sp-form-outcome data-testid="notice-preview-text">{{ form.preview }}</div>
+        {% else %}
+        <p class="flash flash-warning sp-conv-flash" tabindex="-1" data-sp-form-outcome data-testid="notice-preview-missing">{% trans %}The text cannot be filled in yet: the organisation or the contact is not set.{% endtrans %} <a href="{{ base }}/admin/conversations/notice/">{% trans %}Set them{% endtrans %}</a></p>
+        {% endif %}
+      </div>
+      {% endif %}
+      {% if count.chats %}
+      <p class="form-hint sp-conv-before" data-testid="notice-will-outdate">{% trans count=count.chats %}{{ count }} chat was told in this language. When you publish a new text it becomes out of date, until its bot posts the new one.{% pluralize %}{{ count }} chats were told in this language. When you publish a new text they become out of date, until their bots post the new one.{% endtrans %}</p>
+      {% endif %}
+      <div class="sp-conv-buttons">
+        <button type="submit" class="sp-btn sp-btn-primary" name="action" value="publish" data-testid="notice-publish">{% trans %}Publish{% endtrans %}</button>
+        <button type="submit" class="sp-btn sp-btn-ghost" name="action" value="preview" data-testid="notice-preview-button">{% trans %}Preview{% endtrans %}</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+<section class="sp-im-block sp-conv-section" aria-labelledby="notice-versions-title">
+  <h3 class="sp-card-h3 sp-conv-h" id="notice-versions-title">{% trans %}Versions{% endtrans %}</h3>
+  {% if versions %}
+  <ol class="sp-conv-versions" role="list" data-testid="notice-versions">
+    {% for one in versions %}
+    <li data-testid="notice-version">
+      <details>
+        <summary>{% trans version=one.version %}Version %(version)s{% endtrans %}
+          {% if one.active %}<span class="sp-im-chip sp-im-chip-ok">{% trans %}In use{% endtrans %}</span>{% endif %}
+          <span class="sp-text-muted">{{ one.created_at | localdt(user.timezone) }}, {% if one.created_by %}{{ one.created_by.name }}{% else %}{% trans %}default text{% endtrans %}{% endif %}</span></summary>
+        <div class="sp-conv-preview" lang="{{ language }}">{{ one.filled_text or one.text }}</div>
+      </details>
+    </li>
+    {% endfor %}
+  </ol>
+  {{ pagination(total, paging, section ~ "notice/" ~ language ~ "/") }}
+  {% else %}
+  <p class="sp-im-empty" data-testid="notice-versions-empty">{% trans %}There is no text in this language yet.{% endtrans %}</p>
+  {% endif %}
+</section>
+{% endblock %}

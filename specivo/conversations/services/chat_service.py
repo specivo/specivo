@@ -348,7 +348,7 @@ class ConversationService:
         await access.guard(session, actor, access.DELETE, conversation.project_id, conversation=conversation)
         chat = await access.recheck_under_lock(session, actor, access.DELETE, conversation)
         if chat.legal_hold:
-            raise retention.on_hold()
+            raise await retention.kept_from(session, chat.project_id, actor)
         if await transcript_redaction.keeps_hidden_text(session, chat):
             await redaction_rights.require_purge(session, actor, chat.project_id)
         readers = await access.reader_ids(session, chat)

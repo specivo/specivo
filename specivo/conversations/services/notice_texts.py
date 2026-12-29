@@ -112,13 +112,7 @@ async def to_out(session: AsyncSession, rows: Sequence[NoticeText], reader: User
 
 async def publish(session: AsyncSession, data: NoticeTextCreate, actor: User) -> tuple[NoticeText, bool]:
     """Make the text the active one of its language; the one that is, and False, when it says the same."""
-    words = chat_text.clean(data.text)
-    if not words:
-        raise ValidationError(_("The text is empty"), field="text")
-    for name in _BRACKETS.findall(words):
-        meant = name.strip().lower().replace("z", "s")
-        if meant in PLACEHOLDERS and name != meant:
-            raise ValidationError(_("Write the placeholders as [organisation] and [contact]"), field="text")
+    words = _checked(data.text)
     await ports.people().lock_users(session, {actor.id})
     await _lock(session)
     await _ensure_defaults(session)
@@ -127,6 +121,23 @@ async def publish(session: AsyncSession, data: NoticeTextCreate, actor: User) ->
         return active, False
     filled = _fill(words, await ports.facts().notice_details(session))
     return await _add(session, data.language, words, filled, active, actor), True
+
+
+async def filled_in(session: AsyncSession, raw: str) -> str | None:
+    """The text *raw* as bots would post it, checked as :func:`publish` does; None while a setting it needs is empty."""
+    return _fill(_checked(raw), await ports.facts().notice_details(session))
+
+
+def _checked(raw: str) -> str:
+    """The text as stored; 422 when it is empty or a placeholder is misspelt."""
+    words = chat_text.clean(raw)
+    if not words:
+        raise ValidationError(_("The text is empty"), field="text")
+    for name in _BRACKETS.findall(words):
+        meant = name.strip().lower().replace("z", "s")
+        if meant in PLACEHOLDERS and name != meant:
+            raise ValidationError(_("Write the placeholders as [organisation] and [contact]"), field="text")
+    return words
 
 
 async def republish(session: AsyncSession, changed: Collection[str], actor: User) -> None:
