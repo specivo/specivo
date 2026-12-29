@@ -4,7 +4,9 @@ An agent that is in the chat reads it and its requests, then comments on an issu
 manages the project may open the agent's session and the evidence trail of the comment, and must not learn from them
 that there is a chat. Once the chat is open to the project they see the steps, and an administrator always does: the
 positive controls. The steps in a chat or a meeting that was deleted are for administrators alone. A step that names
-none, such as a request for the list of chats, tells only that a tool was used and is shown to all.
+none, such as a request for the list of chats, tells only that a tool was used and is shown to all. A write over REST is
+known by its route: with the number of a chat it is shown to who may open the chat. One that names no chat by number, a
+request by its id or the start of a new chat, is for administrators alone.
 """
 
 from __future__ import annotations
@@ -54,14 +56,10 @@ GONE_MEETING = "meeting:{key}/999"
 #: answer is searched for the start of the route.
 MARKED = "/api/v1/projects/{project_key}/conversations/chat/{number}"
 DISMISSED = "/api/v1/projects/{project_key}/conversation-requests/{request_id}"
+STARTED = "/api/v1/projects/{project_key}/conversations/connect-codes/"
 #: Steps that name no chat, and are in every answer.
 NEUTRAL = ("show_issue", "list_conversations", "conversation_report")
 every_surface = pytest.mark.parametrize("surface", SURFACES, ids=lambda s: s.id)
-#: Known: steps are filtered by the issues and pages they name, not by chats. The fix turns these into passes, and
-#: ``strict`` then asks for this mark to go. A failed control (``pytest.fail``) is no expected failure.
-known_leak = pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="agent steps name chats their reader may not open"
-)
 
 
 @pytest.fixture
@@ -80,7 +78,7 @@ async def chats(client: AsyncClient, db_session: AsyncSession, no_ai_instance: A
         external_session_id="chat-reader",
         started_at=now - timedelta(hours=1),
         last_activity_at=now,
-        tool_call_count=9,
+        tool_call_count=10,
     )
     db_session.add(window)
     await db_session.flush()
@@ -96,6 +94,7 @@ async def chats(client: AsyncClient, db_session: AsyncSession, no_ai_instance: A
             _rest(cw, f"{MARKED}/passages/{{passage_number}}/request/", number=cw.number, passage_number=4),
         ),
         ("api_request", _rest(cw, f"{DISMISSED}/dismiss/", request_id=cw.ids["request"])),
+        ("api_request", _rest(cw, STARTED)),
         ("issue_read", {"tool": "show_issue", "issue_ref": cw.ids["issue"]}),
     )
     for minute, (event, details) in enumerate(calls):
@@ -142,14 +141,16 @@ async def _told(client: AsyncClient, cw: ChatLeakWorld, who: str, surface: Surfa
     body = as_read(resp.text)
     if missing := [step for step in NEUTRAL if step not in body]:
         pytest.fail(f"{surface.id} does not show {missing} to {who}: {body[:300]}")
-    return {m for m in (*cw.forbidden, REDACTED, GONE_MEETING.format(key=cw.key), MARKED, DISMISSED) if m in body}
+    return {
+        m for m in (*cw.forbidden, REDACTED, GONE_MEETING.format(key=cw.key), MARKED, DISMISSED, STARTED) if m in body
+    }
 
 
 @every_surface
 async def test_an_administrator_sees_every_step(
     client: AsyncClient, db_session: AsyncSession, chats: ChatLeakWorld, surface: Surface
 ) -> None:
-    every = {chats.item_ref, GONE_MEETING.format(key=chats.key), MARKED, DISMISSED}
+    every = {chats.item_ref, GONE_MEETING.format(key=chats.key), MARKED, DISMISSED, STARTED}
     assert every <= await _told(client, chats, "admin", surface)
     await _run(db_session, chats.removal())
     assert every <= await _told(client, chats, "admin", surface)
@@ -160,10 +161,11 @@ async def test_a_manager_sees_the_steps_in_a_chat_open_to_them(
     client: AsyncClient, db_session: AsyncSession, chats: ChatLeakWorld, surface: Surface
 ) -> None:
     await _run(db_session, chats.opening())
-    assert {chats.item_ref, MARKED} <= await _told(client, chats, "manager", surface)
+    told = await _told(client, chats, "manager", surface)
+    assert {chats.item_ref, MARKED} <= told
+    assert not {DISMISSED, STARTED, GONE_MEETING.format(key=chats.key)} & told
 
 
-@known_leak
 @pytest.mark.parametrize("deleted", [False, True], ids=["restricted", "deleted"])
 @every_surface
 async def test_a_manager_outside_is_not_told_of_the_chat(
@@ -174,7 +176,6 @@ async def test_a_manager_outside_is_not_told_of_the_chat(
     assert await _told(client, chats, "manager", surface) == set()
 
 
-@known_leak
 async def test_the_trail_tool_tells_a_manager_outside_nothing_of_the_chat(
     db_session: AsyncSession, chats: ChatLeakWorld
 ) -> None:
@@ -183,7 +184,7 @@ async def test_the_trail_tool_tells_a_manager_outside_nothing_of_the_chat(
     said, failed = await answer(chats, db_session, manager, tool("specivo_agent_session"), args)
     if failed or any(step not in said for step in NEUTRAL):
         pytest.fail(f"not the trail that was expected: {said[:300]}")
-    assert not [m for m in (*chats.forbidden, MARKED, DISMISSED) if m in said]
+    assert not [m for m in (*chats.forbidden, MARKED, DISMISSED, STARTED) if m in said]
 
 
 async def _run(db: AsyncSession, changes: Sequence[UpdateBase]) -> None:
