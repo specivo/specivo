@@ -1730,6 +1730,25 @@ Content-Security-Policy and `Cross-Origin-Resource-Policy: same-origin`. What th
 Only let people you trust upload recordings to projects whose readers you cannot vouch for, or
 convert recordings before you upload them. Admin, Settings, **Meeting recordings** says the same.
 
+## Conversations administration {#conversations-administration}
+
+Administrators run everything around conversations under **Admin → Conversations**. Nobody else can open
+these pages.
+
+| Tab | What you do there |
+|---|---|
+| **Sources** | Connect a bot, get its API key, pause a source, see how many chats it brings and when it last sent something. See [Set up a source](../integrations/chat-sources.md#set-up-a-source) |
+| **Recording notice** | Say who records and whom to ask, write the text the bots post, see how many chats still show an older one. See [Recording chats](recording-chats.md#the-notice) |
+| **Retention and storage** | See the settings, what the next run deletes, the legal holds and the size of each month. See [below](#conversation-retention) |
+| **Erasure requests** | Delete what is stored about one person. See [below](#erasure-requests) |
+
+**Retention and storage** changes nothing: the settings are in the environment. It warns when next month's
+storage is missing, when a month cannot be deleted, and when the daily check has not run for two days.
+In all three cases look at the Celery worker and `celery-beat` first.
+
+Clients have pages of their own, for people who are not administrators too: see
+[Clients](../integrations/chat-sources.md#clients).
+
 ## How long conversations are kept {#conversation-retention}
 
 Chats are kept for 24 months, e-mail conversations for 36, and meeting transcripts for good. Three
@@ -1807,9 +1826,9 @@ runs delete the text and the recordings that are past their time.
 
 ### See what the next run deletes
 
-`GET /api/v1/admin/conversations/retention/`, for administrators, shows the settings, the time of the
-next run, the months and conversations that lose messages, and how many. It changes nothing. Check
-it after you lower a setting and restart the API and the workers: what the run deletes can only be
+**Admin → Conversations → Retention and storage** shows the settings, the time of the next run, the months
+and conversations that lose messages, and how many. `GET /api/v1/admin/conversations/retention/` answers
+the same for administrators. Neither changes anything. Check it after you lower a setting and restart the API and the workers: what the run deletes can only be
 restored from a [backup](backup-restore.md).
 
 A month shown as `blocked` stays, because rows of another month refer to it. Each run that deletes
@@ -1822,9 +1841,19 @@ next day. A backup with `pg_dump` keeps every table busy while it runs, so do no
 
 When somebody asks you to delete what Specivo stores about them, an administrator can erase their
 messages and what they said in meetings, in all projects at once. **An erasure cannot be undone.**
-There is no page for it yet. The API needs an administrator signed in with a browser; every API key is
-refused with `403 api_key_not_allowed`, an administrator's own too. Send the calls from the
-browser's developer tools on a Specivo page, with the session cookie and the `X-CSRF-Token` header.
+Do it under **Admin → Conversations → Erasure requests**, signed in with a browser. An API key cannot erase
+anybody: every key is refused with `403 api_key_not_allowed`, an administrator's own too.
+
+1. Choose **New request** and pick everything that is this one person: their accounts in every chat
+   source, and their entries as a person without an account in every project. You can search by name, user
+   name or the account's id. Tick the box if nothing from these accounts may be stored again.
+2. Look at the preview. It names the person and the conversations, never a message, and says what stays and
+   why. Nothing is erased yet.
+3. Type the phrase it shows, such as `ERASE 12`, and confirm. A preview is valid for 24 hours.
+4. Follow the progress on the same page. The work goes on in the background when you leave it. At the end it
+   shows the report, which holds numbers and references, and no name or text.
+
+The rest of this section describes each step as the API gives it. The page shows the same facts in words.
 
 A person with a Specivo account is not erased this way: a chat account that is linked to a user is
 refused with `409 account_linked_to_user`. [Remove the link](../integrations/chat-sources.md#link-your-own-chat-account)
@@ -1832,7 +1861,7 @@ first if the messages should go.
 
 ### 1. Ask for a preview
 
-`POST /api/v1/admin/conversations/erasure-requests/` with everything that is this one person: their
+The request is `POST /api/v1/admin/conversations/erasure-requests/` with everything that is this one person: their
 accounts at the chat sources, the external participants, or both.
 
 ```json

@@ -58,8 +58,8 @@ your own that leaves them out.
 
 ### Fill in who you are
 
-`[organisation]` and `[contact]` in a text are replaced by two settings. There is no page for this yet, so
-an administrator uses the API:
+`[organisation]` and `[contact]` in a text are replaced by two settings. An administrator fills them in under
+**Admin → Conversations → Recording notice**, or with the API:
 
 ```bash
 curl -X PUT https://specivo.example.com/api/v1/admin/conversations/notice-settings/ \
@@ -71,6 +71,10 @@ Do this first. While a text names a setting that is empty, the bot is refused wi
 and cannot post it, so no new chat starts recording.
 
 ### Write your own text
+
+On the same page, open a language, change the text and choose **Preview**: you see it as the people in a chat
+will, with the organisation and the contact filled in. **Publish** makes it the current text at once. To add
+a language, type its code below the list. The API does the same:
 
 ```bash
 curl -X POST https://specivo.example.com/api/v1/admin/conversations/notice-texts/ \
@@ -91,7 +95,7 @@ curl -X POST https://specivo.example.com/api/v1/admin/conversations/notice-texts
 
 A new text, or a changed organisation or contact in a text that names it, is a new version. Every chat
 that was told in that language shows its notice as `out_of_date` until the bot has posted the new one.
-**Recording does not stop meanwhile**: the people there know that they are recorded. If the change is one
+The page counts these chats for each language. **Recording does not stop meanwhile**: the people there know that they are recorded. If the change is one
 they must know about first, such as a new purpose, [pause the source](../integrations/chat-sources.md#set-up-a-source)
 before you publish it.
 
