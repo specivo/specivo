@@ -91,7 +91,9 @@ def test_a_bot_connects_with_what_the_page_showed_and_a_person_is_erased(
     bot.connect(code.json()["code"], "Harbour rollout")
     bot.says(dana, WORDS)
     bot.says(SAM, "It stays")
-    page.goto(f"{SECTION}sources/")
+    # The newest source is on the last page: other tests leave theirs.
+    last = (db_value("SELECT count(*) FROM conv.sources") + 24) // 25
+    page.goto(f"{SECTION}sources/?page={last}")
     row = page.get_by_test_id("source-row").filter(has_text=f"ACME bot {key}")
     expect(row.get_by_test_id("source-chats")).to_have_text("1")
 
