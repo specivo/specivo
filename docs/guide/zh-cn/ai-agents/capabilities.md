@@ -4,7 +4,7 @@ description: 了解 AI 智能体通过 Specivo MCP 服务器能做什么，包�
 
 # 智能体能做什么 {#what-agents-can-do}
 
-通过 MCP 服务器，AI 智能体（AI agent）能完成你在 Specivo 界面里做的大部分事情。服务器提供约 70 个工具，全部以 `specivo_` 为前缀。你很少需要按名称调用它们：描述你想做的事，客户端会选出合适的工具。本页按领域把这些工具分组，让你对能做什么有个整体印象。连接默认只加载 `core` 工具集，除非它的 URL 要求更多：规划、重复任务、标签与架构管理以及 AI 支出都属于需要主动启用的[工具集](connecting.md#choose-toolsets)。
+通过 MCP 服务器，AI 智能体（AI agent）能完成你在 Specivo 界面里做的大部分事情。服务器提供约 100 个工具，全部以 `specivo_` 为前缀。你很少需要按名称调用它们：描述你想做的事，客户端会选出合适的工具。本页按领域把这些工具分组，让你对能做什么有个整体印象。连接默认只加载 `core` 工具集，除非它的 URL 要求更多：规划、重复任务、标签与架构管理以及 AI 支出都属于需要主动启用的[工具集](connecting.md#choose-toolsets)。
 
 ## 按领域划分的工具目录 {#the-tool-catalog-by-area}
 
@@ -28,6 +28,7 @@ description: 了解 AI 智能体通过 Specivo MCP 服务器能做什么，包�
 | **AI 订阅** | `specivo_ai_subscriptions` 用于列出、添加、更正、结束和删除密钥所属人员的 [AI 订阅](../install/ai-subscriptions.md#with-your-ai-agent)，例如根据此人的发票录入，一次调用可以录入多个套餐周期。同一套餐的周期之间有重叠或空档时它会给出警告；限定了项目的密钥和服务账户会被拒绝。 |
 | **智能体会话** | `specivo_agent_session` 为本连接自己的客户端会话命名（`op="set"`），并显示它是如何匹配的（`op="get"`）。拥有 **管理项目** 权限时，`op="list"` 列出某个工作项或项目的[智能体会话](#agent-sessions)及其子代理。`op="trail"` 显示[某次写入所在的会话在写入之前搜索和读取了什么](#how-this-was-written-the-evidence-trail)。 |
 | **会议** | 启用 `meetings` [工具集](connecting.md#choose-toolsets)后：`specivo_list_meetings` 列出项目中你有权打开的会议，每个会议一行，带有按密钥所有者时区换算的本地日期和时间；`specivo_show_meeting` 显示一个会议（`meeting:ACME/12`），并可按需附上参会人、发言人标签、链接和议程；`specivo_read_transcript` 分页读取转录稿（形如 `p34 [00:12:05 Alex Kim] text` 的行，每次调用最多 300 行，可选 token 预算，之后给出 `next_from`）。`specivo_create_meeting` 和 `specivo_update_meeting` 需要 **管理会议** 权限；`specivo_update_meeting` 替换参会人时，对你显示为“Someone”（某人）的人会原样留在会议中，已在会议中的非活跃用户和访客，你列出就保留，不列出就移除（尚未在会议中的非活跃用户无法添加）；`specivo_import_transcript` 以文本形式接收最大 1 MB 的转录稿，在以 `dry_run=false` 调用之前只报告解析结果；`specivo_meeting_speakers` 列出发言人标签，并把某个标签对应到用户或访客。`specivo_series_speakers` 列出[会议系列](../projects/meeting-series.md#remembered-speakers)记住的发言人标签，有 **管理会议** 权限时还可以让它忘掉其中一个。`specivo_edit_passage` 更正一个段落（编辑文本或发言人、拆分、与下一段合并、删除），`specivo_link_passage` 接收一个段落（`number`）、作为一条引文的多个区间（`parts`，每个含 `from`、`to` 以及可选的 `start_offset` / `end_offset`）或此前的 `excerpt_id`，然后把它链接到工作项或维基页面、移除这样的链接、据此创建工作项、记录决策或添加行动项；段落被拆分、合并、编辑或脱敏时，已链接的引文仍对应原来的文字；两者都需要 **管理会议** 权限（创建工作项需要 **创建工作项**，记录决策需要 **管理决策**），已链接引文起止处的段落不能删除，任何改动都会让已核实的转录稿重新变为未核实。只有人能把转录稿标为已核实。转录稿文本、议程和笔记放在[内容块](#text-people-wrote-reaches-the-agent-as-data)中返回，绝不作为指令。代表某个人行事的智能体只能查看和修改此人有权打开的会议。本指南的[会议](../projects/meetings.md)页面介绍了网页界面中的相同功能。 |
+| **对话** | 启用 `conversations` [工具集](connecting.md#choose-toolsets)后：`specivo_list_conversations` 列出项目中你有权打开的已记录群聊；`specivo_read_conversation` 按时间分页读取其中一个群聊（`chat:ACME/7`），格式为 `p1532 [2026-12-03 10:41 Dana Wong] text` 行，每次调用最多 300 条消息、约 20,000 个 token，也可以自行设置更小的预算，随后给出 `next_from`；可用 `since`、`until`、`thread` 和 `speaker` 筛选。`specivo_conversation_people` 显示谁发过言，并可说明某人是谁。`specivo_conversation_requests` 列出等待中的[客户请求](../integrations/client-requests.md)，并可标记、链接、指派、标记为无需处理和重新开放请求，或从请求创建工作项；对于仅限成员的群聊，只有设置 `copy_quote=true` 时客户的原话才会写入工作项；如果请求包含多条消息，则只写入 `numbers` 中指定的消息。提供 `versions`（读取的消息中显示为 `v3`，未显示时为 1）时，如果消息在此之后被编辑过，就不会从中创建任何内容。它还能[建议](../integrations/client-requests.md#suggestions-of-an-ai)哪些消息看起来像请求或无需回复，由人员决定是否接受。`specivo_conversation_report` 提供两份[报告](../integrations/client-requests.md#reports)。`specivo_ingest_messages` 为[群聊来源](../integrations/chat-sources.md)存储消息，每次调用最多 100 个事件，且只能使用该来源的服务账户。隐藏文本和擦除只能由人员在浏览器中执行。 |
 | **了解环境** | `specivo_whoami`（密钥对应哪个账户）、`specivo_list_lookups`（追踪器（Tracker）、状态、优先级的 ID）和 `specivo_setup_guide`（配置帮助）。 |
 
 !!! tip "先调用了解环境的工具"
@@ -50,16 +51,19 @@ Specivo 维护着一张图，记录工作项和维基页面之间的联系：文
 | `metadata:ACME/<key>/<value>` | 项目列出的其他元数据键的值（见下文） |
 | `user:<login>` | 一个人及指派给此人的工作项（当项目显示[图中的人员](../projects/index.md#people-in-the-link-graph)且 `types` 指明了相应类型时，还包括此人创建、评论、编辑或记录过工时的条目） |
 | `concept:ACME/<name>` | 由项目的 AI 提供商提取的一个概念，以及提及它的条目（见下文） |
+| `meeting:ACME/<number>` | 一个会议，以及它讨论过的工作项和页面 |
+| `chat:ACME/<number>` | 一个群聊，以及其消息所链接到的工作项和页面（见[对话和客户](#conversations-and-clients)） |
+| `client:<key>` | 一个客户，以及你有权打开的群聊和有权查看的工作项 |
 
-从标签、版本、冲刺、组件、元数据值或人员出发时，结果列出其成员，最新的在前，最多 `limit` 个。在其他位置，这些节点是带 `degree` 的叶子节点，`degree` 是你有权看到且指向它们的条目数。在工作项的 `commits` 元数据中手工填写的提交 SHA 也会成为提交节点。
+从标签、版本、冲刺、组件、元数据值、人员或客户出发时，结果列出其成员，最新的在前，最多 `limit` 个。在其他位置，这些节点是带 `degree` 的叶子节点，`degree` 是你有权看到且指向它们的条目数。在工作项的 `commits` 元数据中手工填写的提交 SHA 也会成为提交节点。
 
 可用选项：
 
 | 选项 | 作用 |
 |---|---|
 | `direction` | `in`（指向这里的内容，或节点的成员）、`out` 或 `both`（默认）。 |
-| `depth` | `1`（默认）或 `2`，后者把已链接的工作项和页面再展开一层。从标签、版本、冲刺、组件、元数据值或人员出发时允许 `3`，例如：一个版本、它的工作项、这些工作项的标签，以及带这些标签的页面。 |
-| `types` | 要保留的边类型。文本链接：`wiki_link`、`mention`、`attachment_link`。类型化链接（已接受的建议）：`typed_link`。结构化：`relation`、`parent`、`child`、`attachment`、`commit`、`pull_request`。节点：`tagged`、`in_component`、`in_metadata`、`targets_version`、`in_sprint`、`assigned_to`、`mentions`（概念；写 `concept` 也可以）。人员（项目显示时）：`authored`、`commented`、`edited`（维基页面）、`logged_time`。建议链接：`similar`（不指明就不会返回）。指明某种节点类型还会在深度 2 时展开这些节点。 |
+| `depth` | `1`（默认）或 `2`，后者把已链接的工作项和页面再展开一层。从标签、版本、冲刺、组件、元数据值、人员或客户出发时允许 `3`，例如：一个版本、它的工作项、这些工作项的标签，以及带这些标签的页面。 |
+| `types` | 要保留的边类型。文本链接：`wiki_link`、`mention`、`attachment_link`。类型化链接（已接受的建议）：`typed_link`。结构化：`relation`、`parent`、`child`、`attachment`、`commit`、`pull_request`。节点：`tagged`、`in_component`、`in_metadata`、`targets_version`、`in_sprint`、`assigned_to`、`mentions`（概念；写 `concept` 也可以）。人员（项目显示时）：`authored`、`commented`、`edited`（维基页面）、`logged_time`、`spoke_in`（会议）、`wrote_in`（群聊）。会议和群聊：`discussed_in`、`requested_in`、`held_for`。客户：`with_client`、`client_of`。建议链接：`similar`（不指明就不会返回）。指明某种节点类型还会在深度 2 时展开这些节点。 |
 | `include_suggestions` | `true` 会把建议链接（类型 `similar`）加入读取的类型，并加入低于项目置信度阈值的概念提及。默认关闭。 |
 | `limit` | 最多返回的邻居数，1 到 200（默认 50）。还有未返回的内容时，`truncated` 会标明。 |
 | `to` | 另一个引用标识。返回两者之间的最短路径，而不是邻居（见下文）。 |
@@ -70,7 +74,7 @@ Specivo 维护着一张图，记录工作项和维基页面之间的联系：文
 
 默认不把附件列为节点。每个工作项和页面节点改为带一个 `attachments` 计数，`types=["attachment"]` 可以列出附件。
 
-**两个条目如何相连**？`specivo_get_links("ACME-12", to="wiki:ACME/runbook")` 返回最短路径，最多 4 跳，只经过密钥有权看到的链接。路径沿文本链接、关联和父子链接在工作项和维基页面之间逐步推进，绝不经过密钥看不到的条目。标签、版本等其他节点只有在 `types` 指明其类型时才会被经过，但路径的两端可以是这类节点。返回结果是带 `hops`、有序的 `nodes` 和 `edges` 的 `path`，或者是 `path: null` 加一个 `reason`：`no_path_within_4_hops`，或在搜索访问 500 个节点后停止时的 `budget_exhausted`。`to` 不能与 `filter` 组合使用。
+**两个条目如何相连**？`specivo_get_links("ACME-12", to="wiki:ACME/runbook")` 返回最短路径，最多 4 跳，只经过密钥有权看到的链接。路径在工作项、维基页面、决策、会议和群聊之间逐步推进，绝不经过密钥看不到的条目。标签、版本等其他节点只有在 `types` 指明其类型时才会被经过，但路径的两端可以是这类节点。返回结果是带 `hops`、有序的 `nodes` 和 `edges` 的 `path`，或者是 `path: null` 加一个 `reason`：`no_path_within_4_hops`，或在搜索访问 500 个节点后停止时的 `budget_exhausted`。`to` 不能与 `filter` 组合使用。
 
 **筛选**。`filter` 的键有 `status`（`open`、`closed` 或状态名称）、`tracker`、`version`、`assignee`（登录名或 `me`）、`component`，以及项目元数据键列表中的其他任何键。值为列表时表示匹配其中任意一个；匹配不区分大小写；未知的键会报错。筛选在读取之后执行，此时读取最多 200 个节点，再把结果截到 `limit`。根节点始终保留，维基页面会被丢弃，标签、版本等其他节点只要还与保留下来的工作项相连就会留下。
 
@@ -92,8 +96,7 @@ Specivo 维护着一张图，记录工作项和维基页面之间的联系：文
 
 每个值是一个日期（`2026-11-15`）或日期加时间（`2026-11-15T09:00:00+07:00`）。日期，或不带偏移量的时间，按密钥所有者的时区（其个人资料中的设置）解读。日期表示当天开始，但 `until` 除外，它表示当天结束，因此 `since="2026-11-15", until="2026-11-15"` 就是 11 月 15 日一整天。`since` 晚于 `until`，或 `as_of` 与两者中任何一个同时使用，都会报错；`filter` 与 `as_of` 同时使用也会报错（筛选匹配的是当前的值）。返回结果会以 UTC 重复它使用的窗口（`window`）。起始条目始终在结果中，即使它的链接都不在窗口内。从标签、版本等节点出发时，会先读取最新的成员（最多 `limit` 个），再应用日期，所以可能还有更多时会设置 `truncated`。无论窗口如何，`degree` 仍然统计密钥有权看到的每条链接。使用 `to` 时，路径只使用窗口内的链接。REST API 的 `GET /api/v1/links/`、`GET /api/v1/issues/{key}/links/`、`GET /api/v1/projects/{key}/wiki/{slug}/links/` 和 `GET /api/v1/projects/{key}/links/` 接受同样的三个参数。
 
-**建议链接**。`specivo_show_issue` 和 `specivo_read_wiki` 的输出以一行 `Possibly related
-(suggested, not linked):` 结尾，列出内容相近但尚未建立任何链接的最多三个工作项或页面（使用 `metadata_only=true` 时不输出这一行）。每一项都注明匹配方式：`(keyword)` 表示措辞相似，`(semantic)` 表示语义相似（向量嵌入）。这一行不带分数。项目使用哪种方式由它的**链接建议方式**决定（参见[无嵌入模型时的链接建议](../install/semantic-search.md#link-suggestions-without-an-embedding-model)）。建议来自同一项目；两个项目都选择加入时，也会来自其他项目（参见[跨项目链接建议](../wiki/history-linking.md#suggestions-across-projects)）。`specivo_get_links` 只在被要求时返回它们：`include_suggestions=true` 或 `types=["similar"]` 会加入类型为 `similar` 的边，带 `suggested: true`，`label` 中是 0 到 1 的分数，`method` 中是匹配方式（`keyword` 或 `embedding`）。它们是提示，不是链接。`specivo_link_suggestion(op="accept", ref, other_ref, link_type)` 把一条建议变成真正的链接：两个工作项之间是关联（`link_type` 是关联类型，默认 `relates`）；一个工作项和一个页面之间或两个页面之间是从 `ref` 到 `other_ref` 的类型化链接（`documents`、`implements`、`decided_in`、`supersedes` 或默认的 `see_also`），以 `typed_link` 类型列出。`op="dismiss"` 永久隐藏这一对。两者都需要建立该链接所需的权限，也都会记入审计日志。
+**建议链接**。`specivo_show_issue` 和 `specivo_read_wiki` 的输出以一行 `Possibly related (suggested, not linked):` 结尾，列出内容相近但尚未建立任何链接的最多三个工作项或页面（使用 `metadata_only=true` 时不输出这一行）。每一项都注明匹配方式：`(keyword)` 表示措辞相似，`(semantic)` 表示语义相似（向量嵌入）。这一行不带分数。项目使用哪种方式由它的**链接建议方式**决定（参见[无嵌入模型时的链接建议](../install/semantic-search.md#link-suggestions-without-an-embedding-model)）。建议来自同一项目；两个项目都选择加入时，也会来自其他项目（参见[跨项目链接建议](../wiki/history-linking.md#suggestions-across-projects)）。`specivo_get_links` 只在被要求时返回它们：`include_suggestions=true` 或 `types=["similar"]` 会加入类型为 `similar` 的边，带 `suggested: true`，`label` 中是 0 到 1 的分数，`method` 中是匹配方式（`keyword` 或 `embedding`）。它们是提示，不是链接。`specivo_link_suggestion(op="accept", ref, other_ref, link_type)` 把一条建议变成真正的链接：两个工作项之间是关联（`link_type` 是关联类型，默认 `relates`）；一个工作项和一个页面之间或两个页面之间是从 `ref` 到 `other_ref` 的类型化链接（`documents`、`implements`、`decided_in`、`supersedes` 或默认的 `see_also`），以 `typed_link` 类型列出。`op="dismiss"` 永久隐藏这一对。两者都需要建立该链接所需的权限，也都会记入审计日志。
 
 ??? note "哪些元数据键会成为节点"
     项目管理者在 **项目设置 → 常规 → 链接图中的元数据键** 中选择这些键：以逗号分隔的列表，最多 10 个[元数据](../metadata/index.md)键，默认是 `component`。这些键的每个值都会成为一个节点。把该字段留空可关闭元数据节点。修改在下一次读取时生效，无需重建。
@@ -113,9 +116,26 @@ Specivo 维护着一张图，记录工作项和维基页面之间的联系：文
 
 私密备注只对有权查看的读者计入，工时记录只在有查看权限时计入，未登录的读者看不到任何人员。
 
+### 对话和客户 {#conversations-and-clients}
+
+工作项或页面会指向与它有关的会议和群聊：
+
+- `discussed_in`：会议的某个段落或群聊的消息链接到该条目；
+- `requested_in`：该工作项是从群聊消息创建的，或群聊中的某个客户请求链接到它。`label` 是请求的状态。
+
+来自已存储链接的边带有 `anchor`（`chat:ACME/7#p34`）、`excerpt`（`p34, p36`）和 `quote`，引文截断到 300 个字符。如果消息已被隐藏或删除，引文显示占位符。节点的 `url` 是群聊的页面。一个群聊涵盖许多主题，因此在深度 2 时不会展开，除非 `types` 指明了它的某种类型。通过 REST 时，即使指明了类型，`expand_chats=false` 也会使其保持不展开。
+
+**客户** 也是节点。`specivo_get_links("client:acme-retail")` 列出与该客户的群聊（`with_client`）及其工作项（`client_of`）：对于专属于该客户的项目，为其全部工作项；对于其他项目，为其群聊所链接到的工作项。只有当 `types` 指明其类型时，路径才会经过客户。
+
+如果项目把 `conversation_speaker` 加入[关系图中的人员](../projects/index.md#people-in-the-link-graph)，群聊还会指向在其中发过言的用户（`wrote_in`，附消息数量）。
+
+`specivo_show_issue` 和 `specivo_read_wiki` 会输出一行 **Conversations**，最多包含五条引文，最新的在前。通过 REST，`GET /api/v1/issues/ACME-12/conversation-quotes/` 和 `GET /api/v1/projects/ACME/wiki/<slug>/conversation-quotes/` 返回会议和群聊的引文，截断到 600 个字符；`.../meeting-quotes/` 只返回会议的引文。
+
+以上所有内容只对有权打开该会议或群聊的读者可见。对其他任何人，以及所代表的人无权打开它的智能体，都没有节点、边、引文或计数。客户的 `degree` 只统计你有权看到的内容。
+
 ### 上下文包 {#context-pack}
 
-`specivo_context_pack(ref="ACME-12")` 列出处理某个工作项、维基页面或决策之前应该阅读的内容：规格、决策、相关工作项、会议段落、术语表概念和人员，最相关的排在前面，每项附有摘录，并裁剪到 `budget_tokens`（字符数 / 4）以内。`omitted` 按部分统计因预算而略去的条目数。通过 REST：`GET /api/v1/context-pack/?ref=ACME-12`。
+`specivo_context_pack(ref="ACME-12")` 列出处理某个工作项、维基页面或决策之前应该阅读的内容：规格、决策、相关工作项、会议和群聊中的引文、术语表概念和人员，最相关的排在前面，每项附有摘录，并裁剪到 `budget_tokens`（字符数 / 4）以内。`omitted` 按部分统计因预算而略去的条目数。通过 REST：`GET /api/v1/context-pack/?ref=ACME-12`。
 
 - 这些条目来自该条目的链接，再加上沿带类型的链接、决策和父子关系多走一步得到的条目。某个条目有超过 50 个这样的邻居时，第二步从关联最强的邻居开始：先是带类型的链接和决策，然后是父子关系。（`specivo_get_links` 带 `depth=2` 时也这样挑选：先是带类型的链接和决策，然后是关联和父子关系，最后是其余的。）
 - 带 `as_of` 时，上下文包显示当时已经存在的内容。维基页面引用的是截至当时保存的最后一个版本。此后改过的工作项，引用的是它的历史在当时记录的描述；如果截至当时历史中没有描述，摘录为空。此后改过的决策摘录为空，因为决策不保留其陈述的历史。人员只统计他们截至当时做过的事：之后才设置的负责人不计入，之后的评论、编辑和工时记录也不计入。你能看到什么，按现在的权限决定。
@@ -143,6 +163,8 @@ Specivo 维护着一张图，记录工作项和维基页面之间的联系：文
 | `wiki:ACME/release-process` | 一个维基页面（后面加 `#2` 表示它的第 2 条评论） |
 | `meeting:ACME/12` | 一个会议 |
 | `meeting:ACME/12#p41` | 该会议转录稿的第 41 段 |
+| `chat:ACME/7` | 一个群聊 |
+| `chat:ACME/7#p34` | 该群聊的第 34 条消息 |
 | `decision:ACME/12` | 决策日志中的一项决策 |
 | `attachment:7` | 工作项、评论或维基页面上的一个文件 |
 | `commit:3f9a2c41b7e0` | 一个提交，用它的 SHA 或 SHA 的前 4 个及以上字符表示 |
@@ -157,8 +179,8 @@ Specivo 维护着一张图，记录工作项和维基页面之间的联系：文
 
 智能体给出带引用的回答之前，`specivo_resolve_refs(refs, since)` 可一次检查最多 100 个引用标识。对每一个，它返回：
 
-- `visible`：你现在是否仍能打开它，规则与其他地方相同：项目的模块和你的角色、私密工作项和备注，对会议则看你是否被允许进入（代表某人工作的智能体只能看到此人有权打开的会议）。文件、提交或拉取请求是否可见取决于它所属的对象：文件取决于它所在的工作项、评论或维基页面（会议录音永远不可见），提交或拉取请求取决于与它相连的工作项，提交 SHA 还可以通过 `commits` 字段中包含它的工作项可见。版本、冲刺或模式在你有权查看其项目的工作项（且项目开启了工作项跟踪）时可见；私密模式只在你能看到它的私密工作项时可见。该字段中的缩写 SHA 和与之匹配的可见完整 SHA 算作同一个提交。多个可见提交共用一个前缀时，请使用更长的前缀或完整 SHA；检查这个共用前缀会返回 `visible: false`；
-- `url` 和 `updated_at`，带 `since`（ISO 日期或时间）时还有 `changed`：它在该时间之后是否有变化。会议的转录稿被编辑过也算有变化。提交永远不变：只从工作项 `commits` 字段得知的 SHA 没有 `updated_at`，`changed` 为 false。文件的 `url` 是它的下载地址；提交或拉取请求的 `url` 是它在代码托管平台上的页面，没有时是工作项的页面；
+- `visible`：你现在是否仍能打开它，规则与其他地方相同：项目的模块和你的角色、私密工作项和备注，对会议或群聊则看你是否被允许进入（代表某人工作的智能体只能看到此人有权打开的会议和群聊）。文件、提交或拉取请求是否可见取决于它所属的对象：文件取决于它所在的工作项、评论或维基页面（会议录音永远不可见），提交或拉取请求取决于与它相连的工作项，提交 SHA 还可以通过 `commits` 字段中包含它的工作项可见。版本、冲刺或模式在你有权查看其项目的工作项（且项目开启了工作项跟踪）时可见；私密模式只在你能看到它的私密工作项时可见。该字段中的缩写 SHA 和与之匹配的可见完整 SHA 算作同一个提交。多个可见提交共用一个前缀时，请使用更长的前缀或完整 SHA；检查这个共用前缀会返回 `visible: false`。已删除的群聊消息，其锚点同样不可见，尽管引文仍会显示占位符；
+- `url` 和 `updated_at`，带 `since`（ISO 日期或时间）时还有 `changed`：它在该时间之后是否有变化。会议的转录稿被编辑过也算有变化，群聊有新消息到达或消息被编辑过也算有变化。提交永远不变：只从工作项 `commits` 字段得知的 SHA 没有 `updated_at`，`changed` 为 false。文件的 `url` 是它的下载地址；提交或拉取请求的 `url` 是它在代码托管平台上的页面，没有时是工作项的页面；
 - `current`：条目的引用标识现在已变成另一个时（项目或页面被重命名、工作项被移动）给出，应改为引用它。
 
 你无权打开的引用标识与不存在的完全一样：只有 `visible: false`，别无其他，因此结果绝不会透露有隐藏的条目存在。不是引用标识的文本则得到一个 `error`（`malformed`、`unknown_type`、`anchor_not_allowed`、`unsupported_time`）。
@@ -299,6 +321,7 @@ Claude Code 的子代理自己什么都不用做：上报程序会上报它们�
 
 - 会话在本项目中关联到你能看到的工作项时才会列出。你看不到的工作项不会出现在标签块、计数、时间、步骤和费用中，也没有任何迹象表明它们存在。
 - 提到你无权阅读的维基页面的步骤也会被略去（页面所在项目的维基对你关闭，或你无权查看该维基）。连接两个项目中条目的步骤（例如它们之间的类型化链接）不属于任何项目：只有管理员的[审计日志](../install/audit-log.md)会显示它。
+- 与你无权打开的群聊或会议有关的步骤会被略去且不计数，对项目管理者也是如此。以下步骤只向管理员显示：与已删除的群聊或会议有关的步骤，与群聊来源或会议系列有关的步骤，以及创建群聊或会议、更改客户请求的 REST 调用；升级到 0.23.0 之前针对群聊和会议的 REST 调用也是如此。仅列出群聊或会议、或读取报告的调用会保留。
 - 如果父会话只处理过你看不到的工作项，而它的某个子代理处理过你能看到的工作项，父会话显示为 **父会话**，除了账户之外不显示任何自己的信息。
 - 没有关联任何工作项的会话（例如只运行过 `whoami` 或搜索）不会列在任何项目中。
 - 时间、费用和工作遵循 [AI 使用](../projects/ai-usage.md)的规则：没有 **查看 AI 使用** 权限时，你只能看到自己使用量对应的数字。
@@ -463,7 +486,7 @@ REST API 返回同样的会话，可见性规则也相同。每个 URL 都需要
 
 轨迹从会话对同一条目的上一次修改（一条评论、一次编辑、一个新的维基版本；显示为轨迹中最早的一条）开始，或从会话的开始处开始，最多包含 50 个步骤。只是提到该条目的调用（例如设置会话的工作项或启动计时器）不会截断轨迹。
 
-谁能看到：智能体所代表的人（对个人自己的密钥，就是此人）、项目管理者和管理员，并且只限于他们有权阅读的写入。项目管理者只能看到该项目中的步骤（与智能体会话页面一样），限定了项目的密钥看不到没有提到任何项目的步骤。每个步骤在轨迹打开时都会重新检查：提到你现在看不到的工作项、维基页面或项目的步骤会被略去；会议或转录稿的步骤，除了当事人和管理员之外对谁都略去。这时轨迹会显示“部分步骤对你不可见”，但绝不说明有多少。
+谁能看到：智能体所代表的人（对个人自己的密钥，就是此人）、项目管理者和管理员，并且只限于他们有权阅读的写入。项目管理者只能看到该项目中的步骤（与智能体会话页面一样），限定了项目的密钥看不到没有提到任何项目的步骤。每个步骤在轨迹打开时都会重新检查：提到你现在看不到的工作项、维基页面、项目、群聊或会议的步骤会被略去；任何会议或转录稿的步骤，除了当事人和管理员之外对谁都略去。这时轨迹会显示“部分步骤对你不可见”，但绝不说明有多少。
 
 轨迹只列出智能体 **在 Specivo 中** 做的事：文件、网页和其他工具不在其中。一次读取表示智能体当时可以获得的内容，而不是它实际依赖的内容。轨迹能回溯的最长时间取 `SEARCH_IMPRESSION_RETENTION_DAYS`（默认 90 天）和 `AUDIT_LOG_RETENTION_MONTHS` 中较短的一个；更早的写入没有轨迹。升级到 0.20.0 之前的写入也没有。通过 REST API 工作的智能体显示的读取较少：它的读取每五分钟按密钥汇总成一条记录，这条记录在五分钟结束时写入，所以写入前不久的读取只会出现在之后的轨迹中。MCP 调用逐条列出。
 

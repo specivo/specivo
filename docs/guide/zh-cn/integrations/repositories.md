@@ -88,7 +88,7 @@ https://specivo.example.com/hooks/github/0c6caee8-adb8-4f18-a52c-53c866786690/
 
 | 代码托管平台 | 事件 |
 |---|---|
-| GitHub | Pushes（分支和标签）、Pull requests、Pull request reviews、Check runs、Check suites、Workflow runs、Workflow jobs、Deployments、Deployment statuses、Branch or tag creation、Releases；[镜像 Issue](github-issue-mirror.md) 时还需要 Issues |
+| GitHub | Pushes（分支和标签）、Pull requests、Pull request reviews、Check runs、Check suites、Workflow runs、Workflow jobs、Deployments、Deployment statuses、Branch or tag creation、Releases；[镜像 Issue](github-issue-mirror.md) 时还需要 Issues 和 Issue comments |
 | GitLab | Push events、Tag push events、Merge request events（包括审批）、Pipeline events、Job events、Deployment events、Releases events |
 | Gitea、Forgejo | Push、Create、Release、Pull request、Pull request reviewed（approved、rejected、comment），以及服务器支持时的 Workflow run 和 Workflow job（Actions） |
 

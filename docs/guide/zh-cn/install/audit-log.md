@@ -33,7 +33,7 @@ Specivo 会保留一份安全审计日志，记录登录、访问权限变更、
 
 | 事件 | 写入时机 | 详情 |
 |---|---|---|
-| `api_request` | 每次写入一条：`POST`、`PUT`、`PATCH` 和 `DELETE`，请求被拒绝时也会记录 | `method`、`route`（路由模板，例如 `/api/v1/issues/{issue_ref}/`）、`status`（HTTP 状态码）、`auth`（`api_key` 或 `token`），使用密钥时还有 `api_key_id` 和 `api_key_name`，以及 `params`：用于指明对象的路径参数（工作项编号、项目标识、维基 slug、各类 ID）。成功的写入总是单独占一行。一分钟内被拒绝的写入超过 60 次后，其余的会合并为一条 `api_request` 汇总记录（见下文） |
+| `api_request` | 每次写入一条：`POST`、`PUT`、`PATCH` 和 `DELETE`，请求被拒绝时也会记录 | `method`、`route`（路由模板，例如 `/api/v1/issues/{issue_ref}/`）、`status`（HTTP 状态码）、`auth`（`api_key` 或 `token`），使用密钥时还有 `api_key_id` 和 `api_key_name`，以及 `params`：用于指明对象的路径参数（工作项编号、项目标识、维基 slug、各类 ID，以及群聊、会议或决策的编号）。成功的写入总是单独占一行。一分钟内被拒绝的写入超过 60 次后，其余的会合并为一条 `api_request` 汇总记录（见下文） |
 | `api_key_used` | 每个密钥（或令牌）每五分钟一条，汇总其读取请求：`GET` 和 `HEAD` | `reads`（读取次数）、`routes`（时间窗口内读取过的每个路由模板及其次数）、`statuses`（按 HTTP 状态统计的读取次数）、`refused`（返回错误状态的读取次数）、`ips` 和 `user_agents`（窗口内出现过的每个客户端地址和用户代理及其次数，因此即使在第一个来源的窗口内，密钥从第二个地方被使用也能看出来）、`window_seconds` |
 
 与其他记录一样，`api_request` 记录会注明账户、客户端地址、用户代理和请求 ID；如果调用属于某个智能体会话，还会注明该会话（并计入会话的调用总数）。路由涉及项目时，记录会注明项目；但返回 `404` 时除外，因为这可能意味着调用方无权看到该项目，此时项目标识只保留在 `params` 中。在查看页面中，这些记录带有 **API** 标记，并在“资源”列显示 `METHOD route`。
@@ -197,13 +197,20 @@ tail -n 1 /var/lib/specivo-audit/page.ndjson | jq -r '.next_cursor // empty' > /
 
 与任何请求都不匹配的确认链接不会写入记录。参见[个人资料](../getting-started/your-profile.md#changing-your-email-address)。
 
-### 代码仓库提供商变更 {#repository-provider-changes}
+### 代码仓库集成 {#repository-provider-changes}
 
 | 事件 | 账户 | 详情 |
 |---|---|---|
 | `repository_provider_changed` | 保存变更的人 | `old_provider`、`new_provider`、`old_repository`、`new_repository`、`secret_rotated`；记录会注明项目和集成（`repository_integration` 及其 ID） |
 
-更改集成的提供商会为它生成新的 webhook URL 和新的密钥；密钥本身从不写入日志。对代码仓库集成的其他编辑不是审计事件。参见[代码仓库集成](../integrations/repositories.md#change-the-provider)。
+更改集成的提供商会为它生成新的 webhook URL 和新的密钥；密钥本身从不写入日志。参见[代码仓库集成](../integrations/repositories.md#change-the-provider)。
+
+| 事件 | 账户 | 详情 |
+|---|---|---|
+| `issue_replay_key_created` | 创建密钥的人 | `replaced`：是否有另一个密钥因此失效 |
+| `issue_replay_key_removed` | 移除密钥的人 | 无 |
+
+[重放密钥](../integrations/github-issue-mirror.md#issues-that-are-already-open)本身从不写入日志。该行会指明项目和集成。
 
 ### 货币 {#currencies}
 
@@ -349,13 +356,66 @@ CSV 预览、被拒绝的导入以及保存未改动的值都不会写入记录�
 
 如果请求因调用方无权打开会议或会议没有录制文件而被拒绝，这两种事件都不写入。如果智能体被拒绝仅仅是因为它的服务对象无权打开会议，则写入 `on_behalf_of_refused`（权限为 `view_meetings`）。
 
+如果会议写入操作被拒绝仅仅是因为智能体的服务对象无权查看该会议，也会写入一条经过限流的 `on_behalf_of_refused` 事件。这包括该人员在项目中缺少 `view_meetings` 的情况。该行带有项目、所请求的权限，以及操作者、API 密钥和人员的 ID。会议及其内容不会泄露。
+
 缓存服务器（Valkey）不可达时，Specivo 无法在多个工作进程之间识别重复请求。此时每个工作进程各自维护 `meeting_media_played` 的小时窗口：每个工作进程、账户、API 密钥、录制文件、地址和小时最多一条记录，但绝不会一条都没有。下载记录遵循同样的规则：每个工作进程维护自己的窗口（完整下载为一分钟，部分下载为一小时），并把略过的下载次数作为 `suppressed` 计入同一组合的下一条记录。如果工作进程在此之前停止，这个计数就会丢失；这种情况会记录为一条警告日志。
+
+### 客户 {#clients}
+
+| 事件 | 谁 | 详情 |
+|---|---|---|
+| `client_created` | 添加[客户](../integrations/chat-sources.md#clients)的人或智能体 | `project_ids`、`home_project_id` |
+| `client_updated` | 更改客户、将其从归档中恢复、更换其主项目或将其链接到项目的人或智能体 | `changed`（字段名称）；更换主项目时有 `home_project_id`；涉及链接时还有 `linked`、`unlinked` 和 `dedicated`（项目 ID） |
+| `client_archived` | 归档客户的人或智能体 | `changed` |
+
+这些行只用 ID 指明客户，从不使用名称，也从不包含其备注。
+
+### 对话 {#conversations}
+
+| 事件 | 谁 | 详情 |
+|---|---|---|
+| `conversation_connected` | 创建群聊的人或智能体，或连接群聊的机器人 | `kind`、`number`、`access`、`status`、`members`（数量）；机器人还有 `source_id`、`connect_code_id` 和 `connected_by`（生成代码的人） |
+| `conversation_updated` | 更改群聊标题、访问权限、状态或客户的人或智能体 | 与上一行相同但不含 `members`，另有 `changed`（字段名称）；设置新的保留时间时还有 `old_days` 和 `new_days` |
+| `conversation_members_changed` | 更改成员列表的人或智能体；对于已关联的账户，则为发送消息或代码的机器人、设置关联的管理员，或移除关联的人 | `added`、`removed` 和 `role_changed`（用户 ID）、`origin`（`person`，对于[已关联的聊天账户](../integrations/chat-sources.md#link-your-own-chat-account)则为 `verified_identity`） |
+| `conversation_speaker_mapped` | 说明发送者是谁的人或智能体 | `number`、`speaker_id`、`target`（`user`、`external` 或 `none`）、`target_id`、`mapped_by` |
+| `chat_account_linked` | 转交代码的机器人，或设置关联的管理员 | `source_id`、`identity_id`、`user_id`（账户所属的用户）、`by`（`code` 或 `administrator`） |
+| `chat_link_code_checked` | 在关联账户之前询问关联代码属于谁的机器人 | `user_id`（生成代码的人） |
+| `chat_account_unlinked` | 移除关联的用户，或管理员 | 同上；`by` 为 `user` 或 `administrator` |
+| `conversation_deleted` | 删除群聊的人或智能体 | `kind`、`number`、`access`、`status` |
+| `chat_account_do_not_record_changed` | 转达某人要求的机器人，或管理员 | `identity_id`、`source_id`、`do_not_record`、`by`（`user` 或 `administrator`） |
+| `conversation_erasure_previewed` | 查询某次[擦除](configuration.md#erasure-requests)会更改哪些内容的管理员 | 与下一行相同 |
+| `conversation_erasure_requested` | 确认[擦除](configuration.md#erasure-requests)的管理员 | `accounts`（数量）、`external_participant_ids`、`block`、`status`、`counts` |
+| `conversation_erasure_completed` | 无：由执行擦除或放弃擦除的任务写入 | 同上，另有最终的 `counts`、`status`（`done` 或 `failed`）、`error`、`confirmed_by_id` 和 `autonomous` |
+| `conversation_legal_hold_set`、`conversation_legal_hold_cleared` | 为群聊或会议转录稿设置或解除[法律保留](configuration.md#legal-hold)的人或智能体 | `kind`、`number`、`access`、`status` |
+| `conversation_retention_applied` | 无：每日的[保留期限任务](configuration.md#conversation-retention) | `autonomous`、`months_dropped`、`months_held` 和 `months_blocked`（类型和月份）、`partitions_dropped`、`conversations` 和 `conversation_ids`（逐条失去消息的对话，前 500 个）、`messages_deleted`（来自这些对话）、`requests_deleted`、`message_keys_deleted`、`ingest_batches_deleted`、`failures`（未完成的内容和错误类型）、`stopped_early` |
+| `conversation_passage_redacted` | 隐藏消息或其中一部分的人；或服务账户，其群聊删除了一条在这里改为隐藏的消息 | `number`、`passage_number`、`redaction_id`、`revision_id`、`whole`、`history_only`、`hidden_revisions`（计数），以及由群聊删除时的 `reason`（`source_deleted`） |
+| `conversation_passage_deleted` | 删除消息的人或智能体，或其群聊删除了消息的服务账户 | `number`、`numbers`（消息）、`mode`（`purge`：文本已不存在；`hide`：管理员仍可阅读）、`origin`（`person` 或 `source`）；来自来源时还有 `source_id`；如果有人隐藏或删除过来自[导入的文件](../integrations/chat-sources.md#import-older-history)的消息，而群聊中有其他消息取代了它们，则以 `replaced_by` 代替 `mode`（取代它们的消息编号，顺序相同） |
+| `conversation_request_dismissed` | 说明[客户请求](../integrations/client-requests.md)无需处理的人或智能体 | `kind`、`number`、`request_id` |
+| `conversation_request_reopened` | 重新开放请求的人或智能体 | 同上 |
+| `conversation_request_reminded` | 无：由定时任务提醒人员有请求等待过久 | `autonomous`、`requests`（每个请求的新级别，1 或 2，按其 ID 列出）、`notified`（收到通知的人数） |
+| `conversation_request_issue_created` | 从请求创建工作项的人或智能体 | 同上，另有 `issue_id` |
+| `conversation_request_suggestions_asked` | 让项目的 AI 提供商就某个群聊给出[建议](../integrations/client-requests.md#suggestions-of-an-ai)的人或智能体；此操作会将该群聊最近的消息发送给提供商 | `kind`、`number`（群聊）；通过 API 密钥时还有该密钥、其智能体会话，以及 `on_behalf_of` 或 `autonomous` |
+| `conversation_request_suggestion_decided` | 接受或驳回[建议](../integrations/client-requests.md#suggestions-of-an-ai)的人或智能体 | `suggestion_id`、`suggestion`（`request` 或 `no_reply_needed`）、`decision`、`request_id`；通过 API 密钥时还有该密钥、其智能体会话，以及 `on_behalf_of` 或 `autonomous` |
+| `conversation_source_created` | 添加[群聊来源](../integrations/chat-sources.md)的管理员 | `kind`、`status`、`service_account_id`、`settings` |
+| `conversation_source_updated` | 更改来源的管理员 | 同上，另有 `changed`（字段名称） |
+| `conversation_source_paused` | 暂停来源的管理员 | 与更新相同 |
+| `conversation_connect_code_created` | 生成连接代码的人或智能体 | `connect_code_id`、`access` |
+| `conversation_ingested` | 发送消息的服务账户 | `source_id`、`kind`、`number`、`mode`，该次调用中 `stored`、`updated`、`duplicate`、`stale`、`invalid` 和 `dropped` 的事件数量，以及 `totals`（自群聊连接以来的相同计数） |
+| `conversation_history_imported` | 从文件[导入较早的历史记录](../integrations/chat-sources.md#import-older-history)的人或智能体，在导入结束时写入 | `kind`、`number`、`import_id`、`state`（`done`、`failed` 或 `cancelled`）、`error`、`counts`，以及文件中消息的时间范围（`first_at`、`last_at`）；通过 API 密钥时还有该密钥、其智能体会话，以及 `on_behalf_of` 或 `autonomous` |
+| `conversation_edit_suppressed` | 因有人隐藏了消息中的文本而未应用其编辑的服务账户；或发送了曾由他人[从文件导入](../integrations/chat-sources.md#import-older-history)后又删除的消息的账户 | `source_id`、`kind`、`number`、`numbers`（消息）和 `deleted`（其中已删除的消息） |
+| `conversation_ingest_refused` | 调用被拒绝的账户 | `source_id`、`code`（`wrong_account`、`source_paused`、`module_off`、`ingest_not_permitted`、`conversation_paused`、`conversation_archived`、`connect_code_invalid`、`link_code_invalid`、`account_already_linked` 或 `notice_required`），以及已知时群聊的 `kind` 和 `number` |
+| `conversation_notice_changed` | 发布[记录通知](recording-chats.md)文本，或更改其中组织或联系方式的管理员 | 新文本的 `language` 和 `version`；或 `settings`（已更改设置的名称），其后为因此产生新版本的每份文本各写一行 |
+| `conversation_notice_posted` | 上报群聊中的通知，或上报其已置顶或不再置顶的服务账户 | `source_id`、`kind`、`number`、`language`、`version`、`pinned`、`posted_at`、`first_notice_at`（在此之前写的内容不会记录）和 `reported`：群聊中尚未有的每个通知的语言、版本和时间。仅更改 `pinned` 时，每分钟最多写入一次 |
+
+`conversation_ingested` 和 `conversation_ingest_refused` 按来源、群聊、账户和代码每分钟最多写入一次，`conversation_edit_suppressed` 对相同的消息每分钟最多写入一次。下一行会以 `suppressed` 统计被省略的调用次数；对于已发送的消息，两行 `totals` 之差即为其间存储的全部内容。
+
+通过 API 密钥进行的更改会附加 `api_key_id`、`agent_session_id`，以及 `on_behalf_of` 或 `autonomous`。任何一行都不包含标题、姓名或消息。
 
 ### 会议片段链接 {#meeting-passage-links}
 
 | 事件 | 操作者 | 详情 |
 |---|---|---|
-| `meeting_passage_links_dropped` | 删除片段或替换转录文本的人或智能体 | `number`（会议的编号）和 `conversation_id`（其转录文本的 ID）、`trigger`（`delete` 或 `replace`）以及 `links`：每个被移除链接的 `id`、目标的 `kind`（`issue` 或 `wiki_page`）、`target_id` 和 `project_id`；智能体的记录另有 `on_behalf_of`，自主运行的智能体另有 `autonomous` |
+| `meeting_passage_links_dropped` | 删除片段或替换转录文本的人或智能体 | `number`（会议的编号）和 `conversation_id`（其转录文本的 ID）、`trigger`（`delete`、`replace`，或 `retention`：段落已过期，无人操作）以及 `links`：每个被移除链接的 `id`、目标的 `kind`（`issue` 或 `wiki_page`）、`target_id` 和 `project_id`；智能体的记录另有 `on_behalf_of`，自主运行的智能体另有 `autonomous` |
 | `meeting_passage_rule_links_added` | 因导入转录文本或编辑片段而触发工作项编号规则的人或智能体 | `number`（会议的编号）和 `conversation_id`（其转录文本的 ID），以及 `links`：规则为其他项目的工作项创建的每个链接，包含 `id`、`issue_id` 和 `project_id`；智能体的记录另有 `on_behalf_of`，自主运行的智能体另有 `autonomous`。规则无法建立链接的编号从不列出 |
 | `meeting_proposal_decided` | 接受或拒绝会议提议的人或智能体 | `number`（会议的编号）、`proposal_id`、`kind`（`summary`、`decision`、`action_item` 或 `link`）、`decision`（`accepted` 或 `rejected`）、提议的 `origin`（`agent` 或 `llm`）；接受时另有 `edited` 以及由此生成的对象的 ID（`decision_id`、`issue_id`、`action_item_id` 或 `passage_link_id`）；通过 API 密钥操作时有 `api_key_id`，以及 `on_behalf_of` 或 `autonomous`。提议的文本从不出现在记录中 |
 
@@ -435,6 +495,8 @@ CSV 预览、被拒绝的导入以及保存未改动的值都不会写入记录�
 | `mail_in_source_rejected` | 无（某个 HTTP 邮件源拒绝了请求；按地址、原因和邮件源每分钟最多一条） | `reason`：`disabled`、`unknown_source`、`inactive_source`、`missing_secret`、`invalid_secret`、`secret_unreadable` 或 `secret_changed`；已知时还有 `source_id` |
 | `mail_reply_accepted`、`mail_reply_rejected` | 回复地址被使用的那个人 | `inbound_message_id`、添加了评论时该评论的日志 ID、被拒绝时的 `reason`、信任级别和 `sender_mismatch` |
 | `mail_reply_addresses_revoked` | 管理员 | 回复地址被撤销的人 |
+| `project_conversation_retention_changed` | 更改项目群聊保留天数的人 | `project_key`、`old` 和 `new`（天数，或 `null`：与实例的保留时间相同）；通过 API 密钥时还有该密钥、其智能体会话，以及 `on_behalf_of` 或 `autonomous` |
+| `project_conversation_suggestions_changed` | 开启或关闭[新消息后自动建议](../integrations/client-requests.md#suggestions-of-an-ai)的人 | `project_key`、`old` 和 `new`；通过 API 密钥时还有该密钥、其智能体会话，以及 `on_behalf_of` 或 `autonomous` |
 | `project_reply_by_email_changed` | 修改项目 **邮件回复** 选项的人 | `project_key`、`old` 和 `new`（`true`、`false`，或 `null`：跟随实例默认值） |
 | `inbound_message_raw_read` | 下载原始邮件或打开某人原始邮件的管理员 | `inbound_message_id`、`source_id` |
 | `inbound_message_reprocessed` | 点击 **重新处理** 的管理员 | `inbound_message_id`、`previous_reason` |

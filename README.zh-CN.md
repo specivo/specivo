@@ -96,7 +96,7 @@ ai-usage hooks install --tool all
 
 **链接图**：工作项、维基页面、提交和拉取请求之间的每一条链接，都会在每个工作项、每个页面和整个项目上画成一张图。**可能相关** 会推荐内容相近但还没有人链接过的工作项和页面；接受一条推荐，它就变成一个关联或一条带类型的链接。可选的**概念提取**让项目自己的 AI 提供商（本地模型也可以）找出工作项和页面中谈到的功能、系统和决策，并把它们接入图中。智能体可以通过 MCP 遍历同一张图。
 
-**MCP 服务器**：约 90 个 MCP 工具。可配合 Claude Code、Codex、Hermes Agent 或任何支持 MCP 的客户端使用。工作项、维基页面、评论和附件描述都成为可搜索的上下文，智能体可以自动读取和更新，也可以在用户确认后再执行。一行配置即可连接。工具按工具集分组（`?toolsets=core,planning`），描述简短，完整帮助按需获取，因此在智能体的提示词里占用很少。面向 Claude Code、Codex 和 Cursor 的现成智能体指令放在 [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills) 中。
+**MCP 服务器**：约 100 个 MCP 工具。可配合 Claude Code、Codex、Hermes Agent 或任何支持 MCP 的客户端使用。工作项、维基页面、评论和附件描述都成为可搜索的上下文，智能体可以自动读取和更新，也可以在用户确认后再执行。一行配置即可连接。工具按工具集分组（`?toolsets=core,planning`），描述简短，完整帮助按需获取，因此在智能体的提示词里占用很少。面向 Claude Code、Codex 和 Cursor 的现成智能体指令放在 [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills) 中。
 
 **规划**：看板、待办列表、带燃尽图的冲刺、版本、路线图和重复任务。每个人和每个项目都有[日历](https://specivo.io/docs/specivo/getting-started/calendar/)（日程、月和周视图），并提供可供日历应用订阅的 [ICS 订阅源](https://specivo.io/docs/specivo/getting-started/calendar-feeds/)；每个项目还有[甘特时间线](https://specivo.io/docs/specivo/projects/timeline/)：拖动条块即可重新排期，预览确认后，依赖它的工作项会随之移动。
 

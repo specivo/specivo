@@ -135,6 +135,34 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 删除之后，除了你的备份，就没有别的退路了。
 
+## 升级到 0.23.0 {#upgrading-to-0230}
+
+除非你配置了[只读副本](configuration.md#read-replica)，否则读取路由保持不变。
+
+### 镜像 GitHub Issue 的评论（迁移 `0242`） {#comments-of-mirrored-github-issues-migration-0242}
+
+镜像 Issue 的仓库现在也会复制新评论（参见[评论](../integrations/github-issue-mirror.md#comments)）。此功能默认开启，但在 GitHub webhook 也发送 **Issue comments** 之前，不会收到任何评论：请在 GitHub 上该仓库的 **Settings → Webhooks** 下勾选它。如果不想复制评论，请在镜像面板中取消勾选 **从 GitHub 复制新评论**。一个仓库每小时最多复制 `ISSUE_MIRROR_COMMENTS_PER_HOUR` 条评论（默认 300）。升级时重启 `celery-worker`。
+
+### 镜像 GitHub Issue 的规则（迁移 `0244`） {#rules-for-mirrored-github-issues-migration-0244}
+
+镜像的工作项可以从 GitHub 获取追踪器、优先级、标签、负责人、版本和状态（参见[规则和筛选条件](../integrations/github-issue-mirror.md#rules-and-filters)）。在你添加规则之前，一切不变。如果你的实例设有工作流规则，请在 **管理 → 工作流** 下为 **Issue mirror** 角色授予所需的状态流转。降级会从设置中移除这些规则。工作项会保留已有的值。
+
+### 在会议和群聊中搜索（迁移 `0254`） {#search-in-meetings-and-chats-migration-0254}
+
+搜索现在也能找到[会议和群聊](../issues/finding.md#meetings-and-chats)中的内容。已有的转录稿和群聊由 `celery-worker` 在启动时于后台建立索引，无需手动运行任何命令。如果配置了嵌入模型，`celery-embeddings` 随后会为最近 12 个月的内容生成向量嵌入。如需为全部内容生成或完全不生成，请在升级之前将 [`CONVERSATION_EMBEDDINGS`](semantic-search.md#what-gets-indexed) 设为 `all` 或 `off`。升级时重启 `celery-worker`、`celery-embeddings` 和 `celery-beat`。降级会移除索引；转录稿和群聊会保留。
+
+### 对话会过期（迁移 `0259`） {#conversations-expire-migration-0259}
+
+现在每天会永久删除一次超过 24 个月的群聊内容和超过 36 个月的电子邮件对话。除非你设置了期限，否则会议转录稿会一直保留。如需更长时间保留群聊，请在升级之前设置 `CONVERSATION_RETENTION_CHAT_MONTHS`（`0` 表示全部保留），并参见[对话保留多久](configuration.md#conversation-retention)。升级时重启 `celery-worker` 和 `celery-beat`。降级会移除法律保留以及为单个群聊设置的天数；已过期的内容仍处于删除状态。
+
+### 擦除请求（迁移 `0260`） {#erasure-requests-migration-0260}
+
+管理员可以从群聊和会议中[擦除某个人的数据](configuration.md#erasure-requests)。升级时重启 `celery-worker` 和 `celery-beat`，因为擦除由它们执行。降级会删除报告和屏蔽记录，因此已被擦除的人员会重新开始被记录；已擦除的文本不会恢复。
+
+### 被替换的转录稿的编辑历史（迁移 `0264`） {#edit-history-of-replaced-transcripts-migration-0264}
+
+现在，替换会议的转录稿会永久删除旧转录稿的编辑历史，升级时也会对之前已被替换的转录稿执行同样的操作。这包括旧转录稿中因遮蔽而隐藏的文本。当前的转录稿及其历史会保留，导入日期和导入者也会保留。如需保留某个会议的旧历史，请在升级之前为其设置[法律保留](configuration.md#legal-hold)（如果你的版本支持），或进行备份：降级不会恢复这些文本。
+
 ## 升级到 0.22.0 {#upgrading-to-0220}
 
 ### 来自其他站点的图片被拦截 {#images-from-other-sites-are-blocked}
