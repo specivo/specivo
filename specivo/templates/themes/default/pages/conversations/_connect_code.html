@@ -1,0 +1,22 @@
+{# The one-time code, shown once, and the line that waits for the chat (asked every 4 seconds, 204 while
+   nothing happened). The answer takes the place of all of it. #}
+<div data-testid="connect-code-panel">
+  {% if error %}
+  <p class="form-error sp-select-error" role="alert" tabindex="-1" data-sp-connect-focus data-testid="connect-error">{{ error }}</p>
+  <footer class="sp-import-footer"><button type="button" class="sp-btn sp-btn-primary" data-sp-connect-again>{% trans %}Back{% endtrans %}</button></footer>
+  {% else %}
+  {% set command %}/connect {{ code.code }}{% endset %}
+  <div class="sp-import-body">
+    <p id="sp-connect-how" tabindex="-1" data-sp-connect-focus>{% trans names=sources | map(attribute="name") | join(", ") %}Send this message in the chat. The bot there (%(names)s) reads it.{% endtrans %}</p>
+    <div class="sp-chat-code">
+      <code class="sp-chat-code-text" data-sp-copy-source data-testid="connect-command">{{ command }}</code>
+      <button type="button" class="sp-btn sp-btn-ghost" data-sp-chat-copy="{{ command }}" data-copied="{{ _('Copied.') }}" data-failed="{{ _('Select the text and copy it.') }}" data-testid="connect-copy">{% trans %}Copy{% endtrans %}</button>
+    </div>
+    <p class="form-hint">{% trans until=code.expires_at | localdt(user.timezone) %}The code works once, until %(until)s. It is not shown again.{% endtrans %}</p>
+    <p class="sp-visually-hidden" role="status" data-sp-chat-copy-status></p>
+    <p class="sp-chat-waiting" role="status" hx-get="{{ base }}/projects/{{ project.key }}/conversations/connect/{{ code.id }}/"
+       hx-trigger="every 4s" hx-target="#sp-connect-result" hx-swap="innerHTML" data-testid="connect-waiting">{% trans %}Waiting for the chat…{% endtrans %}</p>
+  </div>
+  <footer class="sp-import-footer"><button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-connect">{% trans %}Close{% endtrans %}</button></footer>
+  {% endif %}
+</div>

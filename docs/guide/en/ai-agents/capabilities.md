@@ -251,8 +251,8 @@ An issue or page points at the meetings and chats that are about it:
   The `label` is the state of the request.
 
 An edge from a stored link carries `anchor` (`chat:ACME/7#p34`), `excerpt` (`p34, p36`) and `quote`, cut to
-300 characters. Where a message was hidden or deleted, the quote shows the placeholder. A chat has no page
-yet, so its node has no `url`. A chat covers many topics, so at depth 2 it is not expanded unless `types`
+300 characters. Where a message was hidden or deleted, the quote shows the placeholder. The node's `url` is
+the chat's page. A chat covers many topics, so at depth 2 it is not expanded unless `types`
 names one of its kinds. Over REST, `expand_chats=false` keeps it that way even then.
 
 A **client** is a node too. `specivo_get_links("client:acme-retail")` lists the chats held with it

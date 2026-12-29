@@ -1,0 +1,62 @@
+{# What the list and the page of a chat share: badges, and the frame of a dialog. #}
+
+{% macro status_badge(status) %}
+{% if status == "paused" %}
+<span class="sp-meeting-badge sp-meeting-badge-unverified" data-testid="chat-status" data-status="paused">{% trans %}Paused{% endtrans %}</span>
+{% elif status == "archived" %}
+<span class="sp-meeting-badge sp-meeting-badge-held" data-testid="chat-status" data-status="archived">{% trans %}Archived{% endtrans %}</span>
+{% elif status == "pending" %}
+<span class="sp-meeting-badge sp-meeting-badge-scheduled" data-testid="chat-status" data-status="pending">{% trans %}Waiting for the bot{% endtrans %}</span>
+{% endif %}
+{% endmacro %}
+
+{% macro access_badge(access) %}
+{% if access == "members" %}
+<span class="sp-meeting-badge sp-meeting-badge-restricted" data-testid="chat-restricted" title="{{ _('Only its members can open this chat') }}">
+  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+  {% trans %}Members only{% endtrans %}
+</span>
+{% endif %}
+{% endmacro %}
+
+{% macro notice_text(notice) %}
+{%- if notice.state == "pinned" %}{% trans %}Posted and pinned{% endtrans %}
+{%- elif notice.state == "posted" %}{% trans %}Posted, not pinned{% endtrans %}
+{%- elif notice.state == "out_of_date" %}{% trans %}An older text is posted{% endtrans %}
+{%- else %}{% trans %}Not posted yet{% endtrans %}{% endif -%}
+{% endmacro %}
+
+{% macro dialog_head(id, title) %}
+<header class="sp-import-header">
+  <h2 class="sp-import-title" id="{{ id }}-title" tabindex="-1">{{ title }}</h2>
+  <button type="button" class="sp-import-close" data-close-modal="{{ id }}" aria-label="{{ _('Close') }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+  </button>
+</header>
+{% endmacro %}
+
+{% macro dialog_foot(id, submit, kind="primary") %}
+<p class="form-error sp-select-error" id="{{ id }}-error" role="alert" hidden data-sp-chat-error data-testid="{{ id }}-error"></p>
+<footer class="sp-import-footer">
+  <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="{{ id }}">{% trans %}Cancel{% endtrans %}</button>
+  <button type="submit" class="sp-btn sp-btn-{{ kind }}" data-testid="{{ id }}-submit">{{ submit }}</button>
+</footer>
+{% endmacro %}
+
+{# The issues that still hold a copy of hidden or deleted words: `copies` is a QuoteCopiesOut. #}
+{% macro quote_copies(copies) %}
+<div class="sp-import-alert sp-import-alert-warning sp-quote-copies" role="note" data-testid="chat-quote-copies">
+  <p>{% trans %}Issues made from this chat hold or may hold words that are hidden or deleted here. Hiding or deleting a message does not change them. Edit them to remove any such words.{% endtrans %}</p>
+  {% if copies.issues %}
+  <ul class="sp-quote-copies-list">
+    {% for copy in copies.issues %}
+    <li data-testid="chat-quote-copy"><a href="{{ copy.url | prefixed }}">{{ copy.ref }}</a> {{ copy.title }}
+      {%- if copy.quote_copy == "unknown" %} <span class="sp-meeting-person-tag">{% trans %}may hold the words{% endtrans %}</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if copies.hidden_count %}
+  <p data-testid="chat-quote-copies-hidden">{% trans count=copies.hidden_count %}{{ count }} more issue you cannot see holds a copy; ask someone who can see it to edit it.{% pluralize %}{{ count }} more issues you cannot see hold a copy; ask someone who can see them to edit them.{% endtrans %}</p>
+  {% endif %}
+</div>
+{% endmacro %}

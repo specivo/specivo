@@ -168,7 +168,7 @@ def _default_event(item: CalendarItem, ctx: FeedContext) -> Event | None:
     """An all-day item as an all-day event, a timed one with ``DTSTART``/``DTEND`` in UTC."""
     if item.source_id is None:
         return None
-    url = absolute_url(item.url) if item.url else None
+    url = absolute_url(item.url)
     event = new_event(
         ctx.uid(_UID_PREFIX.get(item.kind, item.kind), item.source_id),
         _summary(item),
@@ -186,8 +186,7 @@ def _default_event(item: CalendarItem, ctx: FeedContext) -> Event | None:
             event.add("dtend", item.end.astimezone(UTC))
     assignee = ctx.assignees.get(item.source_id) if item.kind in _ISSUE_KINDS else None
     event.add("description", clean_text(describe(url, status=item.status, assignee=assignee)))
-    if url:
-        event.add("url", url)
+    event.add("url", url)
     return event
 
 

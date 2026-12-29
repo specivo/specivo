@@ -1,7 +1,8 @@
 """Timed reply deadlines on the calendar, the agenda and calendar feeds.
 
 Every surface uses the chat read rule and the first-reminder audience. The
-request's own assignee can also see it when they retain access to the chat.
+request's own assignee can also see it when they retain access to the chat. An
+item links to the chat at the request's first message.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project
 from specivo.services import acting_principal
 from specivo.services.calendar_model import OVERDUE, REQUEST, SCOPE_USER, CalendarItem, CalendarQuery, Marker
 from specivo.services.conversation_request_settings import ON_CALENDAR_SETTING, REQUIRES_ISSUE_SETTING
+from specivo.services.conversation_urls import chat_url
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +77,7 @@ def _item(
         kind=REQUEST,
         title=_title(row.waiting_for_issue, name),
         ref=f"{conversations.format_ref(conversations.KIND_CHAT, key, row.chat_number)}#p{row.first_number}",
-        url=None,
+        url=chat_url(key, row.chat_number, row.first_number),
         project_key=key,
         start=row.due_at,
         all_day=False,

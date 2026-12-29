@@ -35,6 +35,7 @@ class ProjectNavigation:
 
     project_id: int
     meetings: bool
+    conversations: bool = False
 
 
 async def project_navigation(session: AsyncSession, user: User, project: Project) -> ProjectNavigation:
@@ -44,8 +45,17 @@ async def project_navigation(session: AsyncSession, user: User, project: Project
     the rule of the meeting pages themselves (``check_module_permission``).
     An anonymous visitor never gets the entry: ``view_meetings`` is outside
     the anonymous ceiling, and the meeting pages refuse anonymous visitors.
+    Conversations: the same with ``view_conversations`` and its module. The
+    entry carries no count: a number of chats would be a query per page.
     """
-    meetings = not user.is_anonymous and project.id in await projects_granting(
-        session, user, (project,), Permission.VIEW_MEETINGS, module=True
+
+    async def _opens(permission: Permission) -> bool:
+        return project.id in await projects_granting(session, user, (project,), permission, module=True)
+
+    if user.is_anonymous:
+        return ProjectNavigation(project_id=project.id, meetings=False)
+    return ProjectNavigation(
+        project_id=project.id,
+        meetings=await _opens(Permission.VIEW_MEETINGS),
+        conversations=await _opens(Permission.VIEW_CONVERSATIONS),
     )
-    return ProjectNavigation(project_id=project.id, meetings=meetings)

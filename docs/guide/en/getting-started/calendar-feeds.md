@@ -39,12 +39,13 @@ Every feed covers the dates from 30 days ago to a year ahead. Specifically:
 - Issues, versions and sprints are all-day events. Closed issues are left out.
 - A recurring task is a repeating event; skipped dates, and dates that already have an issue, are
   left out.
-- An event carries the item's title and status, with its assignee and link when available. Issue
+- An event carries the item's title, its status, the assignee and a link back to Specivo. Issue
   descriptions and comments are never in a feed.
 - A [meeting](../projects/meetings.md) is one event at its own time, with its location and a link;
   its agenda, notes and participants are never in a feed. A meeting series is one repeating event in
   the series' time zone, without its cancelled meetings and with moved ones at their new time.
 - A request deadline is one event at its due time, with its client name when available.
+  Its link opens the chat at the first message of the request.
   It is visible only if the feed owner can open the chat and is responsible for the request.
 - A meeting restricted to its participants is in a feed only when the feed's owner takes part in it
   or created it, administrators included.

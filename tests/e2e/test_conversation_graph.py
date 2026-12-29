@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import textwrap
 
@@ -79,7 +80,7 @@ def discussed(api_client: httpx.Client) -> dict:
 
 
 def test_issue_graph_shows_the_chat_and_its_client(admin_page: Page, discussed: dict) -> None:
-    """The chat is a node of its own type without a link; its client appears when Clients is ticked."""
+    """The chat is a node of its own type and links to its page; its client appears when Clients is ticked."""
     tracker = ConsoleErrorTracker().attach(admin_page)
     admin_page.goto(f"/issue/{discussed['issue']['key']}/")
     admin_page.get_by_test_id("graph-tab").click()
@@ -88,7 +89,7 @@ def test_issue_graph_shows_the_chat_and_its_client(admin_page: Page, discussed: 
     items = graph.get_by_test_id("issue-graph-items")
     row = items.locator("li", has_text=CHAT)
     expect(row.locator(".sp-graph-item-type--conversation")).to_have_text("Chat")
-    expect(row.locator("a")).to_have_count(0)
+    expect(row.locator("a")).to_have_attribute("href", re.compile(r"/conversations/chat/\d+/$"))
     expect(graph.locator(".sp-graph-legend .sp-graph-swatch--conversation")).to_have_count(1)
     # The chat alone, not what else it discussed; its two quotes are one link here, in the list and in the total.
     expect(items).not_to_contain_text(discussed["other"]["key"])

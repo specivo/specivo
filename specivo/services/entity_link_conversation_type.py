@@ -2,7 +2,7 @@
 
 A node of type ``conversation``: its title, status and latest message
 (``date``). Who may see it is the conversations' one rule
-(``specivo.conversations.access``). It has no page yet, so no URL. A meeting
+(``specivo.conversations.access``). A meeting
 keeps its own type (``meeting:ACME/12``). The edges are
 ``entity_link_conversations``.
 """
@@ -61,6 +61,7 @@ class ConversationType(NumberedType):
 
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
+        from specivo.services.conversation_urls import chat_url
         from specivo.services.entity_link_model import LinkNode
 
         chats = await conversations.chat_graph.chats_by_ids(session, ids)
@@ -74,7 +75,7 @@ class ConversationType(NumberedType):
                 CONVERSATION,
                 chat.title,
                 chat.status,
-                None,
+                chat_url(keys[chat.project_id], chat.number),
                 keys[chat.project_id],
                 date=chat.last_message_at,
             )

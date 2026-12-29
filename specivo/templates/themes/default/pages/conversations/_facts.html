@@ -1,0 +1,16 @@
+{# What the chat is: beside its messages. #}
+{% from "pages/conversations/_macros.html" import notice_text %}
+<dl class="sp-meeting-facts" data-testid="chat-facts">
+  <dt>{% trans %}Client{% endtrans %}</dt>
+  <dd>{{ out.client.name if out.client else _("None") }}</dd>
+  <dt>{% trans %}Source{% endtrans %}</dt>
+  <dd>{% if facts.source %}{{ platform }} ({{ facts.source.name }}){% else %}{% trans %}Kept by hand{% endtrans %}{% endif %}</dd>
+  <dt>{% trans %}Recording notice{% endtrans %}</dt>
+  <dd data-testid="chat-notice">{{ notice_text(out.notice) }}</dd>
+  {% if facts.history_starts_at %}
+  <dt>{% trans %}History starts{% endtrans %}</dt>
+  <dd data-testid="chat-history-starts">{{ (facts.kept_from if facts.expired else facts.history_starts_at) | localdt(user.timezone, 'yMMMd') }}</dd>
+  {% endif %}
+  <dt>{% trans %}Who may open it{% endtrans %}</dt>
+  <dd>{% if out.access == "members" %}{% trans count=out.member_count %}{{ count }} member{% pluralize %}{{ count }} members{% endtrans %}{% else %}{% trans %}Everyone who may see the project's chats{% endtrans %}{% endif %}</dd>
+</dl>

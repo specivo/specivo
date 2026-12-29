@@ -42,7 +42,7 @@ PAGE_PATH = "/my/notifications/"
 #: The longest project key the ``project_key`` parameter takes.
 KEY_MAX_LENGTH = 50
 #: The kind filter chips, in order. ``system`` is not produced yet, so it has no chip.
-CHIP_KINDS = ("mention", "assignment", "new_issue", "comment", "status_change", "issue_change")
+CHIP_KINDS = ("mention", "assignment", "new_issue", "comment", "status_change", "issue_change", "conversation")
 
 
 def _chip_label(kind: str) -> str:
@@ -53,6 +53,7 @@ def _chip_label(kind: str) -> str:
         "comment": _("Comments"),
         "status_change": _("Status"),
         "issue_change": _("Changes"),
+        "conversation": _("Client requests"),
     }[kind]
 
 
