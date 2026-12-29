@@ -8,6 +8,8 @@ Open **Chats** in the project's sidebar. It is there when the **Conversations** 
 has **View conversations**. The list shows only the chats that you may open, with their client, the last
 message and the number of open requests. You can filter it by title, state and client.
 
+![The list of chats in a project](../../assets/img/chats-list.webp)
+
 ## Connect a chat
 
 You need **Manage conversations** in the project, and an administrator has to
@@ -20,6 +22,8 @@ You need **Manage conversations** in the project, and an administrator has to
 4. Click **Get a code** and send the command, `/connect` and the code, in the group. The code works once and
    expires after 30 minutes.
 
+![The dialog with the command to send in the chat](../../assets/img/chats-connect.webp)
+
 The dialog says when the chat is connected and links to its page. The bot then posts the
 [recording notice](chat-sources.md#the-recording-notice). What was written before is not recorded.
 
@@ -27,6 +31,8 @@ The dialog says when the chat is connected and links to its page. The bot then p
 
 The page opens at the last message. Scroll up for older ones. Messages are grouped by day and by who wrote
 them.
+
+![A chat with its messages, facts and people](../../assets/img/chat-page.webp)
 
 | You see | It means |
 |---|---|
@@ -41,7 +47,7 @@ them.
 
 Files are listed with their name and size. Specivo does not keep the files themselves.
 
-**Search in this chat** finds messages by their words. **Show in the chat** opens a result among the messages
+**Search this chat** finds messages by their words. **Show in the chat** opens a result among the messages
 around it.
 
 Beside the messages you see the source, the client, whether the recording notice was posted, and where the
@@ -52,6 +58,8 @@ every message, and when the chat app does not report deletions (Telegram does no
 
 Click the three dots at a message, or move to them with <kbd>Tab</kbd> and press <kbd>Enter</kbd>. The arrow
 keys move through the menu and <kbd>Esc</kbd> closes it.
+
+![The menu of a message](../../assets/img/chat-message-menu.webp)
 
 | Action | Who | What it does |
 |---|---|---|
@@ -75,6 +83,8 @@ People choose their own names in a chat app. On the **People** tab you say who t
 project, an external person, or nobody of these. Members of the project count as staff, all others as the
 client's side. That decides [what is a request and what is an answer](client-requests.md#what-becomes-a-request).
 Until you map somebody, they are marked **Not mapped**. The new name appears at all their messages at once.
+
+![The People tab with one person mapped](../../assets/img/chat-people.webp)
 
 **Not recorded** marks an account whose owner asked not to be recorded. **Known only from an imported file**
 means that the bot has not sent a message of the account yet.
