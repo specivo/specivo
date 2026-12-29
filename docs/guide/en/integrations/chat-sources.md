@@ -4,6 +4,8 @@ A chat source is a bot service that sends the messages of a group chat to Speciv
 a conversation of a project. Specivo does not talk to the chat platform and never holds the bot's
 token there. The service does that, and sends what it receives through the REST API on this page.
 
+For Telegram there is a ready bot: see [Connect a Telegram chat](telegram.md).
+
 Before you connect a chat with people from outside, read
 [Recording chats: notice and consent](../install/recording-chats.md). Whoever runs the instance is
 responsible for recording lawfully.

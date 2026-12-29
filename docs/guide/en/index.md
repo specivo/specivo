@@ -55,6 +55,7 @@ sprint, wiki) that the rest of this guide uses.
 | Notify another system when issues or wiki pages change | [Outgoing webhooks](integrations/webhooks.md) |
 | Connect a Specivo Speech service for recordings and transcripts | [Speech service connection](integrations/speech-service.md) |
 | Read and search the chats with your clients | [Chats of a project](integrations/chats.md) |
+| Record a Telegram group chat in a project | [Connect a Telegram chat](integrations/telegram.md) |
 | Send a group chat to a project with a bot service | [Chat sources](integrations/chat-sources.md) |
 | See which messages of clients still wait for an answer | [Requests in chats](integrations/client-requests.md) |
 | Know what to settle before you record a chat, and set the notice people see | [Recording chats: notice and consent](install/recording-chats.md) |
