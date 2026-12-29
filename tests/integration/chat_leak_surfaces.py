@@ -156,7 +156,8 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         P + "/reports/client-activity/",
         params={"days": "30"},
-        shows=("lit:ACME Retail", "client"),
+        # The clients are listed whatever the chats are: that one has a chat is what only the rule can show.
+        shows=("lit:ACME Retail", "client", 'lit:"no_visible_chat":false'),
         count="items",
         delta=0,
         like_without=True,
@@ -299,8 +300,9 @@ SURFACES: tuple[Surface, ...] = (
         "/projects/{key}/reports/client-activity/",
         params={"days": "30"},
         shows=("lit:ACME Retail", "client"),
-        count='times:data-testid="activity-row"',
-        delta=0,
+        # The rows are the same for everybody; those with a last message are the clients of chats the reader may open.
+        count='times:data-testid="activity-last"',
+        delta=1,
         like_without=True,
     ),
     # --- quotes on other items ---

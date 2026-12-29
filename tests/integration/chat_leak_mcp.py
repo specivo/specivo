@@ -92,7 +92,7 @@ MCP_READS: tuple[McpRead, ...] = (
         "report.client_activity",
         "specivo_conversation_report",
         lambda cw: {"project_key": cw.key, "report": "client_activity"},
-        ("lit:ACME Retail",),
+        ("lit:ACME Retail", "lit:; last message "),
     ),
     _read("show_issue", "specivo_show_issue", lambda cw: {"issue_ref": cw.ids["issue"]}, ("open", "title", "message")),
     _read(

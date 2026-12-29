@@ -28,9 +28,9 @@ class ClientActivity(BaseModel):
     client_messages: int
     staff_messages: int
     last_message_at: datetime | None = Field(
-        description="The latest message in its chats, also a bot's or an older one"
+        description="The latest message in the chats the reader may open, also a bot's or an older one"
     )
-    silent: bool = Field(description="Its issues changed and nobody wrote in its chats")
+    silent: bool = Field(description="Its issues changed and nobody wrote in the chats the reader may open")
     no_visible_chat: bool = Field(description="It has no chat the reader may open; whether it has another is not told")
 
 

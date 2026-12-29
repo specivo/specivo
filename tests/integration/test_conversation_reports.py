@@ -210,6 +210,7 @@ async def test_a_client_with_only_hidden_chats_is_listed_like_one_without_any(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     """Every answer of the report, whole, for a manager outside the chats: with them and once they are gone."""
+    now = datetime.now(UTC)  # the routes count back from this moment
     await make_client(client, world, "Anchor Tools")
     await make_client(client, world, "Zenith Print")
     # Between the two by name; its own issues, those of a project worked for one client alone, and one open chat.
@@ -217,17 +218,17 @@ async def test_a_client_with_only_hidden_chats_is_listed_like_one_without_any(
     depot = await make_client(client, world, "Depot", projects=of(world, dedicated=True))
     both = await make_client(client, world, "Mixed Goods")
     shown = await _chat(client, db_session, world, both, access="project")
-    await add_message(db_session, shown, at=IN_WINDOW)
+    await add_message(db_session, shown, at=now - 3 * DAY)
     await _issue(db_session, world, "of the open chat", shown)
     hidden = [await _chat(client, db_session, world, made, members=["participant"]) for made in (harbour, depot, both)]
     for chat in hidden:
-        await add_message(db_session, chat, at=NOW - HOUR)
+        await add_message(db_session, chat, at=now - HOUR)
         await _issue(db_session, world, f"gate {chat.id}", chat)
-        await _entry(db_session, world, f"gate {chat.id}", field="status_id")
+        await _entry(db_session, world, f"gate {chat.id}", now - HOUR, field="status_id")
 
     async def answers(who: str) -> tuple[str, str, str]:
         clear_role_cache(db_session)
-        report = await conversation_reports.client_activity(db_session, world.project, world.user(who), 14, NOW)
+        report = await conversation_reports.client_activity(db_session, world.project, world.user(who), 14, now)
         base = f"/projects/{world.project.key}/reports/client-activity/"
         rest = await call(client, world, who, "GET", f"/api/v1{base}")
         page = await client.get(base, cookies=cookies_of(world.user(who)))
