@@ -1919,7 +1919,8 @@ The fingerprint stands for everything the preview found: the conversations, the 
 it is different now, for example because a speaker was mapped to the person, the answer is `409 preview_changed` and
 nothing is erased. `details.preview` is a new preview: read it, then confirm with its fingerprint. The page shows
 the new preview by itself. What the person writes meanwhile in a chat of the preview needs no new one: it is
-erased too.
+erased too. The same goes for a conversation in which the person first turns up after the confirmation, while the
+erasure is running.
 
 While any of the conversations is on [legal hold](#legal-hold), the answer is `409 conversation_on_hold` and
 nothing is erased. `details.held` names the conversations in projects you may manage, and `details.total`

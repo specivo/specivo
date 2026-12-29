@@ -317,9 +317,16 @@ async def guard(
 
 
 async def recheck_instance_admin(session: AsyncSession, actor: User) -> User:
-    """Confirm instance-wide administration, of an agent's person too, after taking a write's locks."""
+    """Confirm instance-wide administration, of an agent's person too, after taking a write's locks.
+
+    403 also for an account that may not act any more: what it writes to is no secret to an
+    administrator, and a page takes a 404 for a reason to show itself again.
+    """
     core = ports.access()
-    actor = await core.refresh_write_actor(session, actor)
+    try:
+        actor = await core.refresh_write_actor(session, actor)
+    except NotFoundError as exc:
+        raise PermissionDeniedError(_("Admin access required")) from exc
     await core.require_person(session, actor)
     if not core.is_instance_admin(actor):
         raise PermissionDeniedError(_("Admin access required"))

@@ -39,12 +39,12 @@
   {% if preview.conversations %}
   <div class="sp-table-scroll">
     <table class="sp-table sp-im-table sp-conv-noted" data-testid="erasure-found">
-      <thead><tr><th scope="col">{% trans %}Conversation{% endtrans %}</th><th scope="col">{% trans %}Erased{% endtrans %}</th><th scope="col" class="sp-conv-notes">{% trans %}Look at this first{% endtrans %}</th></tr></thead>
+      <thead><tr><th scope="col">{% trans %}Conversation{% endtrans %}</th><th scope="col">{% trans %}To erase{% endtrans %}</th><th scope="col" class="sp-conv-notes">{% trans %}Look at this first{% endtrans %}</th></tr></thead>
       <tbody>
         {% for one in preview.conversations %}
         <tr data-testid="erasure-found-in">
           <td class="sp-im-main">{% if one.kind == "meeting" and one.project_key %}<a href="{{ base }}/projects/{{ one.project_key }}/meetings/{{ one.number }}/">{{ conversation_name(one.kind, one.project_key, one.number) }}</a>{% else %}{{ conversation_name(one.kind, one.project_key, one.number) }}{% endif %}</td>
-          <td data-label="{{ _('Erased') }}">{{ one.passages }}</td>
+          <td data-label="{{ _('To erase') }}">{{ one.passages }}</td>
           <td class="sp-conv-notes" data-label="{{ _('Look at this first') }}">
             {% if one.legal_hold %}<p class="sp-conv-stop">{% trans %}On legal hold: the erasure is refused until the hold is cleared.{% endtrans %}</p>{% endif %}
             {% if one.unmapped_speakers %}<p>{% trans count=one.unmapped_speakers %}{{ count }} speaker has no name. If it is this person, match it first: its words stay otherwise.{% pluralize %}{{ count }} speakers have no name. If one is this person, match it first: its words stay otherwise.{% endtrans %}</p>{% endif %}
