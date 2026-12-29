@@ -59,7 +59,9 @@
   {% set left = report.counts.get("connected_accounts", 0) + report.counts.get("connected_participants", 0) + report.counts.get("kept_speakers", 0) %}
   {% if left %}<p class="form-hint" data-testid="erasure-left">{% trans count=left %}{{ count }} account, person or speaker that belongs to this person was not picked and is not erased.{% pluralize %}{{ count }} accounts, people or speakers that belong to this person were not picked and are not erased.{% endtrans %}</p>{% endif %}
   {# In the block that asks for itself again: a page left open gets the form when the job gives up. #}
-  {% if report.status == "failed" %}{% include "pages/admin/_conversations_erasure_confirm.html" %}
+  {% if preview %}
+  {% include "pages/admin/_conversations_erasure_facts.html" %}
+  {% include "pages/admin/_conversations_erasure_confirm.html" %}
   {% elif refusal.problem %}{{ refused(refusal.problem, "erasure-problem") }}{% endif %}
 </div>
 {# Said once for each change: this line stays in the page while the block above is replaced. #}

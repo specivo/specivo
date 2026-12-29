@@ -166,7 +166,7 @@ async def confirm(
     await _add_parts(session, request, chats)
     left = await erasure_subject.connected(session, subject)
     request.counts = {
-        "kept_speakers": left.kept_speakers,
+        "kept_speakers": len(left.kept_speakers),
         "connected_accounts": len(left.accounts),
         "connected_participants": len(left.participants),
     }
@@ -307,11 +307,6 @@ async def lock_part(session: AsyncSession, request: ErasureRequest, conversation
     return Part(row, chats[0], subject, tuple(mine.get(conversation_id, ())))
 
 
-async def replaced_history(session: AsyncSession, conversation: Conversation) -> int:
-    """How many entries of the history of replaced transcripts will lose their text."""
-    return await purge.count_replaced(session, conversation, ERASED_PLACEHOLDER)
-
-
 async def next_numbers(session: AsyncSession, part: Part) -> list[int]:
     return await erasure_subject.numbers(session, part.conversation, part.speakers, BATCH)
 
@@ -347,7 +342,7 @@ async def close_part(session: AsyncSession, part: Part, actor: User) -> None:
     chat = part.conversation
     names = {speaker.label for speaker in part.speakers} | part.subject.names
     await _note_merged(session, part)
-    note(part, {"merged_in": await erasure_subject.merged_in(session, chat, part.speakers)})
+    note(part, {"merged_in": len(await erasure_subject.merged_in(session, chat, part.speakers))})
     if part.speakers:
         await _forget_marks(session, part)
         await purge.forget_names(session, chat, names, ERASED_PERSON)
@@ -357,7 +352,7 @@ async def close_part(session: AsyncSession, part: Part, actor: User) -> None:
     part.row.given_away = sorted({*part.row.given_away, *given})
     _forget_direct_chat(part, names)
     unmapped = await erasure_subject.unmapped(session, [chat.id])
-    note(part, {"unmapped_speakers": unmapped.get(chat.id, 0) - part.row.counts.get("unmapped_speakers", 0)})
+    note(part, {"unmapped_speakers": len(unmapped.get(chat.id, ())) - part.row.counts.get("unmapped_speakers", 0)})
     await passage_hooks.purged(session, chat.id)
     part.row.finished_at = datetime.now(UTC)
     await session.flush()
@@ -368,7 +363,7 @@ async def close_part(session: AsyncSession, part: Part, actor: User) -> None:
 async def _forget_replaced(session: AsyncSession, part: Part, actor: User) -> None:
     """Also where the person only is an attendee: who spoke in a transcript that was replaced, nobody knows."""
     chat = part.conversation
-    note(part, {"replaced_history": await purge.count_replaced(session, chat, ERASED_PLACEHOLDER)})
+    note(part, {"replaced_history": (await purge.replaced(session, chat, ERASED_PLACEHOLDER))[0]})
     labels = set(await session.scalars(select(Speaker.label).where(Speaker.conversation_id == chat.id)))
     await purge.forget_replaced(session, chat, labels, ERASED_PLACEHOLDER, actor.id)
 
@@ -501,7 +496,7 @@ async def finish(session: AsyncSession, request: ErasureRequest, listed: Collect
         await _add_parts(session, request, chats)
         return []
     # Counted again: a speaker may have been mapped to somebody else since the confirmation.
-    kept = (await erasure_subject.connected(session, subject)).kept_speakers
+    kept = len((await erasure_subject.connected(session, subject)).kept_speakers)
     request.counts = {**request.counts, "kept_speakers": kept}
     await session.execute(
         delete(ErasureBlock)

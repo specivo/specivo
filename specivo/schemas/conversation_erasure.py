@@ -18,6 +18,8 @@ _BigId = Annotated[int, Field(gt=0, le=9_223_372_036_854_775_807)]
 _Id = Annotated[int, Field(gt=0, le=2_147_483_647)]
 #: Accounts, and external participants, of one person.
 MAX_PICKED = 50
+#: A fingerprint has a few characters for each chat of the person.
+MAX_FINGERPRINT = 1_000_000
 
 
 class _In(BaseModel):
@@ -49,6 +51,11 @@ class ErasureRequestCreate(_In):
 
 class ErasureConfirmIn(_In):
     phrase: str = Field(max_length=100, description="The preview's confirm_phrase, typed")
+    fingerprint: str = Field(
+        max_length=MAX_FINGERPRINT,
+        description="The preview's fingerprint. When the erasure would be another one by now, the answer is 409 "
+        "preview_changed, with a new preview in details.preview",
+    )
 
 
 class ErasureAccountOut(BaseModel):
@@ -92,12 +99,13 @@ class ErasurePreviewConversation(ErasureConversationRef):
 
 
 class ErasurePreviewOut(BaseModel):
-    """What the erasure would change; nothing has been changed yet."""
+    """What the erasure would change; of one that failed, what is left to erase."""
 
     id: int
     status: ErasureStatus
     expires_at: datetime = Field(description="Ask for a new preview after this time")
     confirm_phrase: str = Field(description="Send this as `phrase` to confirm")
+    fingerprint: str = Field(description="Send this as `fingerprint` to confirm: it names what this preview found")
     block: bool
     accounts: list[ErasureAccountOut]
     external_participants: list[ErasureParticipantOut]

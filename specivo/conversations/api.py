@@ -79,7 +79,8 @@ here (:func:`register_ports`).
   :func:`conversations_on_hold`).
 - **Erasure** of a person (:mod:`~specivo.conversations.services.erasure`,
   :mod:`~specivo.conversations.services.erasure_subject`): the request, the
-  steps of its job, and who is not recorded again; the requests and accounts to pick
+  steps of its job, and who is not recorded again; what it would touch
+  (:mod:`~specivo.conversations.services.erasure_findings`); the requests and accounts to pick
   from (:mod:`~specivo.conversations.services.erasure_reads`).
 - **Older history** of a chat from an export file
   (:mod:`~specivo.conversations.services.history_import`): the preview, the
@@ -190,6 +191,7 @@ from specivo.conversations.services import (
     chat_facts,
     chat_people,
     erasure,
+    erasure_findings,
     erasure_reads,
     erasure_subject,
     file_messages,
@@ -400,6 +402,7 @@ __all__ = [
     "ErasureRequest",
     "ERASED_PLACEHOLDER",
     "erasure",
+    "erasure_findings",
     "erasure_reads",
     "erasure_subject",
     "notice_counts",

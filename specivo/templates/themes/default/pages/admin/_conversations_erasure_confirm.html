@@ -1,4 +1,4 @@
-{# The typed confirmation of an erasure: `phrase` is what has to be typed, `refusal` why it did not start. #}
+{# The typed confirmation of an erasure as `preview` shows it; `refusal`: why it did not start. #}
 {% from "pages/admin/_conversations_macros.html" import conversation_name, refused %}
 {% if refusal.problem %}
 <div class="flash flash-error sp-conv-flash" tabindex="-1" data-sp-form-outcome data-testid="erasure-problem">
@@ -17,8 +17,9 @@
   <p class="sp-im-card-lead" id="erasure-final">{% trans %}It cannot be undone or stopped, and only a backup still holds the words.{% endtrans %}</p>
   <form method="post" action="{{ base }}/admin/conversations/erasure/{{ request_id }}/confirm/" novalidate data-testid="erasure-confirm-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="fingerprint" value="{{ preview.fingerprint }}">
     <div class="form-group">
-      <label class="form-label" for="erasure-phrase">{% trans phrase=phrase %}Type <strong>%(phrase)s</strong> to confirm{% endtrans %}</label>
+      <label class="form-label" for="erasure-phrase">{% trans phrase=preview.confirm_phrase %}Type <strong>%(phrase)s</strong> to confirm{% endtrans %}</label>
       <input class="form-input" type="text" id="erasure-phrase" name="phrase" value="{{ refusal.typed }}" maxlength="100" required autocomplete="off" autocapitalize="characters" spellcheck="false"{% if refusal.phrase %} aria-invalid="true"{% endif %} aria-describedby="{{ 'erasure-phrase-error ' if refusal.phrase else '' }}erasure-phrase-hint erasure-final" data-testid="erasure-phrase">
       {% if refusal.phrase %}<p class="form-error" id="erasure-phrase-error" data-testid="erasure-phrase-error">{{ refusal.phrase }}</p>{% endif %}
       <p class="form-hint" id="erasure-phrase-hint">{% trans %}In capital letters, with the number.{% endtrans %}</p>

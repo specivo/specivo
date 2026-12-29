@@ -11,7 +11,7 @@ import re
 from datetime import timedelta
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,10 +19,11 @@ from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.erasure import ErasureRequest
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import Passage
+from specivo.core.exceptions import PermissionDeniedError
 from specivo.models.meeting import ExternalParticipant, Meeting
 from specivo.services import conversation_erasure
 from specivo.testing.no_ai import AiGuard
-from tests.integration.admin_pages_world import ADMIN, Browser, frame_is_whole
+from tests.integration.admin_pages_world import ADMIN, Browser, frame_is_whole, value_of
 from tests.integration.chat_people_world import CLIENT, STAFF, link
 from tests.integration.conversation_search_world import meeting_row, meeting_with, write
 from tests.integration.ingest_world import conversation_of, message, stored
@@ -72,6 +73,24 @@ async def _asked(browser: Browser, db: AsyncSession, **data: object) -> str:
     return await browser.saved("admin", ERASURE, people=[await _token(db)], **data)
 
 
+async def _confirm(browser: Browser, where: str) -> Response:
+    """Type the phrase on the page as it is now and send it."""
+    page = html.unescape((await browser.get("admin", where)).text)
+    seen = value_of(page, "fingerprint") if 'name="fingerprint"' in page else ""
+    phrase = f"ERASE {where.rstrip('/').rsplit('/', 1)[1]}"
+    return await browser.post("admin", where + "confirm/", phrase=phrase, fingerprint=seen)
+
+
+async def _confirmed(browser: Browser, where: str) -> None:
+    started = await _confirm(browser, where)
+    assert (started.status_code, started.headers.get("location")) == (303, where), started.text
+
+
+async def _failed(db: AsyncSession, error: str = "RuntimeError") -> None:
+    await db.execute(update(ErasureRequest).values(status="failed", error=error))
+    await db.commit()
+
+
 async def _texts(db: AsyncSession) -> list[str]:
     return list(await db.scalars(select(Passage.text).order_by(Passage.number)))
 
@@ -108,7 +127,7 @@ async def test_the_whole_way_from_the_search_to_the_report(
     assert (await db_session.get_one(ErasureRequest, request_id)).status == "preview"
     assert WORDS in await _texts(db_session)
 
-    assert await browser.saved("admin", where + "confirm/", phrase=f"ERASE {request_id}") == where
+    await _confirmed(browser, where)
     page = await browser.page("admin", where)
     assert 'data-status="running"' in page
     assert "hx-trigger" in page
@@ -138,14 +157,13 @@ async def test_a_legal_hold_stops_it_and_is_named(db_session: AsyncSession, brow
     where = await _asked(browser, db_session)
     await _hold(db_session, source, True)
     assert "On legal hold" in await browser.page("admin", where)
-    phrase = f"ERASE {where.rstrip('/').rsplit('/', 1)[1]}"
-    refused = await browser.post("admin", where + "confirm/", phrase=phrase)
+    refused = await _confirm(browser, where)
     assert refused.status_code == 409
     assert 'data-testid="erasure-held"' in refused.text
     assert f"Chat {browser.world.project.key}/" in refused.text
     assert WORDS in await _texts(db_session)
     await _hold(db_session, source, False)
-    await browser.saved("admin", where + "confirm/", phrase=phrase)
+    await _confirmed(browser, where)
 
 
 async def test_an_old_preview_is_made_again_with_the_same_people(
@@ -222,7 +240,7 @@ async def test_a_person_without_an_account_and_the_recording_that_stays(
     page = await browser.page("admin", where)
     assert "Olga Harbour" in page
     assert "secret berth" not in page
-    await browser.saved("admin", where + "confirm/", phrase=f"ERASE {where.rstrip('/').rsplit('/', 1)[1]}")
+    await _confirmed(browser, where)
     await conversation_erasure.run(db_session)
     page = await browser.page("admin", where)
     assert 'data-status="done"' in page
@@ -237,18 +255,87 @@ async def test_an_erasure_that_failed_offers_the_phrase_again(
 ) -> None:
     """Also in the part a page left open asks for, and only then."""
     where = await _asked(browser, db_session)
-    phrase = f"ERASE {where.rstrip('/').rsplit('/', 1)[1]}"
-    await browser.saved("admin", where + "confirm/", phrase=phrase)
-    twice = await browser.post("admin", where + "confirm/", phrase=phrase)
+    await _confirmed(browser, where)
+    twice = await _confirm(browser, where)
     assert twice.status_code == 409
     assert 'data-testid="erasure-problem"' in twice.text
     assert 'data-testid="erasure-phrase"' not in twice.text
-    await db_session.execute(update(ErasureRequest).values(status="failed", error="conversation_on_hold"))
-    await db_session.commit()
+    await _failed(db_session, "conversation_on_hold")
     for url in (where, where + "?part=report"):
         page = await browser.page("admin", url)
         assert 'data-testid="erasure-phrase"' in page
         assert "hx-trigger" not in page[page.index("erasure-report") :]
+
+
+async def test_one_that_failed_shows_whom_and_what_it_has_left(
+    db_session: AsyncSession, browser: Browser, source: dict
+) -> None:
+    where = await _asked(browser, db_session)
+    await _confirmed(browser, where)
+    await _failed(db_session)
+    for url in (where, where + "?part=report"):
+        page = await browser.page("admin", url)
+        assert "Still to erase" in page
+        assert NAME in page[page.index('data-testid="erasure-who"') : page.index('data-testid="erasure-counts"')]
+        assert "Messages and passages of a transcript: 1, in conversations: 1." in page
+        assert WORDS not in page
+        assert page.index('data-testid="erasure-counts"') < page.index('data-testid="erasure-phrase"')
+    await _confirmed(browser, where)
+    await conversation_erasure.run(db_session)
+    assert await _texts(db_session) == ["[erased]", "It stays"]
+
+
+async def test_one_that_failed_after_an_account_was_linked_says_so(
+    db_session: AsyncSession, browser: Browser, source: dict
+) -> None:
+    where = await _asked(browser, db_session)
+    await _confirmed(browser, where)
+    await _failed(db_session)
+    member = browser.world.user("member").id
+    linked = {"user_id": member, "verified_at": func.now()}
+    await db_session.execute(update(ChatIdentity).where(ChatIdentity.external_user_id == CLIENT).values(**linked))
+    await db_session.commit()
+    page = await browser.page("admin", where)
+    assert "linked to a user" in page
+    assert 'data-testid="erasure-phrase"' not in page
+
+
+async def test_what_changed_since_somebody_looked_is_shown_first(
+    db_session: AsyncSession, browser: Browser, source: dict
+) -> None:
+    where = await _asked(browser, db_session)
+    seen = value_of(await browser.page("admin", where), "fingerprint")
+    # The message of somebody else becomes theirs: the bot had named the wrong sender.
+    sender = {"external_user_id": CLIENT, "display_name": NAME, "username": "dana_z"}
+    corrected = message("e2", "It stays", minute=2, sender=sender, version=9)
+    await write(browser.client, browser.world, source, corrected)
+    phrase = f"ERASE {where.rstrip('/').rsplit('/', 1)[1]}"
+    refused = await browser.post("admin", where + "confirm/", phrase=phrase, fingerprint=seen)
+    page = html.unescape(refused.text)
+    assert refused.status_code == 409
+    assert "has changed since you looked" in page
+    assert "Messages and passages of a transcript: 2, in conversations: 1." in page
+    assert f'name="phrase" value="{phrase}"' in page
+    assert frame_is_whole(page)
+    assert value_of(page, "fingerprint") != seen
+    assert WORDS in await _texts(db_session)
+    again = await browser.post("admin", where + "confirm/", phrase=phrase, fingerprint=value_of(page, "fingerprint"))
+    assert again.status_code == 303
+
+
+async def test_an_administrator_who_is_none_any_more_is_not_shown_the_page_again(
+    db_session: AsyncSession, browser: Browser, source: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = await _asked(browser, db_session)
+
+    async def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionDeniedError("Admin access required")
+
+    monkeypatch.setattr("specivo.conversations.access.recheck_instance_admin", refuse)
+    refused = await _confirm(browser, where)
+    assert refused.status_code == 403
+    assert NAME not in refused.text
+    assert (await db_session.scalars(select(ErasureRequest))).one().status == "preview"
 
 
 async def test_an_unknown_request_is_not_found(browser: Browser) -> None:

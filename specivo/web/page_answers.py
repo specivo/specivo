@@ -53,11 +53,16 @@ class PageRequest:
         return response
 
     async def attempt[T](self, run: Callable[[], Awaitable[T]], refused: Callable[[AppError], None]) -> T | None:
-        """Run a change and commit it. None, with nothing changed and *refused* told why, when the service refuses."""
+        """Run a change and commit it. None, with nothing changed and *refused* told why, when the service refuses.
+
+        That the person may not do it (any more) is no matter of the form: the refusal goes on to the error page.
+        """
         try:
             async with self.db.begin_nested():
                 result = await run()
         except AppError as exc:
+            if exc.status_code in (401, 403):
+                raise
             refused(exc)
             return None
         await self.db.commit()
