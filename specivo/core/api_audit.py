@@ -116,8 +116,8 @@ def is_ingest_call(scope: Scope) -> bool:
 #: Path parameters named like these hold a secret, a login handle or a chat's id at its platform
 #: (which can be a phone number); they are never stored.
 _NEVER_STORED_PARAMS = frozenset({"token", "session_id", "external_chat_id"})
-#: Path parameters (besides ``*_id``) that name an object.
-_NAMING_PARAMS = frozenset({"project_key", "key", "issue_ref", "slug", "code", "principal_type"})
+#: Path parameters (besides ``*_id``) that name an object (``number``: a chat, a meeting or a decision of the project).
+_NAMING_PARAMS = frozenset({"project_key", "key", "issue_ref", "slug", "code", "principal_type", "number"})
 _PARAM_VALUE_MAX = 100
 
 

@@ -621,6 +621,11 @@ with `?session=<client session id>` shows one client session.
   whose wiki you may not view) are left out too. A step that links items of two projects, such as a
   typed link between them, belongs to no project: only the administrators'
   [audit log](../install/audit-log.md) shows it.
+- Steps about a chat or a meeting you may not open are left out and not counted, also for a project
+  manager. Steps about one that was deleted, about a chat source or a meeting series, and REST calls that
+  create a chat or meeting or change a client request show only to administrators, as do REST calls on
+  chats and meetings made before the upgrade to 0.23.0. A call that only lists chats or meetings, or
+  reads a report, stays.
 - A parent that worked only on issues you cannot see, while one of its subagents worked on one you
   can, shows as **Parent session**, with nothing of its own but the account.
 - A session linked to no issue (it only ran `whoami` or searches, for example) is listed in no project.
@@ -940,8 +945,8 @@ Who sees it: the person the agent worked for (for a person's own key, that perso
 and administrators, and only on a write they may read. A project manager sees only the steps in
 that project (as on the agent session page), and a key limited to some projects sees no step that
 names no project. Each step is checked again when the trail
-opens: a step naming an issue, a wiki page or a project you cannot see now is left out, and so is a
-meeting or transcript step for anyone but the person and administrators. The trail then says "Some
+opens: a step naming an issue, a wiki page, a project, a chat or a meeting you cannot see now is left
+out, and so is any meeting or transcript step for anyone but the person and administrators. The trail then says "Some
 steps are not visible to you", never how many.
 
 The trail lists only what the agent did **in Specivo**: files, web pages and other tools are not in

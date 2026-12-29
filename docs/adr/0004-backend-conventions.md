@@ -1411,7 +1411,7 @@ middleware) audits every request under `/api/v1/` whose caller authenticated wit
 (`request.state.api_audit_actor`, set by `get_current_user`; browser cookies are never covered), once, for all
 routes; an endpoint never writes these rows itself. It reads the route template of the matched route (never
 the raw path) and the path parameters that name an object (`project_key`, `key`, `issue_ref`, `slug`, `code`,
-`*_id`; never `token` or `session_id`), no body, no query string, no header. A write writes `API_REQUEST`
+`number`, `*_id`; never `token` or `session_id`), no body, no query string, no header. A write writes `API_REQUEST`
 (method, route, status, auth, `api_key_id`/`api_key_name`, `params`; `project_id` when the route names a
 project and the answer was not 404; `agent_session_id`, and the session's `tool_call_count` goes up in the
 same transaction), refused ones too. A write below 400 always gets its own row. Refused writes (400 and up) get
