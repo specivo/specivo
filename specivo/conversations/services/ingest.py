@@ -47,12 +47,20 @@ move by plain SQL, so nobody's open edit of the chat goes stale; the batch
 row (who sent it) gets its counts; deletions and edits not taken are audited;
 the hooks run (:mod:`~specivo.conversations.services.ingest_hooks`), and the
 chat's requests follow (:mod:`~specivo.conversations.services.request_tracking`).
+
+:func:`store_history` takes the messages of an export file the same way
+(:mod:`~specivo.conversations.services.history_import`), with every rule
+above. A file is not the chat, though: anybody can have changed it, and it can
+be old. So it only adds messages. One that is stored already is ``duplicate``
+whatever the file says, an account that is known keeps its names, and
+nothing newer than now is taken.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -64,7 +72,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import Conversation
-from specivo.conversations.models.source import IngestBatch, Source
+from specivo.conversations.models.source import (
+    MODE_BACKFILL,
+    ORIGIN_IMPORT,
+    ORIGIN_SOURCE,
+    IngestBatch,
+    Source,
+)
 from specivo.conversations.policy import EVENT_EDIT_SUPPRESSED, EVENT_INGESTED, policy_for
 from specivo.conversations.schemas.ingest import (
     DeleteEvent,
@@ -108,6 +122,20 @@ _EVENT: TypeAdapter[AnyEvent] = TypeAdapter(Event)
 _TYPES = frozenset({"message", "delete", "reaction", "member", "notice"})
 
 
+@dataclass(frozen=True, slots=True)
+class _Call:
+    """Who brings a batch to which chat. Both rows are locked, and *actor* was checked for them."""
+
+    session: AsyncSession
+    source: Source
+    chat: Conversation
+    actor: User
+    mode: str
+    origin: str = ORIGIN_SOURCE
+    #: Why only its deletions count.
+    held: str | None = None
+
+
 async def open_for_events(session: AsyncSession, source: Source, external_chat_id: str, actor: User) -> Conversation:
     """Check, before the body is read, that *actor* may send events to the chat, which may be paused."""
     chat = await ingest_access.open_chat(session, source, external_chat_id, actor)
@@ -122,20 +150,32 @@ async def ingest(
     source = await ingest_access.open_source(session, source_id, actor, lock_for="send", active=False)
     chat = await ingest_access.open_chat(session, source, external_chat_id, actor, locked=True)
     parsed = [_parse(event) for event in events]
-    notice_required = settings_of(source).require_notice
     # A report with a wrong field counts too, so that the bot reads what is wrong; it opens nothing.
     reports = any(isinstance(event, dict) and event.get("type") == "notice" for event in events)
-    waits = chat_notice.is_missing(chat, required=notice_required) and not reports
+    waits = chat_notice.is_missing(chat, required=settings_of(source).require_notice) and not reports
     held = await _held(session, source, chat, actor, parsed, waits=waits)
     projects = await ports.facts().facts(session, {chat.project_id})
     ref = access.format_ref(chat.kind, projects[chat.project_id].key, chat.number)
     if not events:
         return EventsOut(ref=ref, results=[])
+    return EventsOut(ref=ref, results=await _store(_Call(session, source, chat, actor, mode, held=held), parsed))
 
-    row = await _open_batch(session, chat, len(events), mode, actor)
+
+async def store_history(
+    session: AsyncSession, source: Source, chat: Conversation, events: Sequence[dict[str, Any]], actor: User
+) -> list[EventOut]:
+    """Store ``message`` events of an export file for *actor*, with *source* and *chat* locked and checked."""
+    call = _Call(session, source, chat, actor, MODE_BACKFILL, ORIGIN_IMPORT)
+    return await _store(call, [_parse(event) for event in events])
+
+
+async def _store(call: _Call, parsed: Sequence[AnyEvent | list[FieldProblem]]) -> list[EventOut]:
+    session, source, chat, actor, mode = call.session, call.source, call.chat, call.actor, call.mode
+    row = await _open_batch(call, len(parsed))
     good = [event for event in parsed if not isinstance(event, list)]
-    if held is not None:
+    if call.held is not None:
         good = [event for event in good if isinstance(event, DeleteEvent)]
+    imported = call.origin == ORIGIN_IMPORT
     now = datetime.now(UTC)
     speakers, retired, periods = await ingest_batch.known_speakers(session, chat, good)
     batch = Batch(
@@ -144,25 +184,29 @@ async def ingest(
         source=source,
         actor=actor,
         batch_id=row.id,
-        floor=await retention.floor_of(session, chat),
-        latest=now + CLOCK_AHEAD,
+        floor=await (retention.floor_without_hold if imported else retention.floor_of)(session, chat),
+        latest=now if imported else now + CLOCK_AHEAD,
         oldest=now - OLDEST,
         keys=await ingest_batch.known_keys(session, chat.id, good),
         speakers=speakers,
         retired=retired,
         periods=periods,
-        paused=held,
-        notice_required=notice_required,
+        paused=call.held,
+        notice_required=settings_of(source).require_notice,
         unrecorded=await erasure_blocks.unrecorded(session, source.id, ingest_batch.senders(good)),
         threads=await ingest_batch.known_threads(session, chat.id, good),
+        imported=imported,
     )
+    if imported:
+        batch.recorded_since = await erasure_blocks.recorded_since(session, source.id, ingest_batch.senders(good))
     known_numbers = {key.number for key in batch.keys.values() if key.number is not None}
     batch.redacted = await transcript_redaction.redacted_among(session, chat, known_numbers)
     in_order = sorted(enumerate(parsed), key=lambda item: _turn(item[1]))
     results = sorted([await _take(batch, index, event) for index, event in in_order], key=lambda r: r.index)
     await _finish(batch, row, results)
     await chat_identities.settle(batch)
-    await _audit(batch, mode, _counts(results))
+    if not imported:  # an import is audited once, when it ends
+        await _audit(batch, mode, _counts(results))
     await chat_notice.report(batch, actor)
     await ingest_hooks.after_ingest(session, chat, batch.stored, mode)
     gone = {m.passage_id for m in batch.removed}
@@ -170,12 +214,12 @@ async def ingest(
     await ingest_hooks.after_change(session, chat, list(changed.values()), batch.removed)
     # An open page must not go on showing words that are gone.
     announced = ["transcript"] if changed or batch.removed else []
-    if await request_tracking.follow_batch(batch, mode):
+    if not imported and await request_tracking.follow_batch(batch, mode):
         announced.append("requests")
     if announced:
         policy = policy_for(chat.kind)
         await policy.announce(session, await policy.owner(session, chat), actor, announced)
-    return EventsOut(ref=ref, results=results)
+    return results
 
 
 async def _held(
@@ -214,21 +258,23 @@ def _counts(results: Sequence[EventOut]) -> dict[str, int]:
     return {name: found[name] for name in RESULTS}
 
 
-async def _open_batch(session: AsyncSession, chat: Conversation, events: int, mode: str, actor: User) -> IngestBatch:
+async def _open_batch(call: _Call, events: int) -> IngestBatch:
     """The row that says who sends this batch; the messages it stores name it."""
-    principal = ports.access().principal(actor)
+    principal = ports.access().principal(call.actor)
     row = IngestBatch(
         received_at=datetime.now(UTC),
-        conversation_id=chat.id,
-        mode=mode,
+        conversation_id=call.chat.id,
+        mode=call.mode,
+        origin=call.origin,
+        imported_by_id=call.actor.id if call.origin == ORIGIN_IMPORT else None,
         events=events,
         api_key_id=principal.api_key_id if principal else None,
         agent_session_id=principal.agent_session_id if principal else None,
-        on_behalf_of_id=access.acts_for_person(actor),
+        on_behalf_of_id=access.acts_for_person(call.actor),
         autonomous=bool(principal and principal.autonomous),
     )
-    session.add(row)
-    await session.flush()
+    call.session.add(row)
+    await call.session.flush()
     return row
 
 
@@ -240,11 +286,16 @@ async def _finish(batch: Batch, row: IngestBatch, results: Sequence[EventOut]) -
         setattr(row, name, count)
     await session.flush()
     await ingest_messages.connect_replies(batch)
-    totals = {name: int(chat.ingest_totals.get(name, 0)) + count for name, count in counts.items()}
-    values: dict[str, Any] = {"ingest_totals": totals, "updated_at": Conversation.updated_at}
+    values: dict[str, Any] = {"updated_at": Conversation.updated_at}
+    if not batch.imported:  # the totals of what the source sent
+        values["ingest_totals"] = {n: int(chat.ingest_totals.get(n, 0)) + count for n, count in counts.items()}
+    # A file does not say when somebody last wrote; the source does, also about a message the file had.
+    confirmed = [] if batch.imported else [*batch.stored, *(m for m in batch.updated if m.number in batch.claimed)]
+    if confirmed:
+        latest = max(m.occurred_at for m in confirmed)
+        values["last_message_at"] = func.greatest(Conversation.last_message_at, latest)
     if batch.stored:
         times = [m.occurred_at for m in batch.stored]
-        values["last_message_at"] = func.greatest(Conversation.last_message_at, max(times))
         values["history_starts_at"] = func.least(Conversation.history_starts_at, min(times))
     await session.execute(
         update(Conversation)
@@ -259,19 +310,32 @@ async def _audit(batch: Batch, mode: str, counts: dict[str, int]) -> None:
     """The call (throttled), the messages it deleted, and those whose edits were not taken (throttled)."""
     session, chat, source_id = batch.session, batch.conversation, batch.source.id
     journal = ports.journal()
-    if batch.deleted:
+    if deleted := [number for number in batch.deleted if number not in batch.replaced]:
         await message_deletion.audit(
             session,
             chat,
             batch.actor,
-            batch.deleted,
+            deleted,
             mode=message_deletion.at_source(chat, settings_of(batch.source).on_source_delete),
             origin=message_deletion.BY_SOURCE,
             source_id=source_id,
         )
-    if batch.suppressed:
-        numbers = sorted(batch.suppressed)
-        await journal.audit_ingest(session, source_id, chat, batch.actor, EVENT_EDIT_SUPPRESSED, {"numbers": numbers})
+    if batch.replaced:  # somebody hid or deleted them, and another message has their id now
+        old = sorted(batch.replaced)
+        await message_deletion.audit(
+            session,
+            chat,
+            batch.actor,
+            old,
+            origin=message_deletion.BY_SOURCE,
+            source_id=source_id,
+            replaced_by=[batch.replaced[number] for number in old],
+        )
+    if batch.suppressed or batch.kept_deleted:
+        kept_out: dict[str, Any] = {"numbers": sorted(batch.suppressed | batch.kept_deleted)}
+        if batch.kept_deleted:
+            kept_out["deleted"] = sorted(batch.kept_deleted)
+        await journal.audit_ingest(session, source_id, chat, batch.actor, EVENT_EDIT_SUPPRESSED, kept_out)
     await journal.audit_ingest(
         session, source_id, chat, batch.actor, EVENT_INGESTED, {"mode": mode, **counts, "totals": chat.ingest_totals}
     )
@@ -335,9 +399,13 @@ def _held_back(batch: Batch, event: AnyEvent) -> str | None:
 
 
 async def _apply(batch: Batch, out: EventOut, event: AnyEvent) -> EventOut:
-    unrecorded = batch.unrecorded.get(ingest_batch.sender_of(event) or "")
+    sender = ingest_batch.sender_of(event) or ""
+    unrecorded = batch.unrecorded.get(sender)
     if unrecorded is not None:
         return ingest_batch.dropped(out, unrecorded)
+    since = batch.recorded_since.get(sender)
+    if since is not None and not isinstance(event, DeleteEvent) and event.occurred_at < since:
+        return ingest_batch.dropped(out, erasure_blocks.REASON_DO_NOT_RECORD)
     if chat_notice.came_before(batch, event):
         return ingest_batch.dropped(out, chat_notice.REASON_BEFORE_NOTICE)
     match event:

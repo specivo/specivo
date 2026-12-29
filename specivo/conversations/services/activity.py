@@ -19,6 +19,7 @@ from specivo.conversations import access, ports
 from specivo.conversations.ids import id_lower_bound
 from specivo.conversations.models.conversation import KIND_CHAT, KIND_EMAIL, Conversation
 from specivo.conversations.models.passage import Passage, Speaker
+from specivo.conversations.services.file_messages import only_in_file
 from specivo.conversations.services.request_tracking import still_said
 from specivo.core.sql_ids import id_in
 
@@ -84,7 +85,8 @@ async def said_in(
     """How many messages clients and staff wrote from *since* to *until*, by conversation.
 
     The caller has checked who may open them. Bots do not count, nor what the
-    source itself writes. Who is staff is asked now.
+    source itself writes, nor what only an
+    export file says: it could make a silent chat look answered. Who is staff is asked now.
     """
     if not conversation_ids:
         return {}
@@ -98,6 +100,7 @@ async def said_in(
             Passage.occurred_at.between(since, until),
             Speaker.is_bot.is_(False),
             *still_said(),
+            ~only_in_file(),
         )
         .group_by(Passage.conversation_id, Passage.project_id, Speaker.user_id)
     )

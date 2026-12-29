@@ -133,6 +133,11 @@ async def floor_of(session: AsyncSession, conversation: Conversation) -> datetim
     """The time before which the conversation keeps nothing now, and stores nothing; None: it keeps everything."""
     if conversation.legal_hold:
         return conversation.retention_floor
+    return await floor_without_hold(session, conversation)
+
+
+async def floor_without_hold(session: AsyncSession, conversation: Conversation) -> datetime | None:
+    """As :func:`floor_of`, but a hold changes nothing: it keeps what there is, and brings nothing older."""
     current = await rules(session, {conversation.project_id})
     live = current.floor(
         conversation.kind, conversation.project_id, conversation.conversation_retention_days, datetime.now(UTC)

@@ -202,6 +202,11 @@ async def paused_code(session: AsyncSession, source: Source, chat: Conversation,
     """
     if chat.status == STATUS_PENDING:
         raise await paused(session, source, chat, actor, CODE_CONVERSATION_PAUSED)
+    return pause_of(source, chat)
+
+
+def pause_of(source: Source, chat: Conversation) -> str | None:
+    """Why the chat takes no messages now, None when it does."""
     if chat.status == STATUS_ARCHIVED:  # before the source: it lasts longer
         return CODE_CONVERSATION_ARCHIVED
     if source.status != SOURCE_ACTIVE:
@@ -222,6 +227,10 @@ async def notice_required(session: AsyncSession, source: Source, chat: Conversat
 async def paused(session: AsyncSession, source: Source, chat: Conversation | None, actor: User, code: str) -> AppError:
     """The audited 409 *code* of a paused source, or of a conversation that is paused or archived."""
     await refused(session, source.id, actor, code, chat)
+    return pause_error(code)
+
+
+def pause_error(code: str) -> AppError:
     messages = {
         CODE_SOURCE_PAUSED: _("This source is paused."),
         CODE_CONVERSATION_PAUSED: _("This conversation does not take messages now."),

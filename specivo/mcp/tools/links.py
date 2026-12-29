@@ -274,7 +274,8 @@ def _agent_json(data: dict[str, Any]) -> str:
 def quote_block(edges: Any) -> list[str]:
     """The quotes of the edges citing a meeting, one line each (``anchor (passages): words``), in a content block."""
     lines = [
-        f"{one_line(edge.anchor)} ({one_line(edge.excerpt)}): {one_line(edge.quote)}"
+        f"{one_line(edge.anchor)} ({one_line(edge.excerpt)}{'; from a file' if edge.imported else ''}): "
+        f"{one_line(edge.quote)}"
         for edge in edges or []
         if edge.quote and edge.anchor
     ]

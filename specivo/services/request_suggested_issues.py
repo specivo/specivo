@@ -38,7 +38,7 @@ async def suggested_issues(
     model_id = await active_model_id(session)
     if model_id is None:
         return SuggestedIssuesOut(available=False, indexed=False, items=[])
-    vector = await conversations.request_vector(session, chat, request, model_id)
+    vector, imported = await conversations.request_vector(session, chat, request, model_id)
     if vector is None:
         return SuggestedIssuesOut(available=True, indexed=False, items=[])
     project = await session.get_one(Project, chat.project_id)
@@ -57,4 +57,4 @@ async def suggested_issues(
         )
         for issue, score in found
     ]
-    return SuggestedIssuesOut(available=True, indexed=True, items=items)
+    return SuggestedIssuesOut(available=True, indexed=True, imported=imported, items=items)

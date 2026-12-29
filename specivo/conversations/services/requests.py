@@ -42,7 +42,7 @@ from specivo.conversations.policy import (
     EVENT_REQUEST_REOPENED,
     policy_for,
 )
-from specivo.conversations.services import request_bursts, request_reminders, request_tracking
+from specivo.conversations.services import file_messages, request_bursts, request_reminders, request_tracking
 from specivo.conversations.services.request_bursts import Message
 from specivo.core.exceptions import ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -84,16 +84,19 @@ async def mark(
 ) -> Request:
     """Make message *number* a request; *stamp*: core's provenance columns."""
     chat = await begin(session, conversation, actor)
-    clients, staff = await request_tracking.said(session, chat, Passage.number == number)
+    clients, staff = await request_tracking.said(session, chat, Passage.number == number, of_files=True)
     if not clients and not staff:
         await _refuse_message(session, chat, number)
     [message] = clients or staff
     found = await request_tracking.covering(session, chat, [message])
     waiting = next((r for r in found if r.status == OPEN), None)
-    if waiting is not None:
-        return waiting
-    if found:
+    if waiting is None and found:
         raise ConflictError(_("This message belongs to a request that is not open any more"))
+    marked = await file_messages.mark(session, chat, number)
+    if waiting is not None:
+        if marked:  # it was in the time of the request, but did not count
+            await done(session, chat, actor)
+        return waiting
     request = await _open(session, chat, message, stamp)
     await done(session, chat, actor)
     return request

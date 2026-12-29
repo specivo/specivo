@@ -348,6 +348,7 @@ def parts_of(quote: conversations.ExcerptQuote, names: dict[int, str]) -> list[Q
                     start_ms=p.start_ms,
                     text=p.text,
                     said_at=p.said_at,
+                    imported=p.imported,
                 )
                 for p in part.passages
             ],

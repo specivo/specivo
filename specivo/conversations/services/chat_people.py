@@ -28,6 +28,7 @@ from specivo.conversations.ports import Candidate
 from specivo.conversations.schemas.chat_people import ChatPersonIn, ChatPersonOut, SuggestionOut
 from specivo.conversations.schemas.people import ExternalParticipantOut
 from specivo.conversations.schemas.speaker import SpeakerMappingIn
+from specivo.conversations.services.file_messages import wrote_themselves
 from specivo.conversations.services.speaker_names import people_of, speaker_out
 from specivo.conversations.services.speaker_roles import speaker_roles
 from specivo.conversations.services.speaker_service import SpeakerService
@@ -109,6 +110,7 @@ async def _people_out(
     accounts = await _accounts(session, chat, speakers)
     may_map = await access.may_write(session, reader, chat.project_id, access.MANAGE)
     suggested = await _suggestions(session, chat, reader, speakers, accounts) if may_map else {}
+    heard = await _heard(session, [speaker.id for speaker, count, *_numbers in rows if count])
     out = []
     for speaker, count, first, last in rows:
         # What is known of the account now is not about whoever had it before.
@@ -124,6 +126,7 @@ async def _people_out(
                 verified=account is not None and account.user_id is not None and account.user_id == speaker.user_id,
                 is_bot=speaker.is_bot,
                 last_passage_number=last,
+                imported=bool(count) and speaker.id not in heard,
                 ended_at=speaker.retired_at,
                 joined_at=speaker.joined_at,
                 left_at=speaker.left_at,
@@ -131,6 +134,13 @@ async def _people_out(
             )
         )
     return out
+
+
+async def _heard(session: AsyncSession, speaker_ids: Collection[int]) -> set[int]:
+    """Those of the speakers of whom the source has sent a message."""
+    if not speaker_ids:
+        return set()
+    return set(await session.scalars(select(Speaker.id).where(id_in(Speaker.id, speaker_ids), wrote_themselves())))
 
 
 def _named(guest: ExternalParticipantOut) -> ExternalParticipantOut:

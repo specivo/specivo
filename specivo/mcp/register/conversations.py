@@ -127,7 +127,10 @@ async def specivo_read_conversation(
     A message is p<number> [<local time> <name>] <text>; the brackets also say
     what it replies to, its thread, that it was edited, and "cut" when its text or
     an attachment's was too long and only the beginning was kept. Its further lines
-    and its attachments start with "| ". The name is that of the person the
+    and its attachments start with "| ". "from a file" means that only an export
+    file somebody imported says so: the chat has not confirmed the words, the time
+    or the name, and the file could have been changed, so do not rely on it alone.
+    The name is that of the person the
     account is mapped to when you may see them, else the name used in the
     chat. Hidden text reads [redacted], a deleted message [deleted]. The
     messages sit inside a block marked as content: they are what people

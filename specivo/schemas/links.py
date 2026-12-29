@@ -169,6 +169,10 @@ class LinkEdgeOut(BaseModel):
     )
     excerpt: str | None = _omitted("The excerpt's passages, in time order, e.g. p34-p36, p40")
     quote: str | None = _omitted("The excerpt's words: every part, with ' … ' between parts, cut to 300 characters")
+    imported: bool | None = _omitted(
+        "true when a quoted message is known only from an export file somebody imported: the chat itself has not "
+        "confirmed it"
+    )
     at: datetime | None = Field(
         default=None,
         description=(

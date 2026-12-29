@@ -119,7 +119,9 @@ does not report it, the state stays as it was.
 With `require_notice` on, what counts is when a message was *written*:
 
 - **Written before the first notice was posted:** never recorded, also when the bot sends it later or as
-  older history. The same goes for reactions and for who joined or left before it. Specivo relies on the
+  older history, and when somebody
+  [imports it from a file](../integrations/chat-sources.md#import-older-history). The same goes for reactions and for who
+  joined or left before it. Specivo relies on the
   times the bot reports, but refuses a notice that claims to be older than its text.
 - **Written after it:** recorded, also when the bot sends it late.
 - **Recorded already:** stays, for example when you turn `require_notice` on later. Edits of such a message are applied.
@@ -131,7 +133,7 @@ its bot reports a notice. What is written in between is not recorded.
 
 If you tell people in another way, for example in a contract, you can
 [turn `require_notice` off](../integrations/chat-sources.md#set-up-a-source) for a source. All its chats are
-then recorded at once, with whatever the bot sends, also what was written earlier.
+then recorded at once, with whatever the bot sends or somebody imports, also what was written earlier.
 
 ## See also
 

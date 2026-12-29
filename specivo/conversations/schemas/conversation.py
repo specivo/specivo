@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from specivo.conversations.schemas.history_import import HistoryImportOut
 from specivo.conversations.schemas.notice import ChatNoticeOut
 from specivo.conversations.schemas.people import ClientRefOut, ParticipantUserOut
 from specivo.core.constants import CONVERSATION_RETENTION_MAX_DAYS
@@ -128,7 +129,9 @@ class ConversationListItem(BaseModel):
     notice: ChatNoticeOut
     author: ParticipantUserOut | None
     member_count: int
-    last_message_at: datetime | None
+    last_message_at: datetime | None = Field(
+        description="The latest message the source sent; one that only an imported export file has does not count"
+    )
     lock_version: int
     created_at: datetime
     updated_at: datetime
@@ -137,6 +140,9 @@ class ConversationListItem(BaseModel):
 class ConversationOut(ConversationListItem):
     conversation_retention_days: int | None = Field(description="Days this chat keeps its messages; null: no own days")
     legal_hold: bool | None = Field(description="Whether retention deletes nothing of it; null unless you may set it")
+    history_import: HistoryImportOut | None = Field(
+        description="The last import of older history from a file; null without one, or unless you may start one"
+    )
     members: list[MemberOut]
 
 
@@ -173,6 +179,12 @@ class MessageOut(BaseModel):
     thread: ThreadOut | None
     text: str
     text_origin: str
+    imported: bool = Field(
+        description="Whether only an export file somebody imported says so; the chat itself has not confirmed it"
+    )
+    imported_by: ParticipantUserOut | None = Field(
+        description="Who imported that file, as the reader may see them; null when not known any more"
+    )
     truncated: bool = Field(description="Whether a text was longer than 10,000 characters and cut")
     is_reply: bool = Field(description="Whether it answers another message")
     reply_to_number: int | None = Field(description="That message; null while it has not been recorded")

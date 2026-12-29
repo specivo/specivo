@@ -9,7 +9,9 @@ mapped later changes no request there is.
 
 - Messages of bots, system messages and deleted ones are left out.
 - ``backfill`` brings old history: a message that would be overdue by now
-  neither opens nor extends a request.
+  neither opens nor extends a request. An export file opens and answers
+  none, whatever its times say: whoever brings it can have written it. A
+  message counts once its source has sent it too.
 - A project that wants requests marked by hand gets none here; those marked
   are still extended and answered.
 - A deleted message leaves its request. When it was the last one, the request
@@ -29,12 +31,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
 from specivo.conversations.ids import id_lower_bound
-from specivo.conversations.models.conversation import Conversation, MessageKey
+from specivo.conversations.models.conversation import KIND_CHAT, Conversation, MessageKey
 from specivo.conversations.models.passage import STATE_DELETED, STATE_LIVE, Passage, Speaker
 from specivo.conversations.models.request import DISMISSED, LINKED, MESSAGE_REMOVED, OPEN, Request
 from specivo.conversations.models.source import MODE_BACKFILL
 from specivo.conversations.ports import RequestRules
 from specivo.conversations.services import request_bursts, request_reminders
+from specivo.conversations.services.file_messages import only_in_file
 from specivo.conversations.services.ingest_batch import Batch, Reaction
 from specivo.conversations.services.request_bursts import Message
 from specivo.conversations.services.speaker_roles import speaker_roles
@@ -56,10 +59,13 @@ async def rules_of(session: AsyncSession, project_id: int) -> RequestRules:
 async def follow_batch(batch: Batch, mode: str) -> bool:
     """Requests after a batch; whether any changed."""
     session, chat = batch.session, batch.conversation
-    if not (batch.stored or batch.reactions or batch.deleted):
+    if not (batch.stored or batch.claimed or batch.reactions or batch.deleted):
         return False
+    said_now = [*(m.number for m in batch.stored), *batch.claimed]
     rules = await rules_of(session, chat.project_id)
-    changed = await _follow_messages(session, chat, [m.number for m in batch.stored], rules, mode)
+    # An edit can confirm a message of long ago, as a backfill can bring one.
+    late = set(said_now) if mode == MODE_BACKFILL else batch.claimed_by_edit
+    changed = await _follow_messages(session, chat, said_now, rules, late)
     if rules.reaction_answers and batch.reactions:
         changed = await _follow_reactions(session, chat, batch.reactions, rules) or changed
     return await follow_deleted(session, chat, batch.deleted) or changed
@@ -96,12 +102,12 @@ async def drop_deleted(session: AsyncSession, chat: Conversation, request: Reque
 
 
 async def _follow_messages(
-    session: AsyncSession, chat: Conversation, numbers: Sequence[int], rules: RequestRules, mode: str
+    session: AsyncSession, chat: Conversation, numbers: Sequence[int], rules: RequestRules, late: Collection[int]
 ) -> bool:
+    """*late*: those that open or join a request only while it would not be overdue already."""
     clients, staff = await said(session, chat, Passage.number.in_(numbers)) if numbers else ([], [])
-    if mode == MODE_BACKFILL:
-        now = datetime.now(UTC)
-        clients = [m for m in clients if rules.after(m.occurred_at, rules.gap) >= now]
+    now = datetime.now(UTC)
+    clients = [m for m in clients if m.number not in late or rules.after(m.occurred_at, rules.gap) >= now]
     if not clients and not staff:
         return False
     answers = await _answers_since(session, chat, clients) if clients else []
@@ -162,10 +168,51 @@ def still_said() -> tuple[ColumnElement[bool], ...]:
     return Passage.text_origin != ORIGIN_SYSTEM, Passage.state == STATE_LIVE, ~deleted
 
 
+def _counts() -> ColumnElement[bool]:
+    """Over passages: the source has sent it, or a person marked it as a request."""
+    return ~only_in_file(~MessageKey.marked)
+
+
+def is_confirmed() -> ColumnElement[bool]:
+    """Over requests: the source has sent at least one of its messages.
+
+    Without one it is there only because somebody marked a message that an export file brought. As in
+    :func:`_theirs`, but a client who is a user counts only as who asked.
+    """
+    marked = exists(
+        select(MessageKey.external_id).where(
+            MessageKey.conversation_id == Request.conversation_id, MessageKey.marked, MessageKey.imported
+        )
+    )
+    place = tuple_(Passage.occurred_at, Passage.number)
+    sent = exists(
+        select(Passage.id)
+        .join(Speaker, Speaker.id == Passage.speaker_id)
+        .where(
+            Passage.kind == KIND_CHAT,
+            Passage.conversation_id == Request.conversation_id,
+            Passage.thread_id.is_not_distinct_from(Request.thread_id),
+            Passage.occurred_at.between(Request.opened_at, Request.last_at),
+            place.between(
+                tuple_(Request.opened_at, Request.first_number), tuple_(Request.last_at, Request.last_number)
+            ),
+            Speaker.is_bot.is_(False),
+            or_(Speaker.user_id.is_(None), Speaker.id == Request.requester_speaker_id),
+            *still_said(),
+            ~only_in_file(),
+        )
+    )
+    return or_(~marked, sent)
+
+
 async def said(
-    session: AsyncSession, chat: Conversation, *where: Any, with_deleted: bool = False
+    session: AsyncSession, chat: Conversation, *where: Any, with_deleted: bool = False, of_files: bool = False
 ) -> tuple[list[Message], list[Message]]:
-    """The messages people wrote that are still there, those of clients and those of staff, by time."""
+    """The messages people wrote that are still there, those of clients and those of staff, by time.
+
+    What only an export file says decides nothing about a request, so it is left out until its source has sent
+    it too, but for a message that somebody marked as a request. *of_files*: all of it.
+    """
     rows = (
         (
             await session.execute(
@@ -176,6 +223,7 @@ async def said(
                     Passage.conversation_id == chat.id,
                     *((Passage.text_origin != ORIGIN_SYSTEM,) if with_deleted else still_said()),
                     Speaker.is_bot.is_(False),
+                    *(() if of_files else (_counts(),)),
                     *where,
                 )
                 .order_by(Passage.occurred_at, Passage.number)
@@ -222,7 +270,7 @@ async def messages_by_request(
 
 
 def _by_people(chat: Conversation, *where: ColumnElement[bool]) -> Select[int]:
-    """The numbers of the messages people wrote that are still there."""
+    """The numbers of the messages people wrote that are still there; of a file as in :func:`said`."""
     return (
         select(Passage.number)
         .join(Speaker, Speaker.id == Passage.speaker_id)
@@ -231,6 +279,7 @@ def _by_people(chat: Conversation, *where: ColumnElement[bool]) -> Select[int]:
             Passage.conversation_id == chat.id,
             *still_said(),
             Speaker.is_bot.is_(False),
+            _counts(),
             *where,
         )
     )
@@ -320,6 +369,7 @@ async def _answers_since(session: AsyncSession, chat: Conversation, clients: Seq
         Passage.id >= id_lower_bound(since),
         Passage.occurred_at >= since,
         Speaker.user_id.is_not(None),
+        ~only_in_file(),
         or_(*here),
     )
     return staff

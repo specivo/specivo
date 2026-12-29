@@ -1,4 +1,7 @@
-"""Visible request deadlines for the calendar, with the first reminder's audience."""
+"""Visible request deadlines for the calendar, with the first reminder's audience.
+
+A request that rests only on what an export file says is left out: a feed leaves Specivo without the mark.
+"""
 
 from __future__ import annotations
 
@@ -15,7 +18,7 @@ from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import KIND_CHAT, Conversation
 from specivo.conversations.models.request import ANSWERED, OPEN, Request
 from specivo.conversations.models.source import Source
-from specivo.conversations.services import request_bursts, request_reminders
+from specivo.conversations.services import request_bursts, request_reminders, request_tracking
 from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 
@@ -76,6 +79,7 @@ async def _candidates(session: AsyncSession, query: DeadlineQuery) -> Select[Req
             request_reminders.possible_level_one_recipients(query.recipients),
             *request_reminders.recording_clauses(),
             or_(Request.status == OPEN, answered),
+            request_tracking.is_confirmed(),
             query.window.clause(Request.due_at),
         )
     )

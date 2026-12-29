@@ -88,6 +88,10 @@ class SuggestedIssuesOut(BaseModel):
 
     available: bool = Field(description="False without an embedding model")
     indexed: bool = Field(description="Whether the request's messages have a vector yet; they get one in a while")
+    imported: bool = Field(
+        default=False,
+        description="Whether the text that was compared has words known only from an export file somebody imported",
+    )
     items: list[SuggestedIssue]
 
 

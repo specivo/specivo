@@ -254,6 +254,7 @@ class MessageKey(Base):
     __table_args__ = (
         # Retention finds the keys of expired messages by the time in their ids.
         Index("ix_message_keys_conversation_passage", "conversation_id", "passage_id"),
+        Index("ix_message_keys_marked", "conversation_id", postgresql_where=text("marked")),
         {"schema": SCHEMA, "postgresql_partition_by": "HASH (conversation_id)"},
     )
 
@@ -265,3 +266,7 @@ class MessageKey(Base):
     number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
     state: Mapped[str] = mapped_column(String(8), nullable=False, default="live", server_default=text("'live'"))
+    #: Known only from an export file so far: the first word of the source about the message counts more.
+    imported: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    #: A person made the message, known only from a file, part of a request: it counts there although ``imported``.
+    marked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))

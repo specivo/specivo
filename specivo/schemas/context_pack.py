@@ -40,8 +40,8 @@ class ContextPackItemOut(BaseModel):
         None,
         description=(
             "For a quote: the meeting (meeting:ACME/12) or, as conversation, the chat (chat:ACME/7), its date, "
-            "the excerpt's passages (p34-p36, p40), the first one's speaker and time, and whether the transcript "
-            "is verified (null for a chat)"
+            "the excerpt's passages (p34-p36, p40), the first one's speaker and time, whether the transcript "
+            "is verified (null for a chat), and whether a message is known only from an imported export file"
         ),
     )
 

@@ -446,6 +446,8 @@ TRANSCRIPT_SMALL_PARSE_THREADS = 4
 TRANSCRIPT_PARSE_WAIT_SECONDS = 10.0
 # The longest a transcript upload body may take to arrive (408 after it).
 TRANSCRIPT_BODY_READ_SECONDS = 120.0
+# The largest chat export file an import reads (``conversations/exports``, ``api/v1/chat_history.py``).
+CHAT_EXPORT_MAX_BYTES = 50 * 1024 * 1024
 # Passages one meeting holds at most (appends stop there).
 TRANSCRIPT_MAX_MEETING_PASSAGES = 100_000
 # Room for the multipart envelope and the form fields around an uploaded file.
