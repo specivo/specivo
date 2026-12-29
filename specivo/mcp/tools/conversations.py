@@ -210,6 +210,8 @@ def _from_file(message: MessageOut) -> str:
 def _message_text(message: MessageOut, zone: str) -> str:
     """``p1532 [2026-12-03 10:41 Dana Wong] text``; its other lines and its attachments start with ``| ``."""
     head = [f"{local(message.occurred_at, zone)} {name_in_line(message.speaker_name or message.speaker) or '-'}"]
+    if message.lock_version > 1:  # what an issue made of the message names it by
+        head.append(f"v{message.lock_version}")
     if message.is_reply:
         head.append(f"reply to p{message.reply_to_number}" if message.reply_to_number else "reply")
     if message.thread is not None:
@@ -218,8 +220,6 @@ def _message_text(message: MessageOut, zone: str) -> str:
         head.append(_from_file(message))
     if message.edited:
         head.append("edited")
-    if message.lock_version > 1:
-        head.append(f"v{message.lock_version}")
     if message.truncated:
         head.append("cut")
     first, *rest = message.text.splitlines() or [""]

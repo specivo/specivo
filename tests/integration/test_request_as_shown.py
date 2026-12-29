@@ -19,6 +19,7 @@ from specivo.models.issue import Issue
 from specivo.models.passage_quote_copy import PassageQuoteCopy
 from specivo.services import request_pages
 from specivo.testing.no_ai import AiGuard
+from tests.integration.browser_session import browser_headers
 from tests.integration.chat_page_world import view
 from tests.integration.ingest_world import conversation_of, sent
 from tests.integration.meeting_world import World, add_issue, call
@@ -145,8 +146,9 @@ async def test_a_message_hidden_since_it_was_read_makes_no_issue(
     request = await one_request(client, world, source, SHOWN)
     read = await _versions(client, db_session, world, source)
     hide = await in_chat(db_session, world, source, "passages/1/redact/")
-    hidden = await call(client, world, "manager", "POST", hide, json={})
+    hidden = await client.post(hide, json={}, headers=await browser_headers(client, world.user("author").login))
     assert hidden.status_code == 200, hidden.text
+    client.cookies.clear()
     late = await act(client, world, "author", request, "issue", **_new(world, numbers=[1], versions=[read[1]]))
     assert late.status_code == 409, late.text
 
