@@ -422,6 +422,38 @@ async def test_a_query_typed_for_another_person_is_left_out_of_the_trail(
         assert [e.query for e in (await _trail(db_session, world, who)).entries] == queries, who
 
 
+async def test_a_search_stays_with_the_person_the_agent_worked_for_when_it_searched(
+    db_session: AsyncSession, world: World, steps: Steps
+) -> None:
+    """The agent changes person between its searches and the write; the searches write their rows themselves."""
+    from specivo.mcp.client_context import agent_session_id_var
+    from specivo.mcp.tools.search import _search
+    from specivo.services import acting_principal
+    from specivo.services.security_audit_service import SecurityAuditService
+
+    agent, former = world.user("agent_for_recorder"), world.user("manager")
+    token = agent_session_id_var.set(SESSION)
+    try:
+        with acting_principal.bound(
+            acting_principal.ActingPrincipal(actor_id=agent.id, agent_session_id=SESSION, on_behalf_of_id=former.id)
+        ):
+            await _search(db_session, agent, "asked for the former person", mode="keyword")
+            over_rest = await SecurityAuditService().log_search_query(db_session, agent.id, "over REST", "keyword")
+    finally:
+        agent_session_id_var.reset(token)
+    # REST and web search write through this method.
+    assert (over_rest.details["query"], over_rest.details["on_behalf_of"]) == ("over REST", former.id)
+    steps.written_at = utcnow() + timedelta(seconds=1)
+    await steps.comment()
+
+    async def _searches(who: str) -> set[tuple[str, str | None]]:
+        trail = await _trail(db_session, world, who)
+        return {(entry.kind, entry.query) for entry in trail.entries}
+
+    assert await _searches("recorder") == {("search", None)}
+    assert ("search", "asked for the former person") in await _searches("admin")
+
+
 async def test_a_project_limited_key_sees_no_step_that_names_no_project(
     db_session: AsyncSession, world: World, steps: Steps
 ) -> None:

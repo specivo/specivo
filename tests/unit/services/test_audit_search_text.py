@@ -8,7 +8,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import acting_principal
 from specivo.services.acting_principal import ActingPrincipal
 from specivo.services.api_key_scope import ProjectScope, bound_scope
-from specivo.services.audit_search_text import shown_details
+from specivo.services.audit_search_text import shown_details, typed_query
 from specivo.testing.factories.user import ServiceAccountFactory, UserFactory
 
 pytestmark = pytest.mark.unit
@@ -58,3 +58,17 @@ def test_a_row_that_names_no_person_shows_to_no_one_but_the_account_and_administ
 def test_an_administrators_project_limited_key_is_not_shown_it() -> None:
     with bound_scope(ProjectScope(frozenset({1}))):
         assert not _shown(_row(AGENT, on_behalf_of=FORMER), PERSON, is_admin=True)
+
+
+def test_a_stored_query_names_the_person_an_agent_typed_it_for() -> None:
+    assert typed_query("otters", PERSON) == {"query": "otters"}
+    with acting_principal.bound(ActingPrincipal(actor_id=AGENT, on_behalf_of_id=PERSON)):
+        assert typed_query("otters", AGENT) == {"query": "otters", "on_behalf_of": PERSON}
+        assert typed_query(None, AGENT) == {"query": None}
+    # A person's own key, and an agent that acts for nobody.
+    for principal in (
+        ActingPrincipal(actor_id=PERSON, on_behalf_of_id=PERSON),
+        ActingPrincipal(actor_id=PERSON, autonomous=True),
+    ):
+        with acting_principal.bound(principal):
+            assert typed_query("otters", PERSON) == {"query": "otters"}

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,8 +29,7 @@ async def _who_knows(
 ) -> str:
     """JSON: the people ranked for *ref* or *query* in the project, names on one line."""
     from specivo.mcp.tools.search import admit_search
-    from specivo.services import acting_principal
-    from specivo.services.audit_search_text import ON_BEHALF_OF, QUERY
+    from specivo.services.audit_search_text import typed_query
     from specivo.services.who_knows import who_knows
 
     if query:
@@ -40,9 +38,6 @@ async def _who_knows(
     answer = await who_knows(
         session, user, project, ref=ref, query=query, limit=limit, include_assignee=include_assignee
     )
-    details: dict[str, Any] = {"project_key": project.key, "ref": ref, QUERY: query}
-    person = acting_principal.person_acted_for(user.id)
-    if query and person is not None:
-        details[ON_BEHALF_OF] = person  # who may read the query in the agent's steps
+    details = {"project_key": project.key, "ref": ref, **typed_query(query, user.id)}
     await _log_tool(session, user, _audit_event(ref, query), "who_knows", details, project_id=project.id)
     return json.dumps(one_line_strings(answer.as_dict()), ensure_ascii=False, indent=1)

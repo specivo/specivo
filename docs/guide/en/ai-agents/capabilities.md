@@ -930,7 +930,7 @@ records a decision, Specivo notes the agent session the write came through. **Ho
 under the entry (in the issue's history, on a wiki version in the page history, and on a decision's
 page) opens what that session searched and read in Specivo before the write, newest first:
 
-- **Search**: the search text, the number of results and, when the search's results were stored
+- **Search**: the search text (for the person and administrators only), the number of results and, when the search's results were stored
   ([search impressions](../install/configuration.md)), the issues among them that the agent read
   afterwards;
 - **Read**: an issue, a wiki page, a list, a context pack;
@@ -944,8 +944,10 @@ cut it.
 Who sees it: the person the agent worked for (for a person's own key, that person), project managers
 and administrators, and only on a write they may read. A project manager sees only the steps in
 that project (as on the agent session page), and a key limited to some projects sees no step that
-names no project. The search text is shown to the person and administrators only, here and among the steps
-of the agent session page and an issue's **Agents** tab: a project manager sees that there was a search. Each step is checked again when the trail
+names no project. The search text is shown only to the
+person the agent worked for when it searched and to administrators, here, among the steps of the
+agent session page and on an issue's **Agents** tab: a project manager sees that there was a search,
+and so does a person who was given the agent only later. Each step is checked again when the trail
 opens: a step naming an issue, a wiki page, a project, a chat or a meeting you cannot see now is left
 out, and so is any meeting or transcript step for anyone but the person and administrators. The trail then says "Some
 steps are not visible to you", never how many.

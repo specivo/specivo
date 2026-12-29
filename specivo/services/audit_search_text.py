@@ -9,8 +9,18 @@ trail follow this rule.
 
 Of the tools that take a query only ``specivo_who_knows`` writes its row under
 a project; the rows of ordinary searches name none, so a manager is not shown
-them at all. They do not store the person either: the evidence trail shows
-them to the person of the write it belongs to.
+them at all.
+
+Every writer of a query (``specivo_search``, ``specivo_who_knows``, REST and
+web search) takes its details from :func:`typed_query`, which adds the person
+the agent worked for: an agent may be given to another person while its session
+goes on, and what was typed stays with the one it was typed for.
+
+Accepted limit: a row that names no person (written before that detail was
+stored, or by an account that acts for nobody) shows its text in an evidence
+trail to the person of the write the trail belongs to, who may have got the
+agent after the search. Hiding such rows would take the text out of every
+older trail; they end with the audit log's retention.
 """
 
 from __future__ import annotations
@@ -26,6 +36,14 @@ if TYPE_CHECKING:
 #: The ``details`` keys of the typed text, and of the person the agent worked for when it typed it.
 QUERY = "query"
 ON_BEHALF_OF = "on_behalf_of"
+
+
+def typed_query(query: str | None, actor_id: int) -> dict[str, Any]:
+    """The details of a row that stores what *actor_id* typed: the *query*, and whom an agent typed it for."""
+    from specivo.services.acting_principal import person_acted_for
+
+    person = person_acted_for(actor_id) if query else None
+    return {QUERY: query} if person is None else {QUERY: query, ON_BEHALF_OF: person}
 
 
 def person_of(details: Mapping[str, Any]) -> int | None:
@@ -49,4 +67,4 @@ def shown_details(row: SecurityAuditLog, viewer: User) -> dict[str, Any]:
     return {key: value for key, value in details.items() if key not in (QUERY, ON_BEHALF_OF)}
 
 
-__all__ = ["ON_BEHALF_OF", "QUERY", "person_of", "shown_details"]
+__all__ = ["ON_BEHALF_OF", "QUERY", "person_of", "shown_details", "typed_query"]

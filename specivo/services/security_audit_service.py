@@ -1956,9 +1956,11 @@ class SecurityAuditService:
         *event_id*, when given, is the search id its impression is stored under
         (``specivo.services.search_impressions``): the row that holds the query text.
         """
+        from specivo.services.audit_search_text import typed_query
+
         info = self.request_info(request)
         details: dict[str, Any] = {
-            "query": query,
+            **typed_query(query, user_id),
             "mode": mode,
             "result_count": result_count,
         }
