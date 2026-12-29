@@ -45,8 +45,9 @@ that waits:
 
 You do not answer the client in Specivo: reply in the chat, and the request is answered.
 
-If the client writes again, or somebody else changes the request, while a dialog is open, Specivo does
-nothing and says that the request changed. Close the dialog and open it again to see the request as it is now.
+If the client writes again or edits a message, or somebody else changes the request, while a dialog is open,
+Specivo does nothing and says so. **Create issue** then shows the messages as they are now and keeps what you
+typed: read them and press the button again. Close the other dialogs and open them again.
 
 ## What becomes a request
 
@@ -194,8 +195,11 @@ curl -X POST https://specivo.example.com/api/v1/projects/ACME/conversation-reque
   -d '{"subject": "Gate does not open", "tracker_id": 1}'
 ```
 
-`project_key`, `description`, `assigned_to_id`, `priority_id`, `numbers` and `lock_version` are optional.
+`project_key`, `description`, `assigned_to_id`, `priority_id`, `numbers`, `versions` and `lock_version` are optional.
 `numbers` lists the messages of the request the issue is made from, at most 50. The issue is linked to them.
+`versions` is the `lock_version` of each of these messages, in the same order, as you read them. If one was
+edited, hidden or deleted since, the answer is `409` and nothing is created. Without `versions` the messages
+are copied as they read at that moment, even if you read something else.
 
 More people can often read the issue than the chat. So `copy_quote` decides whether the client's
 messages are copied into the description. Without it they are copied only from a chat that is open to
