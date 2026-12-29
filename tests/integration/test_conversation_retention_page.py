@@ -61,7 +61,7 @@ def in_2029(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _promised(page: str) -> int:
-    found = re.search(r'data-testid="retention-summary">\s*(\d+) messages? go', page)
+    found = re.search(r'data-testid="retention-summary">\s*(\d+) messages? (?:is|are) deleted', page)
     return int(found[1]) if found else 0
 
 
@@ -112,7 +112,7 @@ async def test_single_messages_of_a_chat_with_fewer_days_are_listed_and_go(
 async def test_nothing_goes_today(browser: Browser, source: dict) -> None:
     page = await browser.page("admin", RETENTION)
     assert _promised(page) == 0
-    assert "Nothing goes on" in page
+    assert "Nothing is due to be deleted on" in page
     assert "24 months besides the current one" in page
     assert 'data-testid="admin-partitions"' in page
 

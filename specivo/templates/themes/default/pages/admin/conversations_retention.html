@@ -11,7 +11,7 @@
 
 {% block content %}
 {% include "pages/admin/_conversations_head.html" %}
-<p class="sp-im-lead">{% trans %}How long messages and transcripts are kept, and what goes next. The settings are in the environment of the server; restart the API and the workers after a change.{% endtrans %}</p>
+<p class="sp-im-lead">{% trans %}How long messages and transcripts are kept, and what is deleted next. The settings are in the environment of the server; restart the API and the workers after a change.{% endtrans %}</p>
 
 {% if health == "missing" %}<div class="flash flash-error" role="status" data-testid="retention-health">{% trans %}Next month's storage is not ready. The daily partition task, or a restart of the Celery worker, makes it.{% endtrans %}</div>
 {% elif health == "blocked" %}<div class="flash flash-warning" role="status" data-testid="retention-health">{% trans %}Some months cannot be deleted, because history of another month points into them. They are listed below.{% endtrans %}</div>
@@ -41,11 +41,11 @@
   <h2 class="sp-card-h3 sp-conv-h" id="retention-next-title">{% trans %}Next run{% endtrans %}</h2>
   <p class="sp-im-lead" data-testid="retention-summary">
     {% if plan.message_count or plan.request_count %}
-    {% trans count=plan.message_count, at=plan.next_run_at | localdt(user.timezone) %}{{ count }} message goes on %(at)s.{% pluralize %}{{ count }} messages go on %(at)s.{% endtrans %}
-    {% if plan.request_count %}{% trans count=plan.request_count %}{{ count }} client request goes with them.{% pluralize %}{{ count }} client requests go with them.{% endtrans %}{% endif %}
+    {% trans count=plan.message_count, at=plan.next_run_at | localdt(user.timezone) %}{{ count }} message is deleted on %(at)s.{% pluralize %}{{ count }} messages are deleted on %(at)s.{% endtrans %}
+    {% if plan.request_count %}{% trans count=plan.request_count %}{{ count }} client request is deleted with them.{% pluralize %}{{ count }} client requests are deleted with them.{% endtrans %}{% endif %}
     {% trans %}This is worked out from what is stored now. What a run deletes can only be restored from a backup.{% endtrans %}
     {% else %}
-    {% trans at=plan.next_run_at | localdt(user.timezone) %}Nothing goes on %(at)s, as things are now.{% endtrans %}
+    {% trans at=plan.next_run_at | localdt(user.timezone) %}Nothing is due to be deleted on %(at)s.{% endtrans %}
     {% endif %}
   </p>
   {% if plan.months %}
@@ -58,7 +58,7 @@
         <tr data-testid="retention-month" data-action="{{ month.action }}">
           <td class="sp-im-main">{{ month.month }}</td>
           <td data-label="{{ _('Kind') }}">{{ kinds_name(month.kind) }}</td>
-          <td data-label="{{ _('What happens') }}">{% if month.action == "drop" %}{% trans %}The whole month goes{% endtrans %}{% elif month.action == "held" %}{% trans %}Only messages without a legal hold go{% endtrans %}{% else %}{% trans %}It stays: history of another month points into it{% endtrans %}{% endif %}</td>
+          <td data-label="{{ _('What happens') }}">{% if month.action == "drop" %}{% trans %}The whole month is deleted{% endtrans %}{% elif month.action == "held" %}{% trans %}Only messages without a legal hold are deleted{% endtrans %}{% else %}{% trans %}It stays: history of another month points into it{% endtrans %}{% endif %}</td>
           <td data-label="{{ _('Messages') }}">{{ month.messages }}</td>
         </tr>
         {% endfor %}
