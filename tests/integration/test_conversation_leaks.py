@@ -52,9 +52,9 @@ from tests.integration.chat_leak_world import (
     ChatLeakWorld,
     build_chat_leak_world,
 )
-from tests.integration.chat_leak_writes import WRITES, ChatWrite, fingerprint, send_kwargs
+from tests.integration.chat_leak_writes import STALE_WRITES, WRITES, ChatWrite, fingerprint, send_kwargs
 from tests.integration.ingest_world import send
-from tests.integration.leak_harness import MISSING_NUMBER, Surface, as_read, check, expand, report, request
+from tests.integration.leak_harness import MISSING_NUMBER, Surface, alike, as_read, check, expand, report, request
 from tests.integration.leak_mcp_harness import refresh_rows
 from tests.integration.meeting_world import call
 
@@ -202,6 +202,35 @@ async def test_the_same_writes_succeed_inside(
         db_session.expire_all()
         await refresh_rows(db_session, chats.world)
     assert not problems, report(problems)
+
+
+#: What messages 1 to 5 of the chat say, beside their markers.
+SAID = ("export fails", "Never mind", "Noted, thank you", "Can you look at it", "gate code")
+
+
+@pytest.mark.parametrize("write", STALE_WRITES, ids=lambda write: write.id)
+async def test_a_conflict_holds_no_words_of_the_chat(
+    client: AsyncClient, db_session: AsyncSession, chats: ChatLeakWorld, write: ChatWrite
+) -> None:
+    """Who may open the chat is told to read it again; the answer itself quotes nothing."""
+    before = await fingerprint(db_session)
+    resp = await _send(client, chats, write, write.by, None)
+    assert resp.status_code == 409 and "changed" in resp.text, resp.text
+    assert not [m for m in (*chats.forbidden, *CLIENT_MARKERS.values(), *SAID, REDACTED) if m in as_read(resp.text)]
+    assert before == await fingerprint(db_session)
+
+
+async def test_a_dialog_that_came_too_late_tells_nothing(client: AsyncClient, chats: ChatLeakWorld) -> None:
+    """The dialog of a request that waits no longer: 409 inside without a word, 404 outside like one of no request."""
+    late = Surface("late", "web", f"/projects/{{key}}/conversation-requests/{chats.ids['dismissed']}/dialog/link/")
+    none = Surface("none", "web", f"/projects/{{key}}/conversation-requests/{MISSING_NUMBER}/dialog/link/")
+    for reader in (r for r in READERS if r.name in ("author", "manager", "project_member", "no_view", "former")):
+        resp = await request(client, chats, reader, late)
+        gone = await request(client, chats, reader, none)
+        assert resp is not None and gone is not None
+        assert resp.status_code == (409 if reader.may_open else 404), reader.name
+        assert not [m for m in (*chats.forbidden, *SAID, REDACTED) if m in as_read(resp.text)], reader.name
+        assert reader.may_open or alike(resp.text, gone.text), reader.name
 
 
 async def test_a_refused_write_of_an_agent_is_on_record_once(

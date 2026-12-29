@@ -17,7 +17,7 @@ from httpx import AsyncClient, Response
 from tests.integration.chat_leak_elsewhere import UNFILLED
 from tests.integration.chat_leak_surfaces import EXEMPT, SURFACES
 from tests.integration.chat_leak_world import READERS, REDACTED, ChatLeakWorld
-from tests.integration.leak_harness import Surface, as_read, changed, request, steady
+from tests.integration.leak_harness import Surface, alike, as_read, changed, request, steady
 from tests.integration.leak_routes import normalise, served_paths
 from tests.integration.leak_world import Reader
 
@@ -122,7 +122,7 @@ async def walk(client: AsyncClient, cw: ChatLeakWorld, paths: list[str]) -> list
         if told := _told(cw, resp.text):
             problems.append(f"{where}: LEAK of {told}")
         after = without[path, name]
-        if (resp.status_code, steady(resp.text)) != (after.status_code, steady(after.text)):
+        if resp.status_code != after.status_code or not alike(resp.text, after.text):
             problems.append(f"{where}: differs from the answer without the chats: {_first_change(resp, after)}")
     return problems
 

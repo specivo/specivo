@@ -19,7 +19,33 @@ WC = W + "/chat/{n}"
 SEARCH = "/api/v1/search/"
 #: No reader inside holds ``manage_project``.
 MEMBERS = ("author", "member", "agent_for_member", "autonomous")
+#: The number on a tab of the inbox, and in the row of all clients of the report.
+TAB = r're:data-sp-inbox-count="{}">(\d+)<'
+ALL_CLIENTS = r're:sp-report-total">.*?<td class="sp-aiu-num">(?:<span[^>]*>)?(\d+)'
+INBOX = "/projects/{key}/conversation-requests/"
 CALENDAR = {"date": "{day}", "days": "7"}
+
+
+def _inbox(name: str, shows: tuple[str, ...], tab: str = "open", delta: int | None = None, **ask: str) -> Surface:
+    """The inbox of the project as the address *ask* narrows it, by the number on *tab*."""
+    params = {**({"tab": tab} if tab != "open" else {}), **ask}
+    count = TAB.format(tab)
+    return Surface(
+        f"web.requests.{name}", "web", INBOX, params=params, shows=shows, count=count, delta=delta, like_without=True
+    )
+
+
+def _dialog(kind: str, shows: tuple[str, ...] = ("participant", "lit:Can you look at it today?")) -> Surface:
+    path = f"{INBOX}{{request}}/dialog/{{to_{kind}}}/"
+    return Surface(
+        f"web.requests.dialog.{kind}",
+        "web",
+        path,
+        shows=shows,
+        missing=True,
+        soft_readers=("member",),
+        like_without=True,
+    )
 
 
 def _search(scope: str, shows: tuple[str, ...], **more: str) -> Surface:
@@ -114,6 +140,7 @@ SURFACES: tuple[Surface, ...] = (
         "requests.suggested_issues",
         "api",
         P + "/conversation-requests/{request}/suggested-issues/",
+        missing=True,
     ),
     Surface(
         "reports.requests",
@@ -204,7 +231,96 @@ SURFACES: tuple[Surface, ...] = (
         soft_readers=("member",),
     ),
     Surface("web.chats.members.choices", "web", WC + "/members/choices/", missing=True, soft_readers=("member",)),
+    # --- pages of requests ---
+    _inbox("inbox", ("title", "second", "client", "participant", "open"), delta=RESTRICTED_OPEN),
+    _inbox("inbox.resolved", ("title", "reason"), tab="resolved"),
+    _inbox("inbox.chat", ("title", "participant"), chat="{n}"),
+    _inbox("inbox.client", ("second", "client"), client="{second_client}"),
+    _inbox("inbox.assignee", ("title", "participant"), assignee="{assignee}"),
+    Surface("web.requests.chats", "web", INBOX + "chats/", shows=("title", "second", "client"), like_without=True),
+    Surface(
+        "web.requests.chats.q",
+        "web",
+        INBOX + "chats/",
+        params={"q": "CHATMARK"},
+        shows=("title", "second"),
+        count="$",
+        like_without=True,
+    ),
+    Surface(
+        "web.requests.mine",
+        "web",
+        "/my/conversation-requests/",
+        shows=("title", "participant"),
+        count=TAB.format("open"),
+        like_without=True,
+    ),
+    _dialog("issue"),
+    _dialog("link"),
+    _dialog("assign"),
+    _dialog("dismiss"),
+    Surface(
+        "web.requests.assignees",
+        "web",
+        INBOX + "{request}/assignees/",
+        shows=("lit:participant",),
+        missing=True,
+        soft_readers=("member",),
+        like_without=True,
+    ),
+    Surface(
+        "web.chats.requests",
+        "web",
+        WC + "/requests/",
+        params={"numbers": "5,6"},
+        shows=("lit:Client request at message 5",),
+        missing=True,
+    ),
+    Surface(
+        "web.chats.issue_copying",
+        "web",
+        WC + "/issue-copying/",
+        shows=("lit:Text in this chat was hidden",),
+        missing=True,
+        soft_readers=("member",),
+    ),
+    Surface(
+        "web.reports.requests",
+        "web",
+        "/projects/{key}/reports/conversation-requests/",
+        params={"from": "{since}", "to": "{until}"},
+        shows=("lit:ACME Retail", "client"),
+        count=ALL_CLIENTS,
+        delta=RESTRICTED_OPEN,
+        like_without=True,
+    ),
+    Surface(
+        "web.reports.client_activity",
+        "web",
+        "/projects/{key}/reports/client-activity/",
+        params={"days": "30"},
+        shows=("lit:ACME Retail", "client"),
+        count='times:data-testid="activity-row"',
+        delta=1,
+        note="as reports.client_activity: a client all of whose chats are hidden is left out",
+    ),
     # --- quotes on other items ---
+    Surface(
+        "web.quotes.issue",
+        "web",
+        "/partials/issues/{issue}/conversation-quotes/",
+        shows=("message", "title", "participant"),
+        count='times:data-testid="conversation-quote"',
+        like_without=True,
+    ),
+    Surface(
+        "web.quotes.wiki",
+        "web",
+        "/partials/projects/{key}/wiki/{wiki}/conversation-quotes/",
+        shows=("message", "title", "participant"),
+        count='times:data-testid="conversation-quote"',
+        like_without=True,
+    ),
     Surface(
         "quotes.issue",
         "api",

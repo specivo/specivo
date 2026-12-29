@@ -23,6 +23,7 @@ import pytest
 
 from specivo.main import app
 from specivo.mcp.toolsets import CONVERSATIONS, TOOLSETS
+from specivo.services.audit_hidden_conversations import ABOUT_RE
 from specivo.testing.routes import iter_api_routes
 from tests.integration.chat_leak_elsewhere import OTHER_WRITES, REF_WRITES, UNFILLED
 from tests.integration.chat_leak_mcp import EXEMPT_TOOLSETS, MCP_EXEMPT, MCP_READS, MCP_WRITES
@@ -92,6 +93,20 @@ def test_every_write_is_swept_or_left_out_with_a_reason() -> None:
         "Writes came or went. Look whether a new one takes a ref, an id or a text of a chat, then correct the number "
         "in chat_leak_elsewhere, or add it to chat_leak_writes or test_conversation_leak_refs"
     )
+
+
+def test_every_rest_write_about_a_chat_or_meeting_is_known_to_the_trail() -> None:
+    """Steps of agent sessions are hidden by words in the route (``ABOUT_RE``): a write without one shows to all."""
+    clients = {key for key in EXEMPT_WRITES if key[1].startswith("/api/v1/clients/")}
+    listed = {(w.method, normalise(w.route)) for w in WRITES} | EXEMPT_WRITES.keys() - clients
+    about = {
+        key
+        for key, module in served_routes().items()
+        if key[0] != "GET" and key[1].startswith("/api/") and (key in listed or re.search(ABOUT_RE, module))
+    }
+    assert len(about) > 80, "too few writes found: have the modules been renamed?"
+    missed = sorted(key for key in about if not re.search(ABOUT_RE, key[1]))
+    assert not missed, f"the steps of these writes would show to everybody: {missed}"
 
 
 def test_no_entry_names_a_route_that_is_gone() -> None:

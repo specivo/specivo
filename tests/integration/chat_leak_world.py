@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import UpdateBase
 
 from specivo.conversations.models.conversation import Conversation, ConversationMember, Thread
-from specivo.conversations.models.passage import Speaker
+from specivo.conversations.models.passage import Passage, Speaker
 from specivo.conversations.models.request import Request
 from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.models.client import Client, ClientProject
@@ -47,6 +47,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService
 from specivo.testing.factories.worker import WORKER_SUFFIX
+from specivo.web.request_view import DIALOGS
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.chat_people_world import STAFF, map_to
 from tests.integration.conversation_search_world import NOW, redact, said
@@ -175,6 +176,9 @@ class ChatLeakWorld:
             "until": (day + timedelta(days=7)).isoformat(),
             "day": day.isoformat(),
             "now": (NOW + timedelta(hours=1)).isoformat(),
+            "assignee": self.world.user("participant").id,
+            # The kinds of a request's dialog: values, so that the paths are those of the one route.
+            **{f"to_{kind}": kind for kind in DIALOGS},
             **self.ids,
         }
 
@@ -224,7 +228,13 @@ async def _row_ids(db: AsyncSession, world: World, chat: Conversation, request_i
         "suggestion": select(func.min(RequestSuggestion.id)).where(RequestSuggestion.conversation_id == chat.id),
         "topic": select(Thread.id).where(Thread.conversation_id == chat.id, Thread.title == MARKERS["topic"]),
         "dismissed": select(Request.id).where(Request.conversation_id == chat.id, Request.status == "dismissed"),
+        "dismissed_lock": select(Request.lock_version).where(
+            Request.conversation_id == chat.id, Request.status == "dismissed"
+        ),
         "request_lock": select(Request.lock_version).where(Request.id == request_id),
+        "answer_lock": select(Passage.lock_version).where(
+            Passage.kind == chat.kind, Passage.conversation_id == chat.id, Passage.number == 4
+        ),
     }
     found = {name: await db.scalar(stmt) for name, stmt in of_chat.items()}
     assert all(value is not None for value in found.values()), found
@@ -413,6 +423,7 @@ async def _open_chat(client: AsyncClient, db: AsyncSession, world: World, source
     client_row = await _client(db, CLIENT_KEY, "ACME Retail", first, world.project.id)
     chat.client_id = client_row.id
     ids["client"] = client_row.id
+    ids["second_client"] = await db.scalar(select(Client.id).where(Client.key == CLIENT_MARKERS["client_key"]))
     await db.commit()
     sam = {"external_user_id": "777", "display_name": "Sam Lee"}
     words = f"{OPEN_MARKER} is what the open chat says."

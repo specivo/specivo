@@ -134,7 +134,15 @@ def wanted(token: str, cw: LeakWorld) -> str:
 
 
 def extract_count(resp: Response, path: str) -> int | None:
-    """The count a ``count`` path names in a JSON body (a list counts its items); ``None`` when absent."""
+    """The count a ``count`` path names in a JSON body (a list counts its items); ``None`` when absent.
+
+    Of a page: ``re:`` with a pattern whose group is the number, or ``times:`` with a text whose occurrences count.
+    """
+    if path.startswith("times:"):
+        return resp.text.count(path.removeprefix("times:"))
+    if path.startswith("re:"):
+        found = re.search(path.removeprefix("re:"), resp.text, re.S)
+        return int(found.group(1)) if found else None
     try:
         node: Any = resp.json()
     except ValueError:
@@ -161,6 +169,22 @@ def steady(text: str) -> str:
     return re.sub(r"""((?:nonce|csrf[a-z_-]*"\s+(?:content|value))=")[^"]*""", r"\1ONCE", text)
 
 
+#: How long something has waited, as the pages say it: ``4 h 20 min``, ``4 h`` or ``20 min``.
+_WAITED = re.compile(r"\b(?:(\d+) h(?: (\d+) min)?|(\d+) min)\b")
+
+
+def _waits(text: str) -> list[int]:
+    return [int(h or 0) * 60 + int(m or alone or 0) for h, m, alone in _WAITED.findall(text)]
+
+
+def alike(mine: str, theirs: str) -> bool:
+    """Whether two answers are equal, given that a minute or two may have passed between them."""
+    a, b = steady(mine), steady(theirs)
+    if _WAITED.sub("WAITED", a) != _WAITED.sub("WAITED", b):
+        return False
+    return all(abs(x - y) <= 2 for x, y in zip(_waits(a), _waits(b), strict=True))
+
+
 async def request(
     client: AsyncClient, cw: LeakWorld, reader: Reader, surface: Surface, *, number: int | None = None
 ) -> Response | None:
@@ -168,7 +192,7 @@ async def request(
     fields = cw.fields()
     fields["notification"] = cw.notifications.get(reader.who or "", 0)
     if number is not None:
-        fields["n"] = fields["mn"] = number
+        fields["n"] = fields["mn"] = fields["request"] = number
     if surface.kind == "web" and not reader.web:
         return None
     if surface.kind != "web" and not reader.api:
@@ -360,7 +384,7 @@ async def _like_without(
     problems = []
     for reader in hidden:
         mine, theirs = responses[reader.name], gone.get(reader.name)
-        if theirs is None or (mine.status_code, steady(mine.text)) != (theirs.status_code, steady(theirs.text)):
+        if theirs is None or mine.status_code != theirs.status_code or not alike(mine.text, theirs.text):
             after = (theirs.status_code, theirs.text[:200]) if theirs is not None else None
             problems.append(
                 f"[{surface.id}] {reader.name}: differs from the answer without the item: "
@@ -378,4 +402,4 @@ def report(problems: list[str]) -> str:
     return f"{len(problems)} leak-sweep problems:\n" + "\n".join(problems)
 
 
-__all__ = ["MISSING_NUMBER", "LeakWorld", "Surface", "check", "report"]
+__all__ = ["MISSING_NUMBER", "LeakWorld", "Surface", "alike", "check", "report"]

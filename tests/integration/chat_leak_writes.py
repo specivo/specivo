@@ -19,6 +19,9 @@ from tests.integration.chat_leak_world import ChatLeakWorld
 
 CHAT = "/api/v1/projects/{key}/conversations/chat/{n}"
 REQUEST = "/api/v1/projects/{key}/conversation-requests/{request}"
+REOPEN = "/api/v1/projects/{key}/conversation-requests/{dismissed}/reopen/"
+#: A version nothing is at: what somebody read before a change.
+STALE = 9_999
 
 
 @dataclass(frozen=True)
@@ -52,7 +55,47 @@ def _lock_of_request(cw: ChatLeakWorld) -> dict:
     return {"lock_version": cw.ids["request_lock"]}
 
 
+def _issue(cw: ChatLeakWorld, **more: Any) -> dict:
+    return {"subject": "Look at the export", "tracker_id": cw.ids["tracker"], **more}
+
+
+#: Each names an old version: 409 for somebody inside, without a word of the chat; 404 outside, like a missing one.
+STALE_WRITES: tuple[ChatWrite, ...] = (
+    ChatWrite(
+        "message.mark.stale",
+        "POST",
+        CHAT + "/passages/{message}/request/",
+        lambda _cw: {"lock_version": STALE},
+        ok=(409,),
+    ),
+    ChatWrite("request.reopen.stale", "POST", REOPEN, lambda _cw: {"lock_version": STALE}, ok=(409,)),
+    ChatWrite(
+        "request.link.stale",
+        "POST",
+        REQUEST + "/link/",
+        lambda cw: {"lock_version": STALE, "target": cw.ids["issue"]},
+        ok=(409,),
+    ),
+    ChatWrite(
+        "request.assign.stale",
+        "PATCH",
+        REQUEST + "/",
+        lambda cw: {"lock_version": STALE, "assignee_id": cw.users["author"].id},
+        ok=(409,),
+    ),
+    ChatWrite("request.dismiss.stale", "POST", REQUEST + "/dismiss/", lambda _cw: {"lock_version": STALE}, ok=(409,)),
+    ChatWrite("request.issue.stale", "POST", REQUEST + "/issue/", lambda cw: _issue(cw, lock_version=STALE), ok=(409,)),
+    ChatWrite(
+        "request.issue.stale_message",
+        "POST",
+        REQUEST + "/issue/",
+        lambda cw: _issue(cw, numbers=[5], versions=[STALE]),
+        ok=(409,),
+    ),
+)
+
 WRITES: tuple[ChatWrite, ...] = (
+    *STALE_WRITES,
     ChatWrite("chat.update", "PATCH", CHAT + "/", lambda cw: {**_lock(cw), "title": "Another title"}),
     ChatWrite("chat.delete", "DELETE", CHAT + "/", by="admin", browser=True),
     ChatWrite("chat.hold", "PUT", CHAT + "/legal-hold/", by="admin"),
@@ -68,7 +111,12 @@ WRITES: tuple[ChatWrite, ...] = (
     ChatWrite("message.redact", "POST", CHAT + "/passages/{message}/redact/", lambda _cw: {}, browser=True),
     ChatWrite("message.link", "POST", CHAT + "/passages/{edited}/links/", lambda cw: {"target": cw.ids["issue"]}),
     ChatWrite("message.unlink", "DELETE", CHAT + "/links/{link}/"),
-    ChatWrite("message.mark", "POST", CHAT + "/passages/{answer}/request/"),
+    ChatWrite(
+        "message.mark",
+        "POST",
+        CHAT + "/passages/{answer}/request/",
+        lambda cw: {"lock_version": cw.ids["answer_lock"]},
+    ),
     ChatWrite("history.preview", "POST", CHAT + "/history/preview/", _export),
     # The empty file is of another chat: that it is read at all shows that the chat was found.
     ChatWrite("history.import", "POST", CHAT + "/history/", _export, ok=(422,)),
@@ -84,12 +132,18 @@ WRITES: tuple[ChatWrite, ...] = (
         lambda cw: {**_lock_of_request(cw), "assignee_id": cw.users["author"].id},
     ),
     ChatWrite("request.dismiss", "POST", REQUEST + "/dismiss/", _lock_of_request),
-    ChatWrite("request.reopen", "POST", "/api/v1/projects/{key}/conversation-requests/{dismissed}/reopen/"),
+    ChatWrite("request.reopen", "POST", REOPEN, lambda cw: {"lock_version": cw.ids["dismissed_lock"]}),
+    ChatWrite(
+        "request.link",
+        "POST",
+        REQUEST + "/link/",
+        lambda cw: {**_lock_of_request(cw), "target": cw.ids["issue"]},
+    ),
     ChatWrite(
         "request.issue",
         "POST",
         REQUEST + "/issue/",
-        lambda cw: {"subject": "Look at the export", "tracker_id": cw.ids["tracker"]},
+        _issue,
     ),
 )
 

@@ -80,3 +80,16 @@ async def test_the_same_tools_write_for_a_member(
         return
     assert not failed, said
     assert before != await fingerprint(db_session)
+
+
+@pytest.mark.parametrize("op", ["reopen", "link", "dismiss", "assign"])
+async def test_a_conflict_of_a_tool_holds_no_words_of_the_chat(
+    db_session: AsyncSession, chats: ChatLeakWorld, op: str
+) -> None:
+    [entry] = [w for w in MCP_WRITES if w.id == op]
+    [reader] = [r for r in KEYED if r.who == "autonomous"]
+    stale = {**entry.args(chats), "lock_version": 9_999}
+    said, failed = await answer(chats, db_session, reader, tool(entry.tool), stale)
+    assert failed and "changed" in said, said
+    told = (*chats.forbidden, REDACTED, "Can you look at it", "Never mind")
+    assert not [m for m in told if m in said], said
