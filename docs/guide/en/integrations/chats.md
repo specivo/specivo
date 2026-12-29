@@ -1,3 +1,7 @@
+---
+description: Read and search the group chats of a project in Specivo, say who wrote what, and turn a message into an issue.
+---
+
 # Chats of a project
 
 When a [chat source](chat-sources.md) records a group chat, the chat has a page in the project. There you
