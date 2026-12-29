@@ -127,6 +127,19 @@ export function offerSubject(dialog, subject) {
     followCopying(dialog);
 }
 
+/** The words of the open "Create issue" *dialog* are others now: offer *subject* instead, unless one was typed. */
+export function offerSubjectAnew(dialog, subject) {
+    const field = dialog.querySelector('[name="subject"]');
+    if (field.value === dialog.spSubject) field.value = '';
+    dialog.spSubject = subject;
+    followCopying(dialog);
+}
+
+/** Put the part *selector* of *page* in its place in *dialog*. */
+export function takeFrom(page, dialog, selector) {
+    dialog.querySelector(selector).replaceWith(document.importNode(page.querySelector(selector), true));
+}
+
 export function initSubject(dialog) {
     dialog.addEventListener('change', (event) => {
         if (event.target.name === 'copy_quote') followCopying(dialog);

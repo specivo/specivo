@@ -8,7 +8,7 @@
 {% set submits = {"issue": _("Create issue"), "link": _("Link"), "assign": _("Save"), "dismiss": _("Mark as no reply needed")} %}
 {% set urls = {"issue": request_api ~ "issue/", "link": request_api ~ "link/", "assign": request_api, "dismiss": request_api ~ "dismiss/"} %}
 <dialog class="sp-import-dialog sp-select-dialog" id="sp-request-dialog" aria-labelledby="sp-request-dialog-title" data-sp-request-dialog="{{ kind }}"
-        data-url="{{ urls[kind] | prefixed }}" data-version="{{ r.lock_version }}" data-message="{{ r.first_number }}" data-numbers="{{ messages | join(',', attribute='number') }}" data-testid="request-dialog">
+        data-url="{{ urls[kind] | prefixed }}" data-version="{{ r.lock_version }}" data-message="{{ r.first_number }}" data-numbers="{{ messages | join(',', attribute='number') }}" data-versions="{{ messages | join(',', attribute='lock_version') }}" data-testid="request-dialog">
   <form class="sp-import-form" novalidate>
     {{ dialog_head("sp-request-dialog", titles[kind]) }}
     <div class="sp-import-body">

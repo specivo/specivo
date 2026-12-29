@@ -15,7 +15,8 @@
    Saying who a person is (_person.html, htmx) relabels their messages: the answer's sp:chat-speaker event. */
 
 import {
-    errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, reachQuote, readPage, send, setAssignee, showError,
+    errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, offerSubjectAnew, reachQuote, readPage, send,
+    setAssignee, showError, takeFrom,
 } from '../lib/chat-forms';
 import { announce, writeClipboard } from '../lib/clipboard';
 import { codeLength, codePointsBefore, subjectFrom } from './transcript-select-rules';
@@ -270,9 +271,31 @@ async function showCopies(copies) {
 /** Put into *dialog* whether an issue copies the words, as the chat is now; false when that cannot be read. */
 async function readCopying(dialog) {
     const page = await readPage(state.box.getAttribute('data-issue-copying'));
-    const fresh = page && page.querySelector('[data-sp-issue-copying]');
-    if (fresh) dialog.querySelector('[data-sp-issue-copying]').replaceWith(document.importNode(fresh, true));
-    return Boolean(fresh);
+    if (!page || !page.querySelector('[data-sp-issue-copying]')) return false;
+    takeFrom(page, dialog, '[data-sp-issue-copying]');
+    return true;
+}
+
+/** Show in *dialog* what message *item* says on the page, and remember which version of it that is. */
+function quoteMessage(dialog, item) {
+    dialog.spVersion = Number(item.getAttribute('data-lock'));
+    const quote = dialog.querySelector('[data-sp-chat-quote]');
+    if (quote) quote.textContent = textOf(item);
+    dialog.querySelector('[data-sp-chat-quote-file]').hidden = !item.hasAttribute('data-from-file');
+}
+
+/** The message in the "Create issue" *dialog* as it is now, there and on the page, and what was typed is kept;
+    false when it is the same, or gone. */
+async function quoteAnew(dialog) {
+    await redraw(dialog.spMessage);
+    const item = document.getElementById(`p${dialog.spMessage}`);
+    if (!item || item.hasAttribute('data-deleted') || Number(item.getAttribute('data-lock')) === dialog.spVersion) return false;
+    if (!await readCopying(dialog)) return false;
+    quoteMessage(dialog, item);
+    offerSubjectAnew(dialog, subjectFrom(textOf(item)));
+    reachQuote(dialog);
+    dialog.spOpener = item.querySelector('[data-sp-chat-menu-toggle]');
+    return true;
 }
 
 function openDialog(kind, item, opener) {
@@ -281,9 +304,7 @@ function openDialog(kind, item, opener) {
     dialog.querySelector('form').reset();
     dialog.spMessage = numberOf(item);
     dialog.querySelectorAll('[data-sp-chat-number]').forEach((el) => { el.textContent = `#${numberOf(item)}`; });
-    const quote = dialog.querySelector('[data-sp-chat-quote]');
-    if (quote) quote.textContent = words;
-    dialog.querySelector('[data-sp-chat-quote-file]').hidden = !item.hasAttribute('data-from-file');
+    quoteMessage(dialog, item);
     if (kind === 'redact') dialog.querySelector('textarea').value = words;
     if (kind === 'issue') {
         offerSubject(dialog, subjectFrom(words));
@@ -311,14 +332,16 @@ const SUBMIT = {
         const result = await send('POST', api(`passages/${number}/links/`), { target });
         return result.ok ? { said: t('linked', { ref: result.data.target_ref }) } : { error: errorOf(result), field };
     },
-    async issue(form, number) {
+    async issue(form, number, dialog) {
+        const versions = [dialog.spVersion];
         const asked = issueBody(form, state.i18n); // all of it now: the form is another message's once this one is closed
         if (asked.error) return asked;
         const request = await requestOf(number);
         if (!request.ok) return { error: errorOf(request) };
         // The request can hold more messages than the one that was shown.
-        const body = { ...asked.body, numbers: [number] };
+        const body = { ...asked.body, numbers: [number], versions };
         const result = await send('POST', `${state.box.getAttribute('data-requests')}${request.id}/issue/`, body);
+        if (result.status === 409 && dialog.open && await quoteAnew(dialog)) return { error: t('reworded') };
         if (!result.ok) return { error: errorOf(result) };
         return { said: t('issueCreated', { ref: result.data.issue_ref }) };
     },
@@ -347,7 +370,7 @@ async function submitDialog(dialog) {
     const submit = dialog.querySelector('[type="submit"]');
     submit.setAttribute('aria-disabled', 'true');
     try {
-        const done = await SUBMIT[dialog.getAttribute('data-sp-chat-dialog')](dialog.querySelector('form'), number);
+        const done = await SUBMIT[dialog.getAttribute('data-sp-chat-dialog')](dialog.querySelector('form'), number, dialog);
         if (done.error) {
             if (dialog.open) showError(dialog, done.error, done.field);
             else say(done.error, true); // closed meanwhile: nobody would read it there

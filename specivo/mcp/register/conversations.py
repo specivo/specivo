@@ -219,6 +219,7 @@ async def specivo_conversation_people(
         "target_project_key": "create_issue: another project.",
         "copy_quote": "create_issue: copy the client's words into it.",
         "numbers": "create_issue: the messages to copy, once you read them.",
+        "versions": "create_issue: the version of each, as read.",
         "reason": "dismiss.",
         "lock_version": "All changes but mark: refuse if changed since.",
         "suggestion_id": "accept_, reject_suggestion.",
@@ -297,6 +298,16 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
             )
         ),
     ] = None,
+    versions: Annotated[
+        list[int] | None,
+        Field(
+            description=(
+                "For create_issue: the version of each message in numbers, in the same order, as you read it with "
+                "specivo_read_conversation ('v3'; 1 when none is shown); refused when one was edited or hidden "
+                "since. Without it the words are copied as they are now, even if you read others."
+            )
+        ),
+    ] = None,
     reason: Annotated[str | None, Field(description="For dismiss: why; readers of the chat see it.")] = None,
     lock_version: Annotated[
         int | None,
@@ -365,6 +376,7 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
         target_project_key=target_project_key,
         copy_quote=copy_quote,
         numbers=numbers,
+        versions=versions,
         reason=reason,
         lock_version=lock_version,
         suggestion_id=suggestion_id,

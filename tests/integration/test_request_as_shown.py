@@ -69,6 +69,12 @@ async def _mark(client: AsyncClient, db: AsyncSession, world: World, source: dic
     return marked.json()
 
 
+async def _versions(client: AsyncClient, db: AsyncSession, world: World, source: dict) -> dict[int, int]:
+    url = await in_chat(db, world, source, "passages/")
+    items = (await call(client, world, "author", "GET", url)).json()["items"]
+    return {item["number"]: item["lock_version"] for item in items}
+
+
 # ---------------------------------------------------------------------------
 # What an issue copies
 # ---------------------------------------------------------------------------
@@ -109,6 +115,49 @@ async def test_words_of_several_messages_are_copied_only_when_they_are_named(
         assert (await act(client, world, "author", request, "issue", **_new(world, numbers=numbers))).status_code == 422
     made = await act(client, world, "author", request, "issue", **_new(world, copy_quote=False))
     assert (made.status_code, made.json()["quote_copied"]) == (201, False)
+
+
+@pytest.mark.parametrize("copy_quote", [True, False])
+async def test_a_message_edited_since_it_was_read_makes_no_issue(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict, copy_quote: bool
+) -> None:
+    """The version of the request does not tell: an edit is not a change of the request."""
+    request = await one_request(client, world, source, SHOWN, "Thanks")
+    read = await _versions(client, db_session, world, source)
+    await sent(client, world, source, client_says("q1", 1, text=MARKER, version=1))
+    [now] = await listed(client, world)
+    assert now["lock_version"] == request["lock_version"]
+    asked = _new(world, copy_quote=copy_quote, numbers=[2, 1], lock_version=now["lock_version"])
+    late = await act(client, world, "author", request, "issue", **asked, versions=[read[2], read[1]])
+    assert late.status_code == 409 and "7731" not in late.text, late.text
+    assert await db_session.scalar(select(Issue.id).where(Issue.subject == "Open the gate")) is None
+    fresh = await _versions(client, db_session, world, source)
+    assert fresh[2] == read[2] and fresh[1] > read[1]
+    made = await act(client, world, "author", request, "issue", **asked, versions=[fresh[2], fresh[1]])
+    assert made.status_code == 201, made.text
+    assert (MARKER in await _description(db_session, made.json())) is copy_quote
+
+
+async def test_a_message_hidden_since_it_was_read_makes_no_issue(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    """Nothing would be copied, but the subject the dialog offered holds the words."""
+    request = await one_request(client, world, source, SHOWN)
+    read = await _versions(client, db_session, world, source)
+    hide = await in_chat(db_session, world, source, "passages/1/redact/")
+    hidden = await call(client, world, "manager", "POST", hide, json={})
+    assert hidden.status_code == 200, hidden.text
+    late = await act(client, world, "author", request, "issue", **_new(world, numbers=[1], versions=[read[1]]))
+    assert late.status_code == 409, late.text
+
+
+async def test_there_is_one_version_for_each_message(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    request = await one_request(client, world, source, SHOWN)
+    for fields in ({"versions": [1]}, {"numbers": [1], "versions": []}, {"numbers": [1], "versions": [1, 1]}):
+        wrong = await act(client, world, "author", request, "issue", **_new(world, **fields))
+        assert wrong.status_code == 422, fields
 
 
 async def test_a_request_that_grew_is_not_the_one_that_was_shown(

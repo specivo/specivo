@@ -241,6 +241,34 @@ def test_an_issue_from_a_request_copies_what_the_dialog_shows(
     assert "The code is 7731" in text and "And another secret" in text
 
 
+@pytest.mark.parametrize("where", ["inbox", "message"])
+def test_an_issue_copies_the_words_that_were_read(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str, where: str
+) -> None:
+    """The client edits the message while the dialog is open: nothing is made until the new words were shown."""
+    subject, copying = _issue_dialog(admin_page, key, where)
+    copying.check()
+    expect(subject).not_to_have_value("")
+    chat.send(chat.says("1", "The code is 7731", minute=10, thread={"external_id": "t1"}, version=1))
+    name, prefix = ("request-dialog", "sp-request-dialog") if where == "inbox" else ("issue-dialog", "sp-chat-issue")
+    dialog = admin_page.get_by_test_id(name)
+    submit = dialog.get_by_test_id(f"{prefix}-submit")
+    submit.click()
+    expect(dialog.get_by_test_id(f"{prefix}-error")).to_contain_text("This is what it says now")
+    assert api_client.get(f"/api/v1/projects/{key}/issues/").json()["items"] == []
+    expect(dialog.locator(".sp-select-quote")).to_contain_text("The code is 7731")
+    # Words nobody chose to copy are not in the subject either.
+    expect(copying).not_to_be_checked()
+    expect(subject).to_have_value("")
+    copying.check()
+    expect(subject).to_have_value("The code is 7731")
+    submit.click()
+    line = "request-status" if where == "inbox" else "chat-message-status"
+    expect(admin_page.get_by_test_id(line)).to_contain_text("created.")
+    issue = _only_issue(api_client, key)
+    assert (issue["subject"], issue["description"]) == ("The code is 7731", "> The code is 7731")
+
+
 def test_a_dialog_closed_while_it_sends(admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str) -> None:
     """The issue is that of the dialog as it was sent, and no other dialog opens on top of it."""
     held: list[Route] = []

@@ -15,8 +15,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import ConversationMember
+from specivo.conversations.models.passage import Passage
 from specivo.conversations.models.request import Request
-from specivo.mcp.register.conversations import specivo_conversation_report, specivo_conversation_requests
+from specivo.mcp.register.conversations import (
+    specivo_conversation_report,
+    specivo_conversation_requests,
+    specivo_read_conversation,
+)
 from specivo.models.issue import Issue
 from specivo.models.lookups import Tracker
 from specivo.models.role import Role
@@ -192,6 +197,23 @@ async def test_the_words_are_copied_by_default_from_an_open_chat(
     made = await _run(world, "author", "create_issue", **one, subject="Gate", numbers=[1, 2])
     issue = await db_session.scalar(select(Issue).where(Issue.subject == "Gate"))
     assert "were copied into" in made and issue is not None and "7731" in (issue.description or "")
+
+
+async def test_no_issue_from_words_that_changed_since_they_were_read(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    one = {"project_key": KEY, "request_id": await _request_id(db_session), "tracker": str(world.tracker_id)}
+    one |= {"subject": "Gate", "copy_quote": True, "numbers": [1]}
+    passage = await db_session.scalar(select(Passage).where(Passage.number == 1, Passage.kind == "chat"))
+    assert passage is not None and passage.lock_version == 1
+    passage.text = "Something else"
+    await db_session.commit()
+    tool = specivo_conversation_requests
+    late = await refused_fresh(db_session, world, "author", tool, op="create_issue", **one, versions=[1])
+    assert "changed since you read it" in late
+    assert "; v2] Something else" in await call(world, "author", specivo_read_conversation, ref=REF)
+    made = await _run(world, "author", "create_issue", **one, versions=[2])
+    assert "were copied into" in made
 
 
 async def test_nobody_outside_the_chat_changes_a_request(

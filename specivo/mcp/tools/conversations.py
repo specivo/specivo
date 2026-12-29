@@ -218,6 +218,8 @@ def _message_text(message: MessageOut, zone: str) -> str:
         head.append(_from_file(message))
     if message.edited:
         head.append("edited")
+    if message.lock_version > 1:
+        head.append(f"v{message.lock_version}")
     if message.truncated:
         head.append("cut")
     first, *rest = message.text.splitlines() or [""]

@@ -9,7 +9,9 @@ defaults to true for a chat open to its project and an issue in that same
 project when that is not public: the issue has readers the chat has not. In
 a chat with hidden words nothing is copied, whatever was asked. A client may
 write on while somebody makes the issue, so only messages the caller named
-(``numbers``) are copied, or the one message the request has. The copy is
+(``numbers``) are copied, or the one message the request has. They may edit a
+message too: nothing is made when one is not at the version the caller read
+(``versions``), whether it is copied or not, for the subject may repeat it. The copy is
 plain text and is recorded (``quote_copies``); a message hidden or deleted
 later stays in it, and whoever hides or deletes it is told (``chat_quote_copies``).
 """
@@ -22,7 +24,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
-from specivo.core.exceptions import NotFoundError, ValidationError
+from specivo.core.exceptions import ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.passage_link import LINK_CREATED_FROM
 from specivo.schemas.issue import IssueCreate
@@ -99,6 +101,7 @@ async def create_issue(
     messages = await conversations.chat_excerpts.messages_by_number(
         session, chat, data.numbers or numbers[: conversations.EXCERPT_MAX_PARTS]
     )
+    _check_as_read(messages, data)
     wanted = data.copy_quote if data.copy_quote is not None else _copies_by_default(chat, project)
     # Read under the chat's lock, which a redaction takes too: none can slip in before the copy.
     copies = wanted and not await conversations.has_redactions(session, chat.id)
@@ -132,6 +135,15 @@ async def _project_of(
     project = await issue_project(session, conversation.project_id, data.project_key, actor)
     await guard(session, actor, Permission.ADD_ISSUES, project.id)
     return project
+
+
+def _check_as_read(messages: Messages, data: RequestIssueCreate) -> None:
+    """409 unless each message is at the version the caller read, when they said which."""
+    if data.versions is None:
+        return
+    now = {m.number: m.lock_version for m in messages}
+    if any(now.get(number) != version for number, version in zip(data.numbers or (), data.versions, strict=True)):
+        raise ConflictError(_("A message was changed since you read it; read it again and try again"))
 
 
 def _say_which(numbers: list[int]) -> ValidationError:

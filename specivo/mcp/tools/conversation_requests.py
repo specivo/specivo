@@ -65,6 +65,7 @@ class RequestArgs:
     target_project_key: str | None = None
     copy_quote: bool | None = None
     numbers: list[int] | None = None
+    versions: list[int] | None = None
     reason: str | None = None
     lock_version: int | None = None
     suggestion_id: int | None = None
@@ -217,6 +218,7 @@ async def _create_issue(session: AsyncSession, user: User, args: RequestArgs) ->
             "assigned_to_id": await _user_id(session, user, args.assignee),
             "copy_quote": args.copy_quote,
             "numbers": args.numbers,
+            "versions": args.versions,
             "lock_version": args.lock_version,
         },
     )

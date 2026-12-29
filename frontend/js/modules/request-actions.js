@@ -8,7 +8,7 @@
    {id, said, message}: request-inbox.js and chat-requests.js read their page anew and then say `said`. */
 
 import {
-    assigneeTouched, errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, reachQuote, readPage, readTexts, send, showError,
+    assigneeTouched, errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, offerSubjectAnew, reachQuote, readPage, readTexts, send, showError, takeFrom,
 } from '../lib/chat-forms';
 import { subjectFrom } from './transcript-select-rules';
 
@@ -68,9 +68,9 @@ const FORMS = {
     issue(form, dialog) {
         const asked = issueBody(form, state.texts);
         if (asked.error) return asked;
-        // Only the messages shown here, and only while the request has no others.
-        const numbers = dialog.getAttribute('data-numbers').split(',').map(Number);
-        const body = { ...asked.body, numbers, lock_version: versionOf(dialog) };
+        // Only the messages shown here, as they read here, and only while the request has no others.
+        const [numbers, versions] = ['data-numbers', 'data-versions'].map((name) => dialog.getAttribute(name).split(',').map(Number));
+        const body = { ...asked.body, numbers, versions, lock_version: versionOf(dialog) };
         return { method: 'POST', body, said: (data) => t('issue', { ref: data.issue_ref }) };
     },
     link(form, dialog, submitter) {
@@ -98,6 +98,34 @@ const FORMS = {
     },
 };
 
+const SHOWN = ['data-version', 'data-numbers', 'data-versions'];
+
+/** The first words of the request in *dialog*. */
+function firstWords(dialog) {
+    const words = dialog.querySelector('[data-sp-request-words]');
+    return words && words.firstChild ? words.firstChild.textContent : '';
+}
+
+/** Show the messages in the "Create issue" *dialog* as they are now, and keep what was typed; false when they are
+    the same, or cannot be read. */
+async function showAnew(dialog) {
+    const page = await readPage(dialogUrl(dialog.spProject, dialog.spRequest, 'issue'));
+    const fresh = page && page.querySelector('[data-sp-request-dialog]');
+    if (!fresh || SHOWN.every((name) => fresh.getAttribute(name) === dialog.getAttribute(name))) return false;
+    SHOWN.forEach((name) => dialog.setAttribute(name, fresh.getAttribute(name)));
+    ['.sp-select-source', '[data-sp-issue-copying]'].forEach((part) => takeFrom(fresh, dialog, part));
+    offerSubjectAnew(dialog, subjectFrom(firstWords(dialog)));
+    reachQuote(dialog);
+    return true;
+}
+
+/** Why the server refused; an issue about words that changed is shown the new ones. */
+async function refusalOf(dialog, result) {
+    const issue = dialog.getAttribute('data-sp-request-dialog') === 'issue';
+    if (issue && result.status === 409 && dialog.open && await showAnew(dialog)) return t('reworded');
+    return errorText(result, state.texts);
+}
+
 async function submit(dialog, submitter) {
     if (state.busy) return;
     const form = dialog.querySelector('form');
@@ -114,15 +142,16 @@ async function submit(dialog, submitter) {
     const buttons = Array.from(dialog.querySelectorAll('[type="submit"], [name="suggested"]'));
     buttons.forEach((button) => button.setAttribute('aria-disabled', 'true'));
     const result = await send(asked.method, dialog.getAttribute('data-url'), asked.body);
+    const refusal = result.ok ? '' : await refusalOf(dialog, result);
     state.busy = false;
     buttons.forEach((button) => button.removeAttribute('aria-disabled'));
     if (!result.ok && !dialog.open) {
         // Closed meanwhile: the page says it, and shows the request as it is now.
-        changed({ id: dialog.spRequest, said: errorText(result, state.texts), error: true });
+        changed({ id: dialog.spRequest, said: refusal, error: true });
         return;
     }
     if (!result.ok) {
-        showError(dialog, errorText(result, state.texts), result.status === 422 || result.status === 404 ? asked.field : null);
+        showError(dialog, refusal, result.status === 422 || result.status === 404 ? asked.field : null);
         if (result.status === 409) dialog.spChanged = true; // the page shows an older state of the request
         return;
     }
@@ -135,11 +164,15 @@ async function submit(dialog, submitter) {
     changed({ id: dialog.spRequest, said, ...(links ? { message: Number(dialog.getAttribute('data-message')) } : {}) });
 }
 
-function show(dialog, request, opener) {
+function dialogUrl(project, request, kind) {
+    return window.spUrl(`/projects/${project}/conversation-requests/${request}/dialog/${kind}/`);
+}
+
+function show(dialog, project, request, opener) {
     document.body.append(dialog); // Alpine starts the pickers in it
+    dialog.spProject = project;
     dialog.spRequest = request;
-    const words = dialog.querySelector('[data-sp-request-words]');
-    if (dialog.querySelector('[name="subject"]')) offerSubject(dialog, subjectFrom(words && words.firstChild ? words.firstChild.textContent : ''));
+    if (dialog.querySelector('[name="subject"]')) offerSubject(dialog, subjectFrom(firstWords(dialog)));
     initSubject(dialog);
     initAssignee(dialog);
     dialog.querySelector('form').addEventListener('submit', (event) => {
@@ -177,9 +210,9 @@ async function open(kind, row, button) {
             lock_version: Number(row.getAttribute('data-version')),
         });
     } else {
-        const page = await readPage(window.spUrl(`/projects/${project}/conversation-requests/${id}/dialog/${kind}/`));
+        const page = await readPage(dialogUrl(project, id, kind));
         const dialog = page && page.querySelector('[data-sp-request-dialog]');
-        if (dialog) show(document.importNode(dialog, true), id, button);
+        if (dialog) show(document.importNode(dialog, true), project, id, button);
         else result = { ok: false, status: 0, data: null };
     }
     state.busy = false;
