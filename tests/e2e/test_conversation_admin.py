@@ -100,6 +100,7 @@ def test_a_bot_connects_with_what_the_page_showed_and_a_person_is_erased(
     _submit(page, "erasure-confirm")
     expect(page.get_by_test_id("erasure-phrase-error")).to_be_visible()
     expect(page.get_by_test_id("erasure-phrase")).to_have_attribute("aria-invalid", "true")
+    expect(page.get_by_test_id("erasure-phrase-problem")).to_be_focused()
     assert db_value("SELECT count(*) FROM conv.passages WHERE text = $1", WORDS) == 1
     page.get_by_test_id("erasure-phrase").fill(f"ERASE {request_id}")
     _submit(page, "erasure-confirm")
@@ -108,6 +109,7 @@ def test_a_bot_connects_with_what_the_page_showed_and_a_person_is_erased(
     # The page asks by itself: nobody reloads it.
     expect(page.get_by_test_id("erasure-erased")).to_have_text("1", timeout=20_000)
     expect(page.get_by_test_id("erasure-report")).to_have_attribute("data-status", "done")
+    expect(page.locator("#erasure-said")).to_contain_text("The erasure is finished")
     assert name not in page.content()
     assert db_value("SELECT count(*) FROM conv.passages WHERE text = $1", WORDS) == 0
     # The refused phrase answers 422, which the browser writes to its console.
@@ -128,6 +130,7 @@ def test_a_notice_is_previewed_and_published(admin_page: Page) -> None:
     _submit(page, "notice-preview-button")
     expect(page.get_by_test_id("notice-preview-text")).to_contain_text("ACME Ltd records this chat")
     expect(page.get_by_test_id("notice-preview-text")).to_contain_text("Ask privacy@example.com.")
+    expect(page.get_by_test_id("notice-preview-text")).to_be_focused()
     expect(page.get_by_test_id("notice-version")).to_have_count(before)
     _submit(page, "notice-publish")
     expect(page.get_by_test_id("notice-published")).to_be_visible()
@@ -204,8 +207,11 @@ def filled(e2e_server: str, _admin_auth: tuple, browser) -> list[str]:
         page = context.new_page()
         bot = _new_source(page, e2e_server, key)
         code = api.post(f"/api/v1/projects/{key}/conversations/connect-codes/", json={"access": "project"})
-        chat = bot.connect(code.json()["code"], "Harbour rollout with the warehouse and the night crew")
-        url = f"/api/v1/projects/{key}/conversations/chat/{chat['number']}/"
+        bot.connect(code.json()["code"], "Harbour rollout with the warehouse and the night crew")
+        number = db_value(
+            "SELECT c.number FROM conv.conversations c JOIN projects p ON p.id = c.project_id WHERE p.key = $1", key
+        )
+        url = f"/api/v1/projects/{key}/conversations/chat/{number}/"
         body = {"client_id": client.json()["id"], "lock_version": api.get(url).json()["lock_version"]}
         linked = api.patch(url, json=body)
         assert linked.status_code == 200, linked.text

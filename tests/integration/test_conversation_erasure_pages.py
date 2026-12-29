@@ -96,7 +96,7 @@ async def test_the_whole_way_from_the_search_to_the_report(
     page = await browser.page("admin", where)
     assert NAME in page
     assert "Messages and passages of a transcript: 1, in conversations: 1." in page
-    assert f"Type ERASE {request_id} to confirm" in page
+    assert f"Type <strong>ERASE {request_id}</strong> to confirm" in page
     assert WORDS not in page
     assert WORDS in await _texts(db_session)
 
@@ -112,6 +112,10 @@ async def test_the_whole_way_from_the_search_to_the_report(
     page = await browser.page("admin", where)
     assert 'data-status="running"' in page
     assert "hx-trigger" in page
+    asked = re.search(r'hx-get="([^"]+)"', page)
+    assert asked
+    same = await browser.get("admin", asked[1])
+    assert (same.status_code, same.text) == (204, "")
     await conversation_erasure.run(db_session)
     assert await _texts(db_session) == ["[erased]", "It stays"]
 

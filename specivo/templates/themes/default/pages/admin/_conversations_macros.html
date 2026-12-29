@@ -27,6 +27,12 @@
 {% else %}<span class="sp-im-chip sp-im-chip-ok" data-status="done">{% trans %}Done{% endtrans %}</span>{% endif %}
 {%- endmacro %}
 
+{# Why a form was refused, above it. The page opens with the focus here (form-outcome.js): the reload alone tells
+   nobody who does not see it that nothing was saved. #}
+{% macro refused(text, testid) -%}
+<div class="flash flash-error" tabindex="-1" data-sp-form-outcome data-testid="{{ testid }}">{{ text }}</div>
+{%- endmacro %}
+
 {# The message under a field of `form`; the input names it in aria-describedby as "<id>-error". #}
 {% macro field_error(form, name, id) -%}
 {% if form.errors.get(name) %}<p class="form-error" id="{{ id }}-error" data-testid="{{ id }}-error">{{ form.errors[name] }}</p>{% endif %}

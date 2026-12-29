@@ -31,7 +31,7 @@
     {% for person in preview.external_participants %}<li>{{ person_line(person) }}</li>{% endfor %}
   </ul>
   <p class="form-hint">{% if preview.block %}{% trans %}Nothing from these accounts will be stored again.{% endtrans %}{% else %}{% trans %}When the person writes again, they are recorded like anybody new.{% endtrans %}{% endif %}
-    <a href="{{ again_href | prefixed }}" data-testid="erasure-change">{% trans %}Change whom to erase{% endtrans %}</a></p>
+    <a class="sp-conv-inline-link" href="{{ again_href | prefixed }}" data-testid="erasure-change">{% trans %}Change whom to erase{% endtrans %}</a></p>
 </section>
 
 {% if preview.connected_accounts or preview.connected_participants or preview.kept_speakers %}
@@ -53,14 +53,14 @@
   <p class="sp-im-lead" data-testid="erasure-counts">{% trans messages=preview.passage_count, conversations=preview.conversation_count %}Messages and passages of a transcript: %(messages)s, in conversations: %(conversations)s.{% endtrans %}</p>
   {% if preview.conversations %}
   <div class="sp-table-scroll">
-    <table class="sp-table sp-im-table" data-testid="erasure-conversations">
-      <thead><tr><th scope="col">{% trans %}Conversation{% endtrans %}</th><th scope="col">{% trans %}Erased{% endtrans %}</th><th scope="col">{% trans %}Look at this first{% endtrans %}</th></tr></thead>
+    <table class="sp-table sp-im-table sp-conv-noted" data-testid="erasure-conversations">
+      <thead><tr><th scope="col">{% trans %}Conversation{% endtrans %}</th><th scope="col">{% trans %}Erased{% endtrans %}</th><th scope="col" class="sp-conv-notes">{% trans %}Look at this first{% endtrans %}</th></tr></thead>
       <tbody>
         {% for one in preview.conversations %}
         <tr data-testid="erasure-conversation">
           <td class="sp-im-main">{% if one.kind == "meeting" and one.project_key %}<a href="{{ base }}/projects/{{ one.project_key }}/meetings/{{ one.number }}/">{{ conversation_name(one.kind, one.project_key, one.number) }}</a>{% else %}{{ conversation_name(one.kind, one.project_key, one.number) }}{% endif %}</td>
           <td data-label="{{ _('Erased') }}">{{ one.passages }}</td>
-          <td class="sp-conv-notes">
+          <td class="sp-conv-notes" data-label="{{ _('Look at this first') }}">
             {% if one.legal_hold %}<p class="sp-conv-stop">{% trans %}On legal hold: the erasure is refused until the hold is cleared.{% endtrans %}</p>{% endif %}
             {% if one.unmapped_speakers %}<p>{% trans count=one.unmapped_speakers %}{{ count }} speaker has no name. If it is this person, match it first: its words stay otherwise.{% pluralize %}{{ count }} speakers have no name. If one is this person, match it first: its words stay otherwise.{% endtrans %}</p>{% endif %}
             {% if one.given_away %}<p>{% trans count=one.given_away %}{{ count }} passage was given to another speaker. It stays.{% pluralize %}{{ count }} passages were given to another speaker. They stay.{% endtrans %}</p>{% endif %}

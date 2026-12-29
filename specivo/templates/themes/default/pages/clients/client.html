@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import pagination %}
+{% from "pages/admin/_conversations_macros.html" import refused %}
 
 {# One client: the projects the reader may see and the chats they may open. Nothing says that there are others. #}
 
@@ -31,7 +32,7 @@
   {%- elif notice == "restored" %}{% trans %}Client restored.{% endtrans %}
   {%- else %}{% trans %}Client saved.{% endtrans %}{% endif -%}
 </div>{% endif %}
-{% if problem %}<div class="flash flash-error" role="alert" data-testid="client-problem">{{ problem }}</div>{% endif %}
+{% if problem %}{{ refused(problem, "client-problem") }}{% endif %}
 {% if not client.has_home %}<div class="flash flash-warning sp-conv-flash" role="status" data-testid="client-no-home">{% trans %}The home project was deleted, so only an administrator can change this client.{% endtrans %}{% if client.can_manage %} <a href="{{ base }}/clients/{{ client.key }}/projects/">{% trans %}Choose another home project{% endtrans %}</a>{% endif %}</div>{% endif %}
 
 {% if client.notes %}<section class="sp-im-block" aria-labelledby="client-notes-title"><h2 class="sp-card-h3 sp-conv-h" id="client-notes-title">{% trans %}Notes{% endtrans %}</h2><p class="sp-conv-notes-text" data-testid="client-notes-text">{{ client.notes }}</p></section>{% endif %}

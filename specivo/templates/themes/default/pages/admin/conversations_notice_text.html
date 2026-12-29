@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import pagination %}
+{% from "pages/admin/_conversations_macros.html" import refused %}
 
 {# Administration → Conversations → Recording notice → one language: its text, the preview, and the versions. #}
 
@@ -16,6 +17,7 @@
     <h3 class="sp-card-h3 sp-conv-h" id="notice-text-title">{% if current %}{% trans %}Text{% endtrans %}{% else %}{% trans %}New text{% endtrans %}{% endif %}</h3>
     <form method="post" action="{{ base }}/admin/conversations/notice/{{ language }}/" novalidate data-testid="notice-text-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if form.error %}{{ refused(_("Nothing was published. Check the text."), "notice-text-problem") }}{% endif %}
       <div class="form-group">
         <label class="form-label" for="notice-text">{% trans %}What the bot posts{% endtrans %}</label>
         <textarea class="form-input sp-conv-text" id="notice-text" name="text" rows="9" maxlength="{{ text_max }}" required lang="{{ language }}"{% if form.error %} aria-invalid="true"{% endif %} aria-describedby="{{ 'notice-text-error ' if form.error else '' }}notice-text-hint" data-testid="notice-text">{{ form.text }}</textarea>
@@ -26,9 +28,9 @@
       <div class="form-group" data-testid="notice-preview">
         <p class="form-label" id="notice-preview-title">{% trans %}Preview{% endtrans %}</p>
         {% if form.preview is not none %}
-        <div class="sp-conv-preview" lang="{{ language }}" role="group" aria-labelledby="notice-preview-title" tabindex="-1" data-testid="notice-preview-text">{{ form.preview }}</div>
+        <div class="sp-conv-preview" lang="{{ language }}" role="group" aria-labelledby="notice-preview-title" tabindex="-1" data-sp-form-outcome data-testid="notice-preview-text">{{ form.preview }}</div>
         {% else %}
-        <p class="flash flash-warning" data-testid="notice-preview-missing">{% trans %}The text cannot be filled in yet: the organisation or the contact is not set.{% endtrans %} <a href="{{ base }}/admin/conversations/notice/">{% trans %}Set them{% endtrans %}</a></p>
+        <p class="flash flash-warning sp-conv-flash" tabindex="-1" data-sp-form-outcome data-testid="notice-preview-missing">{% trans %}The text cannot be filled in yet: the organisation or the contact is not set.{% endtrans %} <a href="{{ base }}/admin/conversations/notice/">{% trans %}Set them{% endtrans %}</a></p>
         {% endif %}
       </div>
       {% endif %}
@@ -46,7 +48,7 @@
 <section class="sp-im-block sp-conv-section" aria-labelledby="notice-versions-title">
   <h3 class="sp-card-h3 sp-conv-h" id="notice-versions-title">{% trans %}Versions{% endtrans %}</h3>
   {% if versions %}
-  <ol class="sp-conv-versions" data-testid="notice-versions">
+  <ol class="sp-conv-versions" role="list" data-testid="notice-versions">
     {% for one in versions %}
     <li data-testid="notice-version">
       <details>

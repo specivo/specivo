@@ -8,7 +8,8 @@
 /* A flash that holds a list, or a sentence with a link: read as text, not laid out in columns. */
 .sp-conv-flash { display: block; }
 .sp-conv-flash p { margin: 0; }
-.sp-conv-form .form-error, .sp-conv-form .form-hint { margin-bottom: 0; }
+.sp-conv-inline-link { text-decoration: underline; text-underline-offset: 2px; }
+.sp-conv-form .form-error, .sp-conv-form .form-hint:not(.sp-conv-before) { margin-bottom: 0; }
 .sp-conv-tabs { flex-wrap: wrap; gap: 0 var(--sp-space-md); }
 .sp-conv-title { margin-bottom: var(--sp-space-lg); }
 .sp-conv-section { margin-top: var(--sp-space-2xl); }
@@ -49,6 +50,8 @@
 .sp-conv-refs { margin: var(--sp-space-xs) 0; padding-left: 1.2em; font-size: var(--sp-font-size-sm); line-height: 1.7; overflow-wrap: anywhere; }
 .sp-conv-notes p { margin: 0; font-size: var(--sp-font-size-sm); }
 .sp-conv-notes p + p { margin-top: var(--sp-space-xs); }
+/* Without a note there is no column for notes. */
+.sp-conv-noted:not(:has(.sp-conv-notes p)) .sp-conv-notes { display: none; }
 .sp-conv-stop { color: var(--sp-danger-text); font-weight: 600; }
 .sp-conv-notes-text { max-width: 70ch; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--sp-font-size-sm); line-height: 1.55; }
 
@@ -68,13 +71,16 @@
 .sp-pick-remove:hover { background: var(--sp-bg-page); color: var(--sp-text-primary); }
 .sp-pick-remove:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
 
-/* On a phone a row's options go under its name, and the remove button stays beside the name. */
+/* On a phone a row's options and its remove button go under the name, in the order Tab takes. */
 @media (max-width: 560px) {
-  .sp-pick-name { flex-basis: calc(100% - 4rem); }
-  .sp-pick-option { order: 1; }
+  .sp-im-table .sp-im-mono { font-size: var(--sp-font-size-xs); }
+  .sp-pick-row:has(.sp-pick-option) .sp-pick-name { flex-basis: 100%; }
+  .sp-pick-option + .sp-pick-remove { margin-left: auto; }
   .sp-conv-filter-text { width: 100%; }
 }
 /* On a phone the notes of a conversation take the whole width under it. */
 @media (max-width: 768px) {
   .sp-im-table td.sp-conv-notes { display: block; text-align: left; }
+  .sp-im-table td.sp-conv-notes::before { display: block; margin-bottom: 2px; }
+  .sp-im-table td.sp-conv-notes:not(:has(p)) { display: none; }
 }

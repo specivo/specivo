@@ -29,7 +29,7 @@ from specivo.core.exceptions import AppError
 from specivo.schemas.conversation_erasure import ErasurePreviewOut, ErasureReportOut
 from specivo.services import conversation_erasure, conversation_erasure_people
 from specivo.web.deps import redirect_to
-from specivo.web.page_answers import MAX_SUGGESTIONS, PageRequest, suggestions, text_of, texts_of
+from specivo.web.page_answers import HEADERS, MAX_SUGGESTIONS, PageRequest, suggestions, text_of, texts_of
 from specivo.web.pages.admin_conversations import SECTION, AdminPage, render
 from specivo.web.pagination import LIST_PAGING, Paging
 
@@ -171,14 +171,23 @@ def _report_context(report: ErasureReportOut, refusal: Refusal) -> dict[str, Any
 
 @router.get(ERASURE + "{request_id}/", response_class=HTMLResponse)
 async def erasure_page(
-    request_id: RequestId, page: AdminPage, part: Annotated[str, Query(max_length=10)] = ""
+    request_id: RequestId,
+    page: AdminPage,
+    part: Annotated[str, Query(max_length=10)] = "",
+    finished: Annotated[int, Query(ge=-1)] = -1,
 ) -> Response:
-    """The preview, or how far the erasure is and its report."""
+    """The preview, or how far the erasure is and its report.
+
+    *part* asks for the report alone; 204 while no more than *finished*
+    conversations are, so that the page is left as somebody reads it.
+    """
     report = await conversation_erasure.report(page.db, request_id)
     if report.status == "preview":
         return await _preview_page(page, request_id, Refusal())
     if part == "report":
-        context = {**_report_context(report, Refusal()), "section": SECTION}
+        context = {**_report_context(report, Refusal()), "section": SECTION, "part": True}
+        if report.status == "running" and context["finished"] == finished:
+            return Response(status_code=204, headers=HEADERS)
         return await page.render("pages/admin/_conversations_erasure_report.html", context)
     return await render(page, "conversations_erasure_report.html", "erasure", _report_context(report, Refusal()))
 

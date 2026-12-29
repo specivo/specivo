@@ -9,15 +9,15 @@
 {% set event = "sp-pick-" ~ field_id %}
 <div class="form-group sp-pick" x-data="pickList" @{{ event }}="add($event.detail)"
      data-items='{{ items | tojson }}'{% if single %} data-single{% endif %}
-     data-label-added="{{ _('%s added') }}" data-label-removed="{{ _('%s removed') }}"
+     data-label-added="{{ _('%s chosen') if single else _('%s added') }}" data-label-removed="{{ _('%s removed') }}"
      data-label-known="{{ _('%s is in the list already') }}" data-label-remove="{{ _('Remove %s') }}"
      data-testid="{{ testid }}">
   <label class="form-label" for="{{ field_id }}">{{ words["label"] }}</label>
   {{ pick_combobox(field_id, words["list"], words["placeholder"], endpoint, "choice", event, testid=testid ~ "-search",
-                   described_by=((field_id ~ "-error ") if error else "") ~ ((field_id ~ "-hint") if words["hint"] else ""), invalid=error) }}
+                   described_by=((field_id ~ "-error ") if error else "") ~ ((field_id ~ "-hint ") if words["hint"] else "") ~ ((field_id ~ "-rows") if single else ""), invalid=error) }}
   {% if error %}<p class="form-error" id="{{ field_id }}-error" data-testid="{{ testid }}-error">{{ error }}</p>{% endif %}
   {% if words["hint"] %}<p class="form-hint" id="{{ field_id }}-hint">{{ words["hint"] }}</p>{% endif %}
-  <ul class="sp-pick-rows" x-show="!isEmpty()" x-cloak aria-label="{{ words['label'] }}" data-testid="{{ testid }}-rows">
+  <ul class="sp-pick-rows" id="{{ field_id }}-rows" role="list" x-show="!isEmpty()" x-cloak aria-label="{{ words['label'] }}" data-testid="{{ testid }}-rows">
     <template x-for="item in items" :key="item.id">
       <li class="sp-pick-row" data-testid="{{ testid }}-row">
         <input type="hidden" name="{{ name }}" :value="item.id">

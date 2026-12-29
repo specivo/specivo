@@ -130,7 +130,7 @@ async def test_the_page_lists_and_counts_only_chats_its_reader_may_open(
     for who, titles in (
         ("author", {"Berth plan", "Secret tariff"}),
         ("manager", {"Berth plan"}),
-        ("admin", {"Berth plan"}),
+        ("admin", {"Berth plan", "Secret tariff"}),  # administrators open every chat
     ):
         page = await browser.page(who, url)
         shown = {title for title in ("Berth plan", "Secret tariff", "Another matter") if title in page}

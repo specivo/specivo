@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "components/pick_list.html" import pick_list %}
-{% from "pages/admin/_conversations_macros.html" import field_error, invalid, kind_name, source_settings %}
+{% from "pages/admin/_conversations_macros.html" import field_error, invalid, kind_name, refused, source_settings %}
 
 {# Administration → Conversations → a new source: with a new service account, or for one there is. #}
 
@@ -9,7 +9,7 @@
 {% block content %}
 {% include "pages/admin/_conversations_head.html" %}
 <h2 class="sp-im-source-name sp-conv-title">{% trans %}New source{% endtrans %}</h2>
-{% if form.errors %}<div class="flash flash-error" role="alert" data-testid="source-problem">{{ form.errors.form or _("Nothing was saved. Check the marked fields.") }}</div>{% endif %}
+{% if form.errors %}{{ refused(form.errors.form or _("Nothing was saved. Check the marked fields."), "source-problem") }}{% endif %}
 
 <form class="card sp-card-pad sp-im-card sp-conv-form" method="post" action="{{ base }}/admin/conversations/sources/" novalidate data-testid="source-form" x-data="{ account: '{{ form.account }}' }">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -38,7 +38,7 @@
   <div class="sp-conv-branch" x-show="account === 'new'"{% if form.account != "new" %} x-cloak{% endif %} data-testid="source-new-account">
     <div class="form-group">
       <label class="form-label" for="source-login">{% trans %}Login of the new account{% endtrans %}</label>
-      <input class="form-input" type="text" id="source-login" name="login" value="{{ form.login }}" maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="team-bot"{{ invalid(form, "login", "source-login", "source-login-hint") }} data-testid="source-login">
+      <input class="form-input" type="text" id="source-login" name="login" value="{{ form.login }}" maxlength="100" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="team-bot"{{ invalid(form, "login", "source-login", "source-login-hint") }} data-testid="source-login">
       {{ field_error(form, "login", "source-login") }}
       <p class="form-hint" id="source-login-hint">{% trans %}Lower-case letters, digits, hyphens and underscores.{% endtrans %}</p>
     </div>

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "components/pick_list.html" import pick_list %}
 {% from "pages/admin/_inbound_mail_macros.html" import reveal_field %}
-{% from "pages/admin/_conversations_macros.html" import bot_needs, field_error, invalid, kind_name, source_settings, source_status %}
+{% from "pages/admin/_conversations_macros.html" import bot_needs, field_error, invalid, kind_name, refused, source_settings, source_status %}
 
 {# Administration → Conversations → one source. An API key appears in the answer to its making only. #}
 
@@ -23,12 +23,12 @@
   {%- elif notice == "resumed" %}{% trans %}Source active again.{% endtrans %}
   {%- else %}{% trans %}Source saved.{% endtrans %}{% endif -%}
 </div>{% endif %}
-{% if problem or form.errors %}<div class="flash flash-error" role="alert" data-testid="source-problem">{{ problem or form.errors.form or _("Nothing was saved. Check the marked fields.") }}</div>{% endif %}
+{% if problem or key_form.error or form.errors %}{{ refused(problem or key_form.error or form.errors.form or _("Nothing was saved. Check the marked fields."), "source-problem") }}{% endif %}
 
 {% if minted %}
 <section class="card sp-card-pad sp-im-reveal" aria-labelledby="source-key-title" data-sp-mail-reveal data-testid="source-minted">
-  <h3 class="sp-card-h3 sp-conv-h" id="source-key-title" tabindex="-1" data-sp-mail-reveal-heading>{% trans login=minted.login %}API key of %(login)s{% endtrans %}</h3>
-  <p class="sp-im-reveal-lead"><strong>{% trans %}Copy it now: this is the only time it is shown.{% endtrans %}</strong> {% if minted.only_sends %}{% trans projects=minted.projects | map(attribute="key") | join(", ") %}Give it to the bot service. It can send messages to %(projects)s and read nothing there.{% endtrans %}{% else %}{% trans projects=minted.projects | map(attribute="key") | join(", ") %}Give it to the bot service. It can send messages to %(projects)s.{% endtrans %}{% endif %}</p>
+  <h3 class="sp-card-h3 sp-conv-h" id="source-key-title" tabindex="-1" aria-describedby="source-key-once" data-sp-mail-reveal-heading>{% trans login=minted.login %}API key of %(login)s{% endtrans %}</h3>
+  <p class="sp-im-reveal-lead" id="source-key-once"><strong>{% trans %}Copy it now: this is the only time it is shown.{% endtrans %}</strong> {% if minted.only_sends %}{% trans projects=minted.projects | map(attribute="key") | join(", ") %}Give it to the bot service. It can send messages to %(projects)s and read nothing there.{% endtrans %}{% else %}{% trans projects=minted.projects | map(attribute="key") | join(", ") %}Give it to the bot service. It can send messages to %(projects)s.{% endtrans %}{% endif %}</p>
   {% if not minted.only_sends %}<p class="flash flash-warning" data-testid="source-minted-wide">{% trans login=minted.login %}%(login)s may do more than send messages, and so may this key. For a bot, use an account with the role “Conversation bot” and nothing else.{% endtrans %}</p>{% endif %}
   <div class="form-group">{{ reveal_field("source-minted-key", _("API key"), minted.raw_key, "source-minted-key") }}</div>
   <p class="sp-im-copy-status" role="status" aria-live="polite" data-sp-mail-copy-status></p>

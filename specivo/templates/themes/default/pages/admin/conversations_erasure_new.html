@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/pick_list.html" import pick_list %}
+{% from "pages/admin/_conversations_macros.html" import refused %}
 
 {# Administration → Conversations → a new erasure request: who the person is. Nothing is erased yet. #}
 
@@ -11,6 +12,7 @@
 <h2 class="sp-im-source-name sp-conv-title">{% trans %}Whom to erase{% endtrans %}</h2>
 <p class="sp-im-lead">{% trans %}Pick everything that is this one person: their accounts in every chat source, and the entries of people without an account in every project. The next page shows what would be erased. Nothing is erased before you confirm it there.{% endtrans %}</p>
 
+{% if form.error %}{{ refused(_("Nothing was stored. Check the marked field."), "erasure-new-problem") }}{% endif %}
 <form class="card sp-card-pad sp-im-card sp-conv-form" method="post" action="{{ base }}/admin/conversations/erasure/" novalidate data-testid="erasure-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {{ pick_list("people", "erasure-people", base ~ "/admin/conversations/erasure/people/", {

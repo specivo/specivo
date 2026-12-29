@@ -1,16 +1,17 @@
 {# How far an erasure is, then its report. The block asks for itself again while the job runs. Refs and counts only. #}
-{% from "pages/admin/_conversations_macros.html" import conversation_name, erasure_status %}
+{% from "pages/admin/_conversations_macros.html" import conversation_name, erasure_status, refused %}
+{% set progress %}
+    {% if report.status == "running" %}{% trans done=finished, total=report.conversations | length %}%(done)s of %(total)s conversations finished. The rest is done in the background; you can leave this page.{% endtrans %}
+    {% elif report.status == "failed" %}{% trans done=finished, total=report.conversations | length %}The erasure stopped after %(done)s of %(total)s conversations. The accounts stay blocked.{% endtrans %}
+    {% else %}{% trans total=report.conversations | length %}The erasure is finished. Conversations: %(total)s.{% endtrans %}{% endif %}
+{% endset %}
 <div id="erasure-report" data-testid="erasure-report" data-status="{{ report.status }}"
-     {%- if report.status == "running" %} hx-get="{{ base }}/admin/conversations/erasure/{{ report.id }}/?part=report" hx-trigger="every {{ poll_seconds }}s" hx-swap="outerHTML"{% endif %}>
+     {%- if report.status == "running" %} hx-get="{{ base }}/admin/conversations/erasure/{{ report.id }}/?part=report&amp;finished={{ finished }}" hx-trigger="every {{ poll_seconds }}s" hx-swap="outerHTML"{% endif %}>
   <header class="sp-im-source-head">
     <h2 class="sp-im-source-name">{% trans id=report.id %}Erasure request #%(id)s{% endtrans %}</h2>
     {{ erasure_status(report.status) }}
   </header>
-  <p class="sp-im-lead" role="status" data-testid="erasure-progress">
-    {% if report.status == "running" %}{% trans done=finished, total=report.conversations | length %}%(done)s of %(total)s conversations finished. The rest is done in the background; you can leave this page.{% endtrans %}
-    {% elif report.status == "failed" %}{% trans done=finished, total=report.conversations | length %}The erasure stopped after %(done)s of %(total)s conversations. The accounts stay blocked.{% endtrans %}
-    {% else %}{% trans total=report.conversations | length %}The erasure is finished. Conversations: %(total)s.{% endtrans %}{% endif %}
-  </p>
+  <p class="sp-im-lead" data-testid="erasure-progress">{{ progress }}</p>
   {% if report.error %}<p class="flash {{ 'flash-error' if report.status == 'failed' else 'flash-warning' }}" data-testid="erasure-error">{% if report.error == "conversation_on_hold" %}{% trans %}A legal hold keeps data of this person. Clear the hold, then confirm again.{% endtrans %}{% else %}{% trans error=report.error %}Reason: %(error)s. The log of the workers says more.{% endtrans %}{% endif %}</p>{% endif %}
 
   <dl class="sp-im-facts sp-conv-facts">
@@ -25,7 +26,7 @@
     <h3 class="sp-card-h3 sp-conv-h" id="erasure-check-title">{% trans %}Read these yourself{% endtrans %}</h3>
     <p class="sp-im-lead">{% trans %}They may still repeat words of the person.{% endtrans %}</p>
     <ul class="sp-conv-refs">
-      {% for one, copy in to_check %}<li>{% if copy.kind == "issue" and copy.ref %}<a href="{{ base }}/issue/{{ copy.ref }}/">{{ copy.ref }}</a>{% elif copy.ref %}{{ copy.ref }}{% else %}{% trans kind=copy.kind, id=copy.id %}%(kind)s %(id)s, deleted since{% endtrans %}{% endif %}</li>{% endfor %}
+      {% for one, copy in to_check %}<li>{% if copy.kind == "issue" and copy.ref %}<a id="erasure-copy-{{ copy.id }}" href="{{ base }}/issue/{{ copy.ref }}/">{{ copy.ref }}</a>{% elif copy.ref %}{{ copy.ref }}{% else %}{% trans kind=copy.kind, id=copy.id %}%(kind)s %(id)s, deleted since{% endtrans %}{% endif %}</li>{% endfor %}
     </ul>
   </section>
   {% endif %}
@@ -34,14 +35,14 @@
   <section class="sp-im-block" aria-labelledby="erasure-list-title">
     <h3 class="sp-card-h3 sp-conv-h" id="erasure-list-title">{% trans %}By conversation{% endtrans %}</h3>
     <div class="sp-table-scroll">
-      <table class="sp-table sp-im-table" data-testid="erasure-conversations">
-        <thead><tr><th scope="col">{% trans %}Conversation{% endtrans %}</th><th scope="col">{% trans %}Erased{% endtrans %}</th><th scope="col">{% trans %}Left for you{% endtrans %}</th></tr></thead>
+      <table class="sp-table sp-im-table sp-conv-noted" data-testid="erasure-conversations">
+        <thead><tr><th scope="col">{% trans %}Conversation{% endtrans %}</th><th scope="col">{% trans %}Erased{% endtrans %}</th><th scope="col" class="sp-conv-notes">{% trans %}Left for you{% endtrans %}</th></tr></thead>
         <tbody>
           {% for one in report.conversations %}{% set counts = one.counts %}
           <tr data-testid="erasure-conversation">
             <td class="sp-im-main">{{ conversation_name(one.kind, one.project_key, one.number) }}</td>
             <td data-label="{{ _('Erased') }}">{% if one.finished %}{{ counts.get("passages", 0) }}{% else %}{% trans %}Not finished{% endtrans %}{% endif %}</td>
-            <td class="sp-conv-notes">
+            <td class="sp-conv-notes" data-label="{{ _('Left for you') }}">
               {% if one.has_recording %}<p data-testid="erasure-recording">{% trans %}A recording may hold the person's voice. It was not changed: delete it by hand if you have to.{% endtrans %}</p>{% endif %}
               {% if counts.get("title_check") %}<p>{% trans %}The title still has the person's name. Rename the chat.{% endtrans %}</p>{% endif %}
               {% if counts.get("unmapped_speakers") %}<p>{% trans count=counts.unmapped_speakers %}{{ count }} speaker has no name; its words stayed.{% pluralize %}{{ count }} speakers have no name; their words stayed.{% endtrans %}</p>{% endif %}
@@ -59,5 +60,7 @@
   {% if left %}<p class="form-hint" data-testid="erasure-left">{% trans count=left %}{{ count }} account, person or speaker that belongs to this person was not picked and is not erased.{% pluralize %}{{ count }} accounts, people or speakers that belong to this person were not picked and are not erased.{% endtrans %}</p>{% endif %}
   {# In the block that asks for itself again: a page left open gets the form when the job gives up. #}
   {% if report.status == "failed" %}{% include "pages/admin/_conversations_erasure_confirm.html" %}
-  {% elif refusal.problem %}<div class="flash flash-error" role="alert" data-testid="erasure-problem">{{ refusal.problem }}</div>{% endif %}
+  {% elif refusal.problem %}{{ refused(refusal.problem, "erasure-problem") }}{% endif %}
 </div>
+{# Said once for each change: this line stays in the page while the block above is replaced. #}
+{% if part %}<div hx-swap-oob="innerHTML:#erasure-said">{{ progress }}</div>{% endif %}

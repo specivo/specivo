@@ -1,9 +1,9 @@
 {# Fields shared by the forms of a client. #}
 {% from "components/pick_list.html" import pick_list %}
-{% from "pages/admin/_conversations_macros.html" import field_error, invalid %}
+{% from "pages/admin/_conversations_macros.html" import field_error, invalid, refused %}
 
 {% macro problem(form) %}
-{% if form.errors %}<div class="flash flash-error" role="alert" data-testid="client-problem">{{ form.errors.form or _("Nothing was saved. Check the marked fields.") }}</div>{% endif %}
+{% if form.errors %}{{ refused(form.errors.form or _("Nothing was saved. Check the marked fields."), "client-problem") }}{% endif %}
 {% endmacro %}
 
 {% macro name_field(form) %}

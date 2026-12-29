@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "pages/admin/_conversations_macros.html" import field_error, invalid %}
+{% from "pages/admin/_conversations_macros.html" import field_error, invalid, refused %}
 
 {# Administration → Conversations → Recording notice: who records, where people ask, and the text of each language. #}
 
@@ -22,7 +22,7 @@
     <h2 class="sp-card-h3 sp-conv-h" id="notice-details-title">{% trans %}Who records, and where to ask{% endtrans %}</h2>
     <form method="post" action="{{ base }}/admin/conversations/notice/details/" novalidate data-testid="notice-details">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      {{ field_error(details, "form", "notice-form") }}
+      {% if details.errors %}{{ refused(details.errors.form or _("Nothing was saved. Check the marked fields."), "notice-problem") }}{% endif %}
       <div class="form-group">
         <label class="form-label" for="notice-organisation">{% trans %}Organisation{% endtrans %}</label>
         <input class="form-input" type="text" id="notice-organisation" name="organisation" value="{{ details.organisation }}" maxlength="{{ detail_max }}" required placeholder="ACME Ltd"{{ invalid(details, "organisation", "notice-organisation", "notice-organisation-hint") }} data-testid="notice-organisation">

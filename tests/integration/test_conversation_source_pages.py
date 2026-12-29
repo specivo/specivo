@@ -245,11 +245,12 @@ async def test_the_same_form_sent_twice_at_once(
     twin = User(
         login=world.user("member").login.upper(), email="twin@example.com", display_name="Twin", status="active"
     )
+    before = await _count(db_session, User)
     with monkeypatch.context() as patch:
         patch.setattr(db_session, "scalar", free)
         with pytest.raises(ConflictError):
             await account_admin.add_account(db_session, twin, world.user("admin"))
-    assert await _count(db_session, User) == len(world.users)
+    assert await _count(db_session, User) == before
 
 
 async def test_a_project_without_the_module_is_not_offered_and_is_refused(

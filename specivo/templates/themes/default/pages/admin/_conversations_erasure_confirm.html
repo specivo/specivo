@@ -1,7 +1,7 @@
 {# The typed confirmation of an erasure: `phrase` is what has to be typed, `refusal` why it did not start. #}
-{% from "pages/admin/_conversations_macros.html" import conversation_name %}
+{% from "pages/admin/_conversations_macros.html" import conversation_name, refused %}
 {% if refusal.problem %}
-<div class="flash flash-error sp-conv-flash" role="alert" data-testid="erasure-problem">
+<div class="flash flash-error sp-conv-flash" tabindex="-1" data-sp-form-outcome data-testid="erasure-problem">
   <p>{{ refusal.problem }}</p>
   {% if refusal.held_total %}
   <ul class="sp-conv-refs" data-testid="erasure-held">
@@ -10,16 +10,18 @@
   {% if refusal.held_total > refusal.held | length %}<p>{% trans count=refusal.held_total - refusal.held | length %}{{ count }} more is in a project you do not manage.{% pluralize %}{{ count }} more are in projects you do not manage.{% endtrans %}</p>{% endif %}
   {% endif %}
 </div>
+{% elif refusal.phrase %}{{ refused(_("Nothing was erased. Check the phrase below."), "erasure-phrase-problem") }}
 {% endif %}
 <section class="card sp-card-pad sp-im-card sp-im-danger-zone sp-conv-form" aria-labelledby="erasure-confirm-title">
   <h3 class="sp-card-h3 sp-conv-h" id="erasure-confirm-title">{% trans %}Erase for good{% endtrans %}</h3>
-  <p class="sp-im-card-lead">{% trans %}It cannot be undone or stopped, and only a backup still holds the words.{% endtrans %}</p>
+  <p class="sp-im-card-lead" id="erasure-final">{% trans %}It cannot be undone or stopped, and only a backup still holds the words.{% endtrans %}</p>
   <form method="post" action="{{ base }}/admin/conversations/erasure/{{ request_id }}/confirm/" novalidate data-testid="erasure-confirm-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group">
-      <label class="form-label" for="erasure-phrase">{% trans phrase=phrase %}Type %(phrase)s to confirm{% endtrans %}</label>
-      <input class="form-input" type="text" id="erasure-phrase" name="phrase" value="{{ refusal.typed }}" maxlength="100" required autocomplete="off" autocapitalize="characters" spellcheck="false"{% if refusal.phrase %} aria-invalid="true" aria-describedby="erasure-phrase-error"{% endif %} data-testid="erasure-phrase">
+      <label class="form-label" for="erasure-phrase">{% trans phrase=phrase %}Type <strong>%(phrase)s</strong> to confirm{% endtrans %}</label>
+      <input class="form-input" type="text" id="erasure-phrase" name="phrase" value="{{ refusal.typed }}" maxlength="100" required autocomplete="off" autocapitalize="characters" spellcheck="false"{% if refusal.phrase %} aria-invalid="true"{% endif %} aria-describedby="{{ 'erasure-phrase-error ' if refusal.phrase else '' }}erasure-phrase-hint erasure-final" data-testid="erasure-phrase">
       {% if refusal.phrase %}<p class="form-error" id="erasure-phrase-error" data-testid="erasure-phrase-error">{{ refusal.phrase }}</p>{% endif %}
+      <p class="form-hint" id="erasure-phrase-hint">{% trans %}In capital letters, with the number.{% endtrans %}</p>
     </div>
     <button type="submit" class="sp-btn sp-btn-danger" data-testid="erasure-confirm">{% trans %}Erase this person's data{% endtrans %}</button>
   </form>
