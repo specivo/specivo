@@ -7,7 +7,11 @@ makes one, for an agent also its person. The issue is linked
 The messages are copied into the description only with ``copy_quote``, which
 defaults to true for a chat open to its project and an issue in that same
 project when that is not public: the issue has readers the chat has not. In
-a chat with hidden words nothing is copied, whatever was asked. The copy is
+a chat with hidden words nothing is copied, whatever was asked. A client may
+write on while somebody makes the issue, so only messages the caller named
+(``numbers``) are copied, or the one message the request has. They may edit a
+message too: nothing is made when one is not at the version the caller read
+(``versions``), whether it is copied or not, for the subject may repeat it. The copy is
 plain text and is recorded (``quote_copies``); a message hidden or deleted
 later stays in it, and whoever hides or deletes it is told (``chat_quote_copies``).
 """
@@ -20,7 +24,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.passage_link import LINK_CREATED_FROM
 from specivo.schemas.issue import IssueCreate
@@ -86,16 +90,23 @@ async def create_issue(
     from specivo.services.issue_service import IssueService
 
     project = await _project_of(session, conversation, data, actor)
-    chat, request, numbers = await conversations.chat_requests.begin_issue(session, conversation, request_id, actor)
+    chat, request, numbers = await conversations.chat_requests.begin_issue(
+        session, conversation, request_id, actor, data.lock_version
+    )
     # Again after the wait for the lock: a role or the project's visibility may have changed.
     await session.refresh(project)
     await _project_of(session, conversation, data, actor)
+    if data.numbers is not None:
+        await conversations.chat_requests.check_messages(session, chat, request, data.numbers)
     messages = await conversations.chat_excerpts.messages_by_number(
-        session, chat, numbers[: conversations.EXCERPT_MAX_PARTS]
+        session, chat, data.numbers or numbers[: conversations.EXCERPT_MAX_PARTS]
     )
+    _check_as_read(messages, data)
     wanted = data.copy_quote if data.copy_quote is not None else _copies_by_default(chat, project)
     # Read under the chat's lock, which a redaction takes too: none can slip in before the copy.
     copies = wanted and not await conversations.has_redactions(session, chat.id)
+    if copies and data.numbers is None and len(numbers) > 1:
+        raise _say_which(numbers)
     quote = _quote(messages) if copies else ""
     issue = await IssueService().create(
         session,
@@ -124,6 +135,21 @@ async def _project_of(
     project = await issue_project(session, conversation.project_id, data.project_key, actor)
     await guard(session, actor, Permission.ADD_ISSUES, project.id)
     return project
+
+
+def _check_as_read(messages: Messages, data: RequestIssueCreate) -> None:
+    """409 unless each message is at the version the caller read, when they said which."""
+    if data.versions is None:
+        return
+    now = {m.number: m.lock_version for m in messages}
+    if any(now.get(number) != version for number, version in zip(data.numbers or (), data.versions, strict=True)):
+        raise ConflictError(_("A message was changed since you read it; read it again and try again"))
+
+
+def _say_which(numbers: list[int]) -> ValidationError:
+    shown = ", ".join(str(n) for n in numbers[: conversations.EXCERPT_MAX_PARTS])
+    message = _("The request has several messages (%(numbers)s): name in numbers the ones to copy, or copy none")
+    return ValidationError(message % {"numbers": shown}, field="numbers")
 
 
 def _copies_by_default(chat: conversations.Conversation, project: Project) -> bool:

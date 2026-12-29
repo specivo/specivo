@@ -228,6 +228,7 @@ async def test_requests_that_become_due_later_join_the_row(
     assert await _rows(db_session, world) == {"author": ("request_overdue", 2, False)}
     [item], total, _of_kind = await _inbox(client, world, "author")
     assert (item["title"], total) == ("2 client requests are overdue", 1)
+    assert item["subject"]["url"].endswith("?at=1#p1"), "the chat opens at the first of them"
     read = await call(client, world, "author", "POST", f"{API}bulk/", json={"action": "read", "ids": [item["id"]]})
     assert read.json()["updated"] == 1
     await _sweep(db_session, DUE + timedelta(minutes=20))
@@ -579,6 +580,7 @@ async def test_the_mail_names_the_chat_and_no_message(
     [(to, subject, body, html)] = await _mails(db_session)
     assert to == world.user("author").email and subject == f"[{world.project.key}] Client requests overdue in {TITLE}"
     assert "1 client request is overdue" in body and TITLE in body and TITLE in html
+    assert "?at=1#p1" in body and "?at=1#p1" in html
     assert "7731" not in body + html + subject and "Dana" not in body + html + subject
     assert await _mails(db_session) == []
 

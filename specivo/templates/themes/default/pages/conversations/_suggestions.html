@@ -1,0 +1,28 @@
+{# What an agent or the project's model suggested about requests of the chat, for who may decide it
+   (`suggestions`: services.request_pages.Suggestions; None: nothing about suggestions is on the page). They stand
+   above the messages; how to get some (_suggest_ask.html) stands below, so that without any the newest message
+   stays on the screen. #}
+{% if suggestions and suggestions.rows %}
+<section class="sp-request-suggestions" aria-labelledby="sp-request-suggestions-title" data-testid="request-suggestions">
+  <div class="sp-request-head">
+    <h2 class="sp-chat-section-title" id="sp-request-suggestions-title" tabindex="-1" data-sp-suggestions-title>{% trans %}Suggestions{% endtrans %} <span class="sp-meeting-count">{{ suggestions.rows | length }}</span></h2>
+  </div>
+  <p class="form-hint">{% trans %}Nothing changes until you accept one.{% endtrans %}</p>
+  <ul class="sp-request-suggestion-list">
+    {% for row in suggestions.rows %}
+    {% set s = row.suggestion %}
+    <li class="sp-request-suggestion" data-sp-suggestion="{{ s.id }}" data-testid="request-suggestion">
+      <p class="sp-request-suggestion-kind">{% if s.kind == "request" %}{% trans %}This looks like a client request{% endtrans %}{% else %}{% trans %}This request needs no reply{% endtrans %}{% endif %}</p>
+      {% for m in row.messages %}
+      <blockquote class="sp-request-suggestion-quote"><a href="{{ message_url(m.number) | prefixed }}">#{{ m.number }}</a> {{ excerpt(m.text) }}{% if m.imported %} <span class="sp-request-file">{{ _('From an imported file') }}</span>{% endif %}</blockquote>
+      {% endfor %}
+      <p class="sp-meeting-row-meta"><span data-testid="suggestion-by">{{ suggested_by(s) }}</span><span>{{ s.created_at | localdt(user.timezone) }}</span></p>
+      <div class="sp-request-actions" role="group" aria-label="{% trans number=s.passage_numbers[0] %}Suggestion about message %(number)s{% endtrans %}">
+        <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" data-sp-suggestion-do="accept" data-testid="suggestion-accept">{% trans %}Accept{% endtrans %}</button>
+        <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-suggestion-do="reject" data-testid="suggestion-reject">{% trans %}Reject{% endtrans %}</button>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

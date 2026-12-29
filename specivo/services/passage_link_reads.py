@@ -279,7 +279,7 @@ async def quotes_for(
     """The quotes of *item* (``("issue", id)`` or ``("wiki_page", id)``) *reader* may see, newest meeting first.
 
     *max_chars* is the budget of each quote's words (the API's 600; the
-    Meetings block reads more and folds the rest behind "Show more").
+    Conversations block reads more and folds the rest behind "Show more").
     *window* keeps the meetings that started inside it (the context pack's).
     """
     rows, total = await quote_rows(session, item, reader, offset=offset, limit=limit, window=window)

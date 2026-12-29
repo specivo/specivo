@@ -1,0 +1,76 @@
+{# A client request (`view`: web.request_view.RequestView) as the inbox, the chat and the dialogs show it.
+   Imported `with context`: the reader's time zone comes from `user`. #}
+
+{% macro request_when(view) %}
+{%- set r = view.request %}
+{%- set due = r.due_at | localdt(user.timezone) %}
+{%- if r.status == "answered" %}
+  {%- if r.overdue %}{% trans when=due %}An issue was due %(when)s{% endtrans %}{% else %}{% trans when=due %}An issue is due %(when)s{% endtrans %}{% endif %}
+{%- elif r.overdue %}{% trans when=due %}Reply was due %(when)s{% endtrans %}
+{%- else %}{% trans when=due %}Reply due %(when)s{% endtrans %}{% endif -%}
+{% endmacro %}
+
+{# How long it has waited; the script puts a new time here without touching the rest of the row. #}
+{% macro request_age(view) -%}
+<span data-sp-request-age data-testid="request-age">{% trans time=view.waited %}Waiting for %(time)s of working time{% endtrans %}</span>
+{%- endmacro %}
+
+{% macro chat_name(chat) -%}
+{{ chat.title or _("Chat %(number)s") % {"number": chat.number} }}{% if chat.client %} ({{ chat.client.name }}){% endif %}
+{%- endmacro %}
+
+{% macro request_badge(view) %}
+{% set r = view.request %}
+{% if view.waited %}
+  {% if r.overdue %}<span class="sp-meeting-badge sp-meeting-badge-cancelled" data-testid="request-overdue">{% trans %}Overdue{% endtrans %}</span>{% endif %}
+  {% if r.status == "answered" %}<span class="sp-meeting-badge sp-meeting-badge-unverified" data-testid="request-no-issue">{% trans %}Answered, no issue{% endtrans %}</span>{% endif %}
+{% endif %}
+{% endmacro %}
+
+{# What settled it; "" while it waits. #}
+{% macro request_outcome(view) %}
+{%- set r = view.request %}
+{%- if view.messages_gone %}{% trans %}Its messages were deleted{% endtrans %}
+{%- elif r.status == "linked" %}{% if r.issue %}{% trans %}Issue{% endtrans %} <a href="{{ r.issue.url | prefixed }}" title="{{ r.issue.title }}">{{ r.issue.ref }}</a>{% else %}{% trans %}Linked to an issue{% endtrans %}{% endif %}
+{%- elif r.status == "dismissed" %}{% if r.dismissed_by %}{% trans who=r.dismissed_by.name %}No reply needed, said %(who)s{% endtrans %}{% else %}{% trans %}No reply needed{% endtrans %}{% endif %}{% if r.dismiss_reason %}: {{ r.dismiss_reason }}{% endif %}
+{%- elif r.status == "answered" and not view.waited %}{% if r.answered_at %}{% trans when=r.answered_at | localdt(user.timezone) %}Answered %(when)s{% endtrans %}{% else %}{% trans %}Answered{% endtrans %}{% endif %}{% endif -%}
+{% endmacro %}
+
+{# The buttons; request-actions.js opens the dialog of each. The name of their group tells equal buttons of a list apart. #}
+{% macro request_actions(view) %}
+{% if view.actions %}
+{% set labels = {"issue": _("Create issue…"), "link": _("Link issue…"), "assign": _("Assign…"), "dismiss": _("No reply needed…"), "reopen": _("Reopen")} %}
+<div class="sp-request-actions" role="group" aria-label="{% trans number=view.request.first_number, chat=chat_name(view.request.conversation) %}Actions for the request in %(chat)s, message %(number)s{% endtrans %}">
+  {% for kind in view.actions %}
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-request-do="{{ kind }}" data-testid="request-{{ kind }}">{{ labels[kind] }}</button>
+  {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{# What the script needs of a request, on the element that holds its buttons. #}
+{% macro request_attrs(view) -%}
+data-sp-request="{{ view.request.id }}" data-project="{{ view.project_key }}" data-chat="{{ view.request.conversation.number }}" data-first="{{ view.request.first_number }}" data-version="{{ view.request.lock_version }}" data-status="{{ view.request.status }}"
+{%- endmacro %}
+
+{# The messages the script says, for a page with requests; "failed" and "signedOut" as on the page of a chat. #}
+{% macro request_i18n() -%}
+{{ {
+  "issue": _("Issue %(ref)s created."),
+  "link": _("Linked to %(ref)s."),
+  "assign": _("Assigned to %(name)s."),
+  "unassign": _("Nobody is assigned now."),
+  "dismiss": _("Marked as needing no reply."),
+  "reopen": _("Reopened."),
+  "updated": _("The list was updated."),
+  "needTarget": _("Enter an issue key such as ACME-12."),
+  "needText": _("This field is required."),
+  "signedOut": _("You are signed out. Sign in in another tab, then try again."),
+  "failed": _("That did not work. Try again."),
+  "reworded": _("The chat has changed. This is what it says now: read it, then create the issue."),
+  "loadFailed": _("The page could not be updated. Load it again."),
+  "accepted": _("Suggestion accepted."),
+  "rejected": _("Suggestion rejected."),
+  "asked": _("The model was asked. Its suggestions appear here in a minute or so.")
+} | tojson }}
+{%- endmacro %}

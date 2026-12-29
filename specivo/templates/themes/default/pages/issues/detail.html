@@ -310,11 +310,11 @@
     </div>
     {% endif %}
 
-    {# Meetings: quotes of the meeting passages linked to this issue, loaded after the page
-       (web/partials/meeting_quotes.py). The answer is empty when the reader may open none of those
-       meetings, and the placeholder is then swapped for nothing: no Meetings block at all. #}
+    {# Conversations: quotes of the meetings and chats linked to this issue, loaded after the page
+       (web/partials/conversation_quotes.py). The answer is empty when the reader may open none of those
+       conversations, and the placeholder is then swapped for nothing: no block at all. #}
     {% if not anonymous %}
-    <div hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
+    <div hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/conversation-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="conversation-quotes-slot"></div>
     {% endif %}
 
     {# Activity tabs. Development is there only for a signed-in reader and

@@ -15,8 +15,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import ConversationMember
+from specivo.conversations.models.passage import Passage
 from specivo.conversations.models.request import Request
-from specivo.mcp.register.conversations import specivo_conversation_report, specivo_conversation_requests
+from specivo.mcp.register.conversations import (
+    specivo_conversation_report,
+    specivo_conversation_requests,
+    specivo_read_conversation,
+)
 from specivo.models.issue import Issue
 from specivo.models.lookups import Tracker
 from specivo.models.role import Role
@@ -130,6 +135,11 @@ async def test_the_life_of_a_request(client: AsyncClient, world: World, db_sessi
         db_session, world, "author", specivo_conversation_requests, op="dismiss", **one, lock_version=0
     )
     assert "changed" in stale or "modified" in stale
+    for op, more in (("link", {"other_ref": issue.display_key}), ("reopen", {})):
+        late = await refused_fresh(
+            db_session, world, "author", specivo_conversation_requests, op=op, **one, **more, lock_version=0
+        )
+        assert "changed" in late, op
     linked = await _run(world, "author", "link", **one, other_ref=issue.display_key)
     assert "[linked] " in linked and f'issue {issue.display_key} "gate subject"' in linked
     again = await _run(world, "author", "link", **one, other_ref=issue.display_key)
@@ -166,9 +176,10 @@ async def test_an_issue_with_them_when_asked(
     client: AsyncClient, world: World, db_session: AsyncSession, source: dict
 ) -> None:
     one = {"project_key": KEY, "request_id": await _request_id(db_session), "tracker": str(world.tracker_id)}
-    made = await _run(world, "agent_for_author", "create_issue", **one, subject="Gate", copy_quote=True)
+    made = await _run(world, "agent_for_author", "create_issue", **one, subject="Gate", copy_quote=True, numbers=[1])
     issue = await db_session.scalar(select(Issue).where(Issue.subject == "Gate"))
     assert "were copied into" in made and issue is not None and "7731" in (issue.description or "")
+    assert "Hello" not in (issue.description or "")  # the message nobody named
 
 
 async def test_the_words_are_copied_by_default_from_an_open_chat(
@@ -179,9 +190,30 @@ async def test_the_words_are_copied_by_default_from_an_open_chat(
     chat.access = "project"
     await db_session.commit()
     one = {"project_key": KEY, "request_id": await _request_id(db_session), "tracker": str(world.tracker_id)}
-    made = await _run(world, "author", "create_issue", **one, subject="Gate")
+    unnamed = await refused_fresh(
+        db_session, world, "author", specivo_conversation_requests, op="create_issue", **one, subject="Gate"
+    )
+    assert "several messages (1, 2)" in unnamed
+    made = await _run(world, "author", "create_issue", **one, subject="Gate", numbers=[1, 2])
     issue = await db_session.scalar(select(Issue).where(Issue.subject == "Gate"))
     assert "were copied into" in made and issue is not None and "7731" in (issue.description or "")
+
+
+async def test_no_issue_from_words_that_changed_since_they_were_read(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    one = {"project_key": KEY, "request_id": await _request_id(db_session), "tracker": str(world.tracker_id)}
+    one |= {"subject": "Gate", "copy_quote": True, "numbers": [1]}
+    passage = await db_session.scalar(select(Passage).where(Passage.number == 1, Passage.kind == "chat"))
+    assert passage is not None and passage.lock_version == 1
+    passage.text = "Something else"
+    await db_session.commit()
+    tool = specivo_conversation_requests
+    late = await refused_fresh(db_session, world, "author", tool, op="create_issue", **one, versions=[1])
+    assert "changed since you read it" in late
+    assert "; v2] Something else" in await call(world, "author", specivo_read_conversation, ref=REF)
+    made = await _run(world, "author", "create_issue", **one, versions=[2])
+    assert "were copied into" in made
 
 
 async def test_nobody_outside_the_chat_changes_a_request(

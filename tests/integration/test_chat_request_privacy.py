@@ -71,6 +71,7 @@ async def _tries(client: AsyncClient, db: AsyncSession, world: World, source: di
         "mark": await post("passages/1/request/"),
         "link": await post("passages/1/links/", target="CRP-1"),
         "unlink": await call(client, world, who, "DELETE", await in_chat(db, world, source, "links/1/")),
+        "link_request": await act(client, world, who, request, "link", target="CRP-1"),
         "assign": await act(client, world, who, request, assignee_id=world.user(who).id),
         "dismiss": await act(client, world, who, request, "dismiss"),
         "reopen": await act(client, world, who, request, "reopen"),
@@ -172,7 +173,7 @@ async def _journey(client: AsyncClient, db: AsyncSession, world: World, source: 
     assert dismissed.status_code == 200, dismissed.text
     await sent(client, world, source, client_says("late", 30, thread="3"))
     waiting = next(r for r in await listed(client, world) if r["status"] == "open")
-    assert (await act(client, world, who, waiting, "dismiss")).status_code == 200
+    waiting = (await act(client, world, who, waiting, "dismiss")).json()
     reopened = await act(client, world, who, waiting, "reopen")
     assert reopened.status_code == 200
     made = await act(client, world, who, waiting, "issue", subject="Open the gate", tracker_id=world.tracker_id)

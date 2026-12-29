@@ -1,4 +1,4 @@
-"""The meeting page's selection toolbar, passage markers and outcomes tab; the Meetings block of issues and pages.
+"""The meeting page's selection toolbar, passage markers and outcomes tab; the Conversations block of issues and pages.
 
 The world is :mod:`tests.integration.meeting_outcomes_world` (prefix ``MSP``):
 ``author`` records outcomes (links, issues, decisions, action items),
@@ -7,7 +7,7 @@ The world is :mod:`tests.integration.meeting_outcomes_world` (prefix ``MSP``):
 ``meeting_only`` manages meetings but may neither add issues nor manage
 decisions. Writes go through the REST routes, as the page's script makes them;
 pages are read as a browser reads them (session cookie). "Absent" is checked
-in the whole HTML: the Meetings block of a reader without quotes is no markup
+in the whole HTML: the Conversations block of a reader without quotes is no markup
 at all, not an empty block.
 """
 
@@ -66,11 +66,11 @@ def issue_key(world: World, name: str) -> str:
 
 
 def quotes_url(ref: str) -> str:
-    return f"/partials/issues/{ref}/meeting-quotes/"
+    return f"/partials/issues/{ref}/conversation-quotes/"
 
 
 # ---------------------------------------------------------------------------
-# The Meetings block on an issue and a wiki page
+# The Conversations block on an issue and a wiki page
 # ---------------------------------------------------------------------------
 
 
@@ -83,7 +83,7 @@ async def test_the_meetings_block_of_a_restricted_meeting_is_absent_for_a_non_pa
     assert (await link(client, world, "author", number, 2, ref)).status_code == 201
 
     shown = (await page(client, world, "participant", quotes_url(ref))).text
-    assert 'data-testid="meeting-quotes-block"' in shown
+    assert 'data-testid="conversation-quotes-block"' in shown
     assert PHRASE in shown and SECRET in shown and "Nok Sriwan" in shown
     assert f"/projects/{world.project.key}/meetings/{number}/?play=1#p2" in shown
 
@@ -91,10 +91,10 @@ async def test_the_meetings_block_of_a_restricted_meeting_is_absent_for_a_non_pa
     hidden = await page(client, world, "member", quotes_url(ref))
     assert hidden.text == ""
     issue_page = (await page(client, world, "member", f"/issue/{ref}/")).text
-    for text in (PHRASE, SECRET, "Nok Sriwan", "meeting-quotes-block", "sp-quotes-title"):
+    for text in (PHRASE, SECRET, "Nok Sriwan", "conversation-quotes-block", "sp-quotes-title"):
         assert text not in hidden.text and text not in issue_page, text
     # The page itself only holds the loader, the same for every reader.
-    assert 'data-testid="meeting-quotes-slot"' in issue_page
+    assert 'data-testid="conversation-quotes-slot"' in issue_page
 
 
 async def test_the_meetings_block_on_a_wiki_page_and_for_an_item_nobody_quoted(
@@ -110,9 +110,9 @@ async def test_the_meetings_block_on_a_wiki_page_and_for_an_item_nobody_quoted(
     assert (
         await link(client, world, "author", number, 2, f"wiki:{world.project.key}/{wiki_page.slug}")
     ).status_code == 201
-    url = f"/partials/projects/{world.project.key}/wiki/{wiki_page.slug}/meeting-quotes/"
+    url = f"/partials/projects/{world.project.key}/wiki/{wiki_page.slug}/conversation-quotes/"
     body = (await page(client, world, "member", url)).text
-    assert 'data-testid="meeting-quotes-block"' in body and PHRASE in body
+    assert 'data-testid="conversation-quotes-block"' in body and PHRASE in body
 
     await add_issue(db_session, world, "Untouched")
     assert (await page(client, world, "author", quotes_url(issue_key(world, "Untouched")))).text == ""

@@ -34,6 +34,17 @@ class RequestUpdate(BaseModel):
     assignee_id: int | None = Field(gt=0, le=2_147_483_647)
 
 
+class RequestMark(BaseModel):
+    """``POST .../chat/{n}/passages/{number}/request/``: the message becomes a request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lock_version: int | None = Field(
+        default=None,
+        description="The lock_version of the message as you read it: 409 when it was edited or hidden since",
+    )
+
+
 class RequestDismiss(BaseModel):
     """``POST .../conversation-requests/{id}/dismiss/``: it needs no answer and no issue."""
 
@@ -41,6 +52,14 @@ class RequestDismiss(BaseModel):
 
     lock_version: int
     reason: Reason | None = Field(default=None, description="Shown to everybody who may open the chat")
+
+
+class RequestReopen(BaseModel):
+    """``POST .../conversation-requests/{id}/reopen/``: it waits again."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lock_version: int
 
 
 class RequestIssueRef(BaseModel):
@@ -56,6 +75,10 @@ class RequestConversationOut(BaseModel):
     number: int
     title: str | None
     client: ClientRefOut | None
+
+    @property
+    def project_key(self) -> str:
+        return self.ref.partition(":")[2].rpartition("/")[0]
 
 
 class RequestOut(BaseModel):
@@ -74,6 +97,9 @@ class RequestOut(BaseModel):
     opened_at: datetime = Field(description="When its first message was sent")
     waiting_since: datetime = Field(description="From when the gap counts; later than opened_at once reopened")
     due_at: datetime = Field(description="Open: the answer is due. Answered: the issue is, where the project wants one")
+    waited_hours: float | None = Field(
+        description="Working hours of the project since waiting_since; null once it needs nothing any more"
+    )
     overdue: bool
     answered_number: int | None = Field(description="The answer; null when a reaction was one")
     answered_at: datetime | None

@@ -9,8 +9,7 @@ their links count. So a quote of a hidden meeting or chat is never loaded,
 counted or hinted at. The caller has checked that the reader may see the item.
 
 The words are the stored ones: a placeholder stands where a message was
-redacted or deleted. A chat has no page yet, so its quotes carry a ref and an
-anchor but no URL, and attachments of a message are not mentioned.
+redacted or deleted. Attachments of a message are not mentioned.
 """
 
 from __future__ import annotations

@@ -245,8 +245,8 @@ SURFACES: tuple[Surface, ...] = (
         count="total_count",
         hidden_count=0,
     ),
-    Surface("web.quotes.issue", "web", "/partials/issues/{issue}/meeting-quotes/", shows=("passage", "title")),
-    Surface("web.quotes.wiki", "web", "/partials/projects/{key}/wiki/{wiki}/meeting-quotes/", shows=("decision",)),
+    Surface("web.quotes.issue", "web", "/partials/issues/{issue}/conversation-quotes/", shows=("passage", "title")),
+    Surface("web.quotes.wiki", "web", "/partials/projects/{key}/wiki/{wiki}/conversation-quotes/", shows=("decision",)),
     Surface("web.issue_page", "web", "/issue/{issue}/", shows=("open",)),
     Surface("web.wiki_page", "web", "/projects/{key}/wiki/{wiki}/", shows=("open",)),
     Surface(
@@ -509,7 +509,17 @@ SOURCE_REASON = (
 )
 REPORT_REASON = "counts of chats, not of meetings: swept in test_conversation_reports.py"
 PAGE_REASON = "pages and fragments of chats, not of meetings: every one is swept in test_chat_pages_privacy.py"
+REQUEST_PAGE_REASON = "pages about requests in chats, not in meetings: each is swept in test_request_pages_privacy.py"
 EXEMPT_READS: dict[tuple[str, str], str] = {
+    ("GET", "/my/conversation-requests/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversation-requests/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversation-requests/chats/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversation-requests/{}/assignees/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversation-requests/{}/dialog/{}/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/requests/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/issue-copying/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/reports/client-activity/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/reports/conversation-requests/"): REQUEST_PAGE_REASON,
     ("GET", "/projects/{}/conversations/"): PAGE_REASON,
     ("GET", "/projects/{}/conversations/clients/"): PAGE_REASON,
     ("GET", "/projects/{}/conversations/connect/{}/"): PAGE_REASON,

@@ -1,10 +1,11 @@
 {# The Messages tab: search, the messages in a scrolling region that opens at the last one, and the facts and
    people beside them (on a narrow screen the facts stand below and the people have their own tab). #}
 {% from "pages/conversations/_macros.html" import quote_copies as copies_note %}
+{% from "pages/conversations/_request_macros.html" import request_i18n with context %}
 {% set whole = not ask.thread and not ask.q %}
-<div class="sp-chat" data-sp-chat data-api="{{ base }}/api/v1/projects/{{ project.key }}/conversations/chat/{{ chat_number }}/"
+<div class="sp-chat" data-sp-chat data-number="{{ chat_number }}" data-project-id="{{ project.id }}" data-api="{{ base }}/api/v1/projects/{{ project.key }}/conversations/chat/{{ chat_number }}/"
      data-requests="{{ base }}/api/v1/projects/{{ project.key }}/conversation-requests/"
-     data-messages="{{ chat_url | prefixed }}messages/" data-page="{{ chat_url | prefixed }}"
+     data-issue-copying="{{ chat_url | prefixed }}issue-copying/" data-messages="{{ chat_url | prefixed }}messages/" data-page="{{ chat_url | prefixed }}"
      data-i18n='{{ {
        "copied": _("Link copied."),
        "copyFailed": _("The link could not be copied. Copy it from the message's time."),
@@ -17,6 +18,8 @@
        "newerLoaded": _("Newer messages loaded."),
        "deleted": _("Message deleted."),
        "needTarget": _("Enter an issue key such as ACME-12, or a page as wiki:ACME/page-name."),
+       "reworded": _("The chat has changed. This is what it says now: read it, then create the issue."),
+       "sending": _("The last action is still being sent. Try again in a moment."),
        "needText": _("This field is required."),
        "needWords": _("Select the words to hide in the text."),
        "signedOut": _("You are signed out. Sign in in another tab, then try again."),
@@ -38,6 +41,11 @@
   <p class="sp-review-message" role="status" aria-live="polite" data-sp-chat-status data-testid="chat-message-status"></p>
   <div data-sp-chat-copies tabindex="-1">
     {% if quote_copies and (quote_copies.issues or quote_copies.hidden_count) %}{{ copies_note(quote_copies) }}{% endif %}
+  </div>
+
+  <div data-sp-requests data-i18n='{{ request_i18n() }}'>
+  <div data-sp-chat-suggestions>{% include "pages/conversations/_suggestions.html" %}</div>
+  <p class="sp-review-message sp-chat-request-status" role="status" aria-live="polite" data-sp-request-status data-testid="request-status"></p>
   </div>
 
   {% if rows %}<a class="sp-chat-skip" href="#sp-chat-after">{% trans %}Skip the messages{% endtrans %}</a>{% endif %}
@@ -66,5 +74,6 @@
     </p>
   </div>
   {% endif %}
+  <div data-sp-chat-ask>{% include "pages/conversations/_suggest_ask.html" %}</div>
   {% include "pages/conversations/_actions.html" %}
 </div>

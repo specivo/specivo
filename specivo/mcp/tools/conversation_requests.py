@@ -64,6 +64,8 @@ class RequestArgs:
     description: str | None = None
     target_project_key: str | None = None
     copy_quote: bool | None = None
+    numbers: list[int] | None = None
+    versions: list[int] | None = None
     reason: str | None = None
     lock_version: int | None = None
     suggestion_id: int | None = None
@@ -190,15 +192,15 @@ async def _mark(session: AsyncSession, user: User, args: RequestArgs) -> _Done:
 async def _link(session: AsyncSession, user: User, args: RequestArgs) -> _Done:
     target = _needs(args.other_ref, "other_ref", "link").strip()
     chat = await _managed(session, user, "link", args)
-    request = await _requests.get(session, chat, args.request_id or 0)
+    request_id, version = args.request_id or 0, await _version(session, chat, args)
     done = f"Linked to {one_line(target)[:80]}."
     try:
-        await chat_links.link(session, chat, request.first_number, target, None, user)
+        await chat_links.link_request(session, chat, request_id, version, target, user)
     except AppError as exc:
         if exc.code != _CODE_LINK_EXISTS:
             raise
         done = f"Already linked to {one_line(target)[:80]}; nothing was changed."
-    return chat, request.id, done
+    return chat, request_id, done
 
 
 async def _create_issue(session: AsyncSession, user: User, args: RequestArgs) -> _Done:
@@ -215,6 +217,9 @@ async def _create_issue(session: AsyncSession, user: User, args: RequestArgs) ->
             "description": args.description or None,
             "assigned_to_id": await _user_id(session, user, args.assignee),
             "copy_quote": args.copy_quote,
+            "numbers": args.numbers,
+            "versions": args.versions,
+            "lock_version": args.lock_version,
         },
     )
     chat = await chat_request_issues.find_chat_of(session, key.strip(), request_id, user, writes=True)
@@ -244,7 +249,7 @@ async def _dismiss(session: AsyncSession, user: User, args: RequestArgs) -> _Don
 
 async def _reopen(session: AsyncSession, user: User, args: RequestArgs) -> _Done:
     chat = await _managed(session, user, "reopen", args)
-    changed = await _requests.reopen(session, chat, args.request_id or 0, user)
+    changed = await _requests.reopen(session, chat, args.request_id or 0, await _version(session, chat, args), user)
     await chat_links.settle(session, chat, [changed.first_number], user)
     return chat, changed.id, "Reopened: it waits from now on."
 

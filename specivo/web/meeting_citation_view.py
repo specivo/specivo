@@ -1,15 +1,12 @@
-"""How the meeting pages show what cites a transcript, and how issue and wiki pages show its quotes.
+"""How the meeting pages show what cites a transcript.
 
-Formatting only, no reads (the reads are ``services.meeting_citations`` and
-``services.passage_link_reads``):
+Formatting only, no reads (the reads are ``services.meeting_citations``):
 
 - :func:`provenance_label`: who or what made a passage link, in words
   ("Linked by rule: issue key", "Linked by claude-code on behalf of Alex").
 - :func:`span_dropped`: whether an edit widened a link to whole passages.
 - :func:`selection_actions`: which of the selection toolbar's actions a
   reader is offered (each route checks again).
-- :func:`quote_views`: the quotes of the Meetings block, each folded to
-  :data:`QUOTE_SHORT_CHARS` code points with the rest behind "Show more".
 """
 
 from __future__ import annotations
@@ -18,17 +15,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from specivo.core.i18n import gettext as _
-from specivo.services.passage_link_reads import cut_quote
-from specivo.web.meeting_view import clock
 
 if TYPE_CHECKING:
     from specivo.schemas.meeting import MeetingOut
-    from specivo.schemas.passage_link import LinkProvenanceOut, MeetingQuoteOut, PassageLinkOut, QuotePartOut
-
-#: The words a quote shows before "Show more".
-QUOTE_SHORT_CHARS = 600
-#: The words the Meetings block reads of each quote; past them the quote links to the meeting.
-QUOTE_FULL_CHARS = 6000
+    from specivo.schemas.passage_link import LinkProvenanceOut, PassageLinkOut
 
 #: Confirmation states of a link nobody made on purpose that a person may still confirm or reject.
 PENDING = "unconfirmed"
@@ -127,107 +117,3 @@ def action_assignees(out: MeetingOut) -> list[Assignee]:
         elif participant.external is not None:
             people.append(Assignee(f"e:{participant.external.id}", participant.external.name))
     return people
-
-
-# ---------------------------------------------------------------------------
-# Quotes on an issue or a wiki page
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class QuoteLine:
-    """One passage of a quote as the Meetings block shows it."""
-
-    number: int
-    speaker: str
-    #: The speaker is shown where it changes.
-    show_speaker: bool
-    time: str
-    text: str
-
-
-@dataclass(frozen=True, slots=True)
-class QuoteView:
-    """One quote of the Meetings block: the short form, and the full one when the short form was cut."""
-
-    quote: MeetingQuoteOut
-    meeting_url: str
-    short: list[list[QuoteLine]]
-    full: list[list[QuoteLine]]
-    folded: bool
-    provenance: str
-
-    @property
-    def time(self) -> str:
-        return clock(self.quote.start_ms)
-
-
-def _fold(parts: list[QuotePartOut], limit: int) -> tuple[list[QuotePartOut], bool]:
-    """*parts* cut to *limit* code points of words in reading order, and whether anything was left out."""
-    left = limit
-    out: list[QuotePartOut] = []
-    folded = False
-    for part in parts:
-        if left <= 0:
-            folded = True
-            break
-        passages = []
-        for passage in part.passages:
-            if left <= 0:
-                folded = True
-                break
-            words, cut = cut_quote(passage.text, left)
-            folded = folded or cut
-            left -= len(words)
-            passages.append(passage.model_copy(update={"text": words}))
-        if passages:
-            out.append(part.model_copy(update={"passages": passages}))
-    return out, folded
-
-
-def _lines(parts: list[QuotePartOut]) -> list[list[QuoteLine]]:
-    previous: str | None = None
-    out: list[list[QuoteLine]] = []
-    for part in parts:
-        lines = []
-        for passage in part.passages:
-            speaker = passage.speaker or ""
-            lines.append(
-                QuoteLine(
-                    number=passage.number,
-                    speaker=speaker,
-                    show_speaker=bool(speaker) and speaker != previous,
-                    time=clock(passage.start_ms),
-                    text=passage.text,
-                )
-            )
-            previous = speaker
-        # The next part starts after a gap: its speaker is named again.
-        previous = None
-        out.append(lines)
-    return out
-
-
-def meeting_url_of(quote: MeetingQuoteOut) -> str:
-    """The meeting page of a quote (``meeting:ACME/4#p12`` is ``/projects/ACME/meetings/4/``)."""
-    key, _sep, rest = quote.meeting_ref.removeprefix("meeting:").partition("/")
-    number = rest.split("#", 1)[0]
-    return f"/projects/{key}/meetings/{number}/"
-
-
-def quote_views(quotes: list[MeetingQuoteOut]) -> list[QuoteView]:
-    """The Meetings block's quotes, each folded to :data:`QUOTE_SHORT_CHARS`."""
-    views = []
-    for quote in quotes:
-        short, folded = _fold(quote.parts, QUOTE_SHORT_CHARS)
-        views.append(
-            QuoteView(
-                quote=quote,
-                meeting_url=meeting_url_of(quote),
-                short=_lines(short),
-                full=_lines(quote.parts) if folded else [],
-                folded=folded,
-                provenance=provenance_label(quote.provenance),
-            )
-        )
-    return views

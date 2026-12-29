@@ -6,7 +6,8 @@ you cannot send messages from it.
 
 Open **Chats** in the project's sidebar. It is there when the **Conversations** module is on and your role
 has **View conversations**. The list shows only the chats that you may open, with their client, the last
-message and the number of open requests. You can filter it by title, state and client.
+message and the number of open requests. You can filter it by title, state and client. Beside it are the
+[client requests](client-requests.md#the-list-of-requests) of all chats and [two reports](client-requests.md#reports).
 
 ![The list of chats in a project](../../assets/img/chats-list.webp)
 
@@ -66,7 +67,7 @@ keys move through the menu and <kbd>Esc</kbd> closes it.
 | **Copy link** | Every reader | Copies the address of this message. It opens only for people who may open the chat |
 | **History** | Every reader | Shows what was changed in the message |
 | **Link to an issue or page** | **Manage conversations** | The issue or page shows the message to those who may open the chat |
-| **Create issue** | **Manage conversations** and **Create issues** | Makes an issue of the message. You choose whether its words are copied into it |
+| **Create issue** | **Manage conversations** and **Create issues** | Makes an issue of the message. You choose whether its words are copied into it. Other messages of the same request are not copied |
 | **Mark as a request** | **Manage conversations** | The message waits for an answer, see [Requests in chats](client-requests.md) |
 | **Hide text** | **Manage conversations**, signed in | Replaces the message, or the words you select, with `[redacted]` for everyone |
 | **Delete message** | **Manage conversations** | Deletes the message in Specivo for good |

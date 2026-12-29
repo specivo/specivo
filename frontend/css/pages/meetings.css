@@ -486,7 +486,7 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 .sp-select-warning { padding: var(--sp-space-xs) var(--sp-space-sm); border-left: 3px solid var(--sp-warning); background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 .sp-select-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm); margin: 0 0 var(--sp-space-xs); font-weight: 600; }
 .sp-select-chosen[hidden] { display: none; }
-.sp-select-error { margin: 0; padding: var(--sp-space-sm) var(--sp-space-xl) 0; }
+.sp-select-error { margin: 0; padding: var(--sp-space-sm) var(--sp-space-xl); }
 .sp-select-error[hidden] { display: none; }
 .sp-select-dialog .sp-filter-combo { width: 100%; }
 
@@ -508,7 +508,7 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 .sp-outcome-issue { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: var(--sp-font-size-sm); text-align: right; }
 .sp-outcome-meta-inline { color: var(--sp-text-secondary); }
 
-/* ---- The Meetings block on an issue or a wiki page (pages/meetings/_quotes_block.html) ---- */
+/* ---- The Conversations block on an issue or a wiki page (pages/conversations/_quotes_block.html) ---- */
 .sp-quotes { margin: var(--sp-space-xl) 0; }
 .sp-quotes-title { display: flex; align-items: center; gap: var(--sp-space-sm); margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-md); font-weight: 600; }
 .sp-quotes-list { list-style: none; margin: 0; padding: 0; }
@@ -518,8 +518,8 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   background: var(--sp-bg-surface);
 }
 .sp-quote-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-space-sm); margin-bottom: var(--sp-space-xs); font-size: var(--sp-font-size-sm); }
-.sp-quote-meeting { font-weight: 600; overflow-wrap: anywhere; }
-.sp-quote-date { color: var(--sp-text-secondary); font-variant-numeric: tabular-nums; }
+.sp-quote-source { font-weight: 600; overflow-wrap: anywhere; }
+.sp-quote-date, .sp-quote-kind { color: var(--sp-text-secondary); font-variant-numeric: tabular-nums; }
 .sp-quote-body { margin: 0; }
 .sp-quote-line { margin: 0; padding: 1px 0; line-height: 1.6; overflow-wrap: anywhere; }
 .sp-quote-speaker { display: block; margin-top: var(--sp-space-xs); font-size: var(--sp-font-size-sm); font-weight: 600; }
