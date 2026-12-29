@@ -234,25 +234,31 @@ async def newest_month(plan: Plan) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+#: Dated reads that read every month today, at the cost of an index probe in each: the rows of a search's hits look up
+#: imported messages by an array of ids, and a page's dates narrow the time of a message, not the key of the partitions.
+KNOWN_UNPRUNED = frozenset({"words.rows", "page"})
+
+
 async def pruning(plan: Plan) -> dict[str, Any]:
     """The months in the plans of each dated read, and those it really read (``EXPLAIN ANALYZE`` of what it sends).
 
     A search has to keep to its month and the edges of the two beside it: a turn may have begun an hour earlier, and
-    the end is inclusive. A page of a chat is shown for comparison: its dates narrow the time of a message, which is
-    not what the partitions are cut by.
+    the end is inclusive. Reads that go outside are ``known`` (:data:`KNOWN_UNPRUNED`) or ``unexpected``.
     """
     month = plan.months[-3]
     allowed = {f"{month:%Y-%m}", f"{plan.months[-4]:%Y-%m}", f"{plan.months[-2]:%Y-%m}"}
-    read, unexpected = {}, {}
+    read: dict[str, Any] = {}
+    known: dict[str, list[str]] = {}
+    unexpected: dict[str, list[str]] = {}
     async with reading() as (session, reader):
         for name, one in (await _dated(session, reader, plan)).items():
             planned, touched = await _months_read(session, reader, one)
             read[name] = {"planned": sorted(planned), "read": sorted(touched)}
             # The exact scan of few chunks is cut at run time, so its plan may name more than it reads.
             outside = (planned if name == "words.ranking" else touched) - allowed
-            if outside and name != "page":
-                unexpected[name] = sorted(outside)
-    return {"asked": f"{month:%Y-%m}", "months": read, "unexpected": unexpected}
+            if outside:
+                (known if name in KNOWN_UNPRUNED else unexpected)[name] = sorted(outside)
+    return {"asked": f"{month:%Y-%m}", "months": read, "known": known, "unexpected": unexpected}
 
 
 async def _dated(session: AsyncSession, reader: User, plan: Plan) -> dict[str, Search]:

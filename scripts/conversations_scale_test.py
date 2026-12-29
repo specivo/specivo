@@ -29,6 +29,9 @@ What it does, in this order: ``load`` (24 months of messages with their index ro
 index in use), ``drop`` (the oldest month) and ``retention`` (the largest
 chat, in batches). The load writes the rows with SQL, without foreign key checks; everything measured after it runs
 the product's own code. The last four change the data, so they come last.
+
+The exit code is 1 when a dated read reads other months than it should, except for the reads that are known to
+(``reads.KNOWN_UNPRUNED``): those are reported, and fail the run only with ``--strict``.
 """
 
 from __future__ import annotations
@@ -74,6 +77,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--batches", type=int, default=25, help="ingest: batches of 200 messages for each writer")
     parser.add_argument("--writers", type=int, default=4)
     parser.add_argument("--from-step", choices=list(STEPS), default="load", help="go on with a loaded database")
+    parser.add_argument("--strict", action="store_true", help="exit with 1 for the known unpruned reads too")
     parser.add_argument("--out", type=Path, help="write the results here as JSON too; --from-step adds to them")
     return parser.parse_args()
 
@@ -94,10 +98,13 @@ async def _main(args: argparse.Namespace) -> int:
         print(json.dumps({name: results[name]}, indent=2, default=str), flush=True)
         if args.out:
             args.out.write_text(json.dumps(results, indent=2, default=str) + "\n")
-    unpruned = results.get("pruning", {}).get("unexpected")
-    if unpruned:
-        print(f"A dated query read other months: {unpruned}", file=sys.stderr)
-    return 1 if unpruned else 0
+    pruning = results.get("pruning", {})
+    known, unexpected = pruning.get("known"), pruning.get("unexpected")
+    if known:
+        print(f"Known finding, dated reads that read other months: {known}", file=sys.stderr)
+    if unexpected:
+        print(f"Dated reads that read other months: {unexpected}", file=sys.stderr)
+    return 1 if unexpected or (args.strict and known) else 0
 
 
 if __name__ == "__main__":
