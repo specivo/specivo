@@ -48,6 +48,12 @@ class Browser:
         assert resp.status_code == 303, f"{url}: {resp.status_code} {resp.text[:3000]}"
         return resp.headers["location"]
 
+    async def saved_get(self, who: str, url: str) -> str:
+        """Where a form that only asks for a page leads."""
+        resp = await self.get(who, url)
+        assert resp.status_code == 303, f"{url}: {resp.status_code}"
+        return resp.headers["location"]
+
 
 def value_of(page: str, name: str) -> str:
     """The value of the first field called *name*."""
