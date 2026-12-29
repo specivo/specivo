@@ -81,6 +81,8 @@ export function filterCombobox(config) {
         items: [],
         open: false,
         loading: false,
+        // Whether the endpoint has answered what the field holds now.
+        answered: false,
         hasMore: false,
         // maxItems: more suggestions match than are shown.
         narrowHint: false,
@@ -103,6 +105,7 @@ export function filterCombobox(config) {
             var reposition = function () { if (self.open) self._place(); };
             this.$watch('open', function (isOpen) { if (isOpen) self.$nextTick(reposition); });
             this.$watch('items', function () { self.$nextTick(reposition); });
+            this.$watch('loading', function () { self.$nextTick(reposition); });
             window.addEventListener('scroll', reposition, true);
             window.addEventListener('resize', reposition);
         },
@@ -135,7 +138,17 @@ export function filterCombobox(config) {
         },
 
         expanded() {
-            return this.open ? 'true' : 'false';
+            return this.showing() ? 'true' : 'false';
+        },
+
+        /* "No matches" is an answer to what was typed: not before, nor while it is being looked up. */
+        noMatches() {
+            return this.answered && !this.loading && this.items.length === 0 && this.query.trim() !== '';
+        },
+
+        /* Whether the list is on the screen: open, with something to say. */
+        showing() {
+            return this.open && (this.loading || this.items.length > 0 || this.noMatches());
         },
 
         isActive(idx) {
@@ -290,7 +303,10 @@ export function filterCombobox(config) {
                 if (!append) this.items = this._capped(this._specialRows(q));
                 this.hasMore = false;
             }
-            if (seq === this.requestSeq) this.loading = false;
+            if (seq === this.requestSeq) {
+                this.loading = false;
+                this.answered = true;
+            }
         },
 
         /* The first maxItems rows (all without a cap); narrowHint tells whether more matched. */
@@ -306,6 +322,7 @@ export function filterCombobox(config) {
             if (key === this._lastQuery) return;
             this._lastQuery = key;
             clearTimeout(this.debounceTimer);
+            this.answered = false;
             if (q.length < this.minChars) {
                 // An endpoint that needs a few letters (issues/autocomplete/) is not asked with fewer.
                 this.requestSeq++;
@@ -399,8 +416,12 @@ export function filterCombobox(config) {
             if (hasActive) this.choose(this.items[this.activeIndex]);
         },
 
-        onEscape() {
-            if (this.open) {
+        /* One thing per press: the list, else the dialog the field is in, else the text. */
+        onEscape(event) {
+            if (!this.showing() && this.$root.closest('dialog, [role="dialog"]')) return;
+            event.preventDefault();
+            if (this.showing()) {
+                event.stopPropagation();
                 this.close();
             } else {
                 this.query = '';
