@@ -35,6 +35,12 @@
       {% trans %}Time Entries{% endtrans %}
     </a>
     {% endif %}
+    {% if clients_navigation %}
+    <a class="sidebar-item{% if active_page == 'clients' %} active{% endif %}"{% if active_page == 'clients' %} aria-current="page"{% endif %} href="{{ base }}/clients/" data-testid="sidebar-clients">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21V5a2 2 0 012-2h7a2 2 0 012 2v16"/><path d="M15 9h3a2 2 0 012 2v10M2 21h20M8 7h3M8 11h3M8 15h3"/></svg>
+      {% trans %}Clients{% endtrans %}
+    </a>
+    {% endif %}
   </div>
 
   {% if active_project is defined and active_project %}

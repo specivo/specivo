@@ -116,6 +116,18 @@ async def accounts_to_pick(session: AsyncSession, q: str, offset: int, limit: in
     return list(rows)
 
 
+async def active_account(session: AsyncSession, user_id: int | None) -> User | None:
+    """The service account with this id, while it is active. For administrators."""
+    account = await session.get(User, user_id) if user_id is not None else None
+    return account if account is not None and account.is_service_account and account.status == "active" else None
+
+
+async def project_names(session: AsyncSession, keys: Collection[str]) -> dict[str, str]:
+    """The names of the projects with these keys. For administrators."""
+    rows = await session.execute(select(Project.key, Project.name).where(Project.key.in_(sorted(keys))))
+    return dict(rows.tuples().all())
+
+
 async def sends_to(session: AsyncSession, account: User) -> list[Project]:
     """The projects *account* may send messages to now, by key."""
     projects = list(
@@ -190,8 +202,8 @@ async def mint_key(
     """
     require_browser_session(admin.id, in_request=False)
     source = await _sources.get(session, source_id)
-    account = await session.get(User, source.service_account_id) if source.service_account_id else None
-    if account is None or account.status != "active" or not account.is_service_account:
+    account = await active_account(session, source.service_account_id)
+    if account is None:
         raise ValidationError(_("The source has no active service account. Choose one first."), field="projects")
     added = await named_projects(session, keys)
     return await _give_key(session, source, account, added, admin, request)

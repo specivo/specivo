@@ -156,6 +156,15 @@ async def request_of(session: AsyncSession, tokens: Sequence[str], *, block: boo
         raise ValidationError(_("Check who you picked"), field="people") from None
 
 
+async def tokens_of(session: AsyncSession, request_id: int) -> list[str]:
+    """Whom the request names, as tokens, to make it again; a person deleted since is left out by :func:`picked`."""
+    request = await conversations.erasure.find_request(session, request_id)
+    if request is None:
+        return []
+    subject = request.subject
+    return [f"a:{aid}" for aid in subject["accounts"]] + [f"p:{pid}" for pid in subject["external_participants"]]
+
+
 async def requests(session: AsyncSession, offset: int, limit: int) -> tuple[list[RequestRow], int]:
     """The requests, the newest first, and how many there are."""
     rows, total = await _reads.page(session, offset, limit)

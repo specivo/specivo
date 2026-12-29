@@ -36,7 +36,13 @@ from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticip
 from specivo.models.project import Project
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope
-from specivo.services.permission_service import Permission, check_module_permission, projects_granting
+from specivo.services.permission_service import (
+    Permission,
+    check_module_permission,
+    projects_granting,
+    role_grants,
+    user_memberships,
+)
 from specivo.services.project_readers import granting_project_ids
 from specivo.services.project_service import ProjectService
 
@@ -85,6 +91,33 @@ async def manageable(session: AsyncSession, actor: User, projects: Iterable[Proj
 async def manages_somewhere(session: AsyncSession, user: User) -> bool:
     """Whether the clients pages are open to *user*: an administrator, or ``manage_clients`` in any project."""
     return sees_every_client(user) or bool(await granting_project_ids(session, user, Permission.MANAGE_CLIENTS))
+
+
+async def links_to_clients(session: AsyncSession, user: User) -> bool:
+    """:func:`manages_somewhere` for the sidebar of every page: no query for whom no role grants it.
+
+    A public project whose non-members may manage clients does not put the entry there; its pages open all the same.
+    """
+    if sees_every_client(user):
+        return True
+    held = (await user_memberships(session, user)).values()
+    if not any(role_grants(role.permissions, Permission.MANAGE_CLIENTS) for roles in held for role in roles):
+        return False
+    return await manages_somewhere(session, user)
+
+
+async def names_shown(session: AsyncSession, reader: User, keys: Collection[str]) -> dict[str, str]:
+    """The names of the projects *keys* name, by key, as far as *reader* may see them: to show a refused form again.
+
+    A hidden project is left out like one that does not exist.
+    """
+    wanted = {key.strip().upper() for key in keys}
+    rows = await session.scalars(select(Project).where(Project.key.in_(sorted(wanted)), Project.deleting_at.is_(None)))
+    projects = list(rows)
+    if sees_every_client(reader):
+        return {project.key: project.name for project in projects}
+    seen = await viewable(session, reader, projects)
+    return {project.key: project.name for project in projects if project.id in seen}
 
 
 async def projects_to_pick(
