@@ -150,8 +150,9 @@ Agents can list a project's open action items that no issue tracks with the know
 
 ## Quotes on issues and pages
 
-An issue or a wiki page that passages are linked to shows a **Meetings** block, with the number of
-quotes:
+An issue or a wiki page that passages are linked to shows a **Conversations** block, with the number of
+quotes. Messages linked from [chats](../integrations/chats.md) stand there too, and each quote says whether
+it is from a meeting or a chat. For a quote of a meeting:
 
 - each quote shows its parts in time order, with "…" marking the words left out between them;
 - the speaker and the time of each passage; the time plays the recording from there (or opens the
@@ -159,9 +160,10 @@ quotes:
 - a **Not verified** badge when the transcript is not [verified](meeting-review.md#marking-a-transcript-verified);
 - **Show more** opens a long quote, and **Read the rest in the meeting** follows a quote that was cut.
 
-Readers who may not open the meeting do not see the block at all, not even that it exists.
+Readers see only quotes of meetings and chats they may open. When there are none, the block is not on the
+page at all.
 
-![The Meetings block on an issue](../../assets/img/issue-meeting-quotes.webp)
+![The Conversations block on an issue](../../assets/img/issue-conversations.webp)
 
 ## Meetings in the link graph
 

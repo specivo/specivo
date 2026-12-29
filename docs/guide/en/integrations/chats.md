@@ -6,7 +6,8 @@ you cannot send messages from it.
 
 Open **Chats** in the project's sidebar. It is there when the **Conversations** module is on and your role
 has **View conversations**. The list shows only the chats that you may open, with their client, the last
-message and the number of open requests. You can filter it by title, state and client.
+message and the number of open requests. You can filter it by title, state and client. Beside it are the
+[client requests](client-requests.md#the-list-of-requests) of all chats and [two reports](client-requests.md#reports).
 
 ![The list of chats in a project](../../assets/img/chats-list.webp)
 

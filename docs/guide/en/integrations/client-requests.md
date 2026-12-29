@@ -5,9 +5,43 @@ wrote until staff answer, the messages are linked to an issue, or somebody says 
 It uses the order and the times of the messages only: no AI is needed for it. If you like, an AI can
 [suggest](#suggestions-of-an-ai) what looks like a request, and a person decides.
 
-Requests work in every chat that a [chat source](chat-sources.md) sends. You can mark a
-message as a request on [the page of the chat](chats.md#what-you-can-do-with-a-message). Everything else
-goes through the REST API for now.
+Requests work in every chat that a [chat source](chat-sources.md) sends. You find them under
+**Chats → Client requests** in the project, and on [the page of the chat](chats.md) itself. Everything
+also works through the [REST API](#read-requests).
+
+## The list of requests
+
+![Client requests of a project](../../assets/img/client-requests.webp)
+
+**Client requests** shows the requests of the chats you may open, the one due first at the top. The tabs:
+
+| Tab | What is there |
+|---|---|
+| **Open** | Everything that waits, overdue ones too |
+| **Overdue** | What has waited too long |
+| **Answered without issue** | Answered, but the issue your project wants is missing. Only when [the project asks for one](#settings-of-a-project) |
+| **Resolved** | Answered, linked to an issue, or in no need of a reply |
+
+Each row shows the client, the first words, how long the request has waited in
+[working hours](#working-hours), when the reply is due, and who takes care of it. The words lead to the
+message in the chat. You can filter by client, assignee and chat. When somebody answers in the chat, the
+row goes by itself. You do not have to load the page again.
+
+**Assigned to me** shows the requests assigned to you in all projects.
+
+Each row has these buttons. **Create issue** needs **Create issues**, the others need **Manage
+conversations**. On the page of the chat, the same buttons stand under the first message of each request
+that waits:
+
+| Button | What it does |
+|---|---|
+| **Create issue** | Makes an issue from the request. **Copy the message into the issue** is off for a chat that only its members may open, because more people may read the issue. Then the subject is empty too, and you write your own |
+| **Link issue** | Links the message to an issue there is already. With semantic search on, the nearest issues by meaning are listed first |
+| **Assign** | Says who takes care of it. Only people who may open the chat are listed |
+| **No reply needed** | Takes the request off the list. You can write a reason |
+| **Reopen** | An answered request, or one that needed no reply, waits again from now on. You find these under **Resolved** |
+
+You do not answer the client in Specivo: reply in the chat, and the request is answered.
 
 ## What becomes a request
 
@@ -40,7 +74,11 @@ link.
 
 ## Settings of a project
 
-A person with **Manage project settings** sets them with `PATCH /api/v1/projects/ACME/`:
+A person with **Manage project settings** finds them under **Settings → Client requests**:
+
+![The settings for client requests](../../assets/img/client-request-settings.webp)
+
+The same with `PATCH /api/v1/projects/ACME/`:
 
 | Field | Meaning |
 |---|---|
@@ -95,7 +133,7 @@ Every five minutes Specivo looks for requests that wait too long, and sends a
   agent gets one only if the person it works for may open the chat too. An administrator without a role
   in the project is not told.
 - One notification covers all overdue requests of a chat. It names the chat, never what was written.
-  Click it to open the chat.
+  Click it to open the chat at the first of them.
 - When somebody answers, links or dismisses a request, it leaves the notification. After the last one
   the notification is **Done**.
 - After a reminder that came late, for example because the server was down, the second one comes a full
@@ -192,6 +230,11 @@ An AI can point out what the rule cannot know. Nothing changes until a person ac
 Suggestions come from an AI agent (over MCP or REST), or from the
 [AI provider of the project](../projects/index.md#concept-extraction-ai) if it has one.
 
+The suggestions stand above the messages on the page of the chat, with **Accept** and **Reject**.
+**Suggest requests with AI** below the messages asks the project's provider. Without a provider it says how
+an agent can do it instead.
+An instance without any AI shows none of this.
+
 | Call | Purpose |
 |---|---|
 | `GET …/conversations/chat/7/request-suggestions/` | What waits for a decision. With `status=accepted` or `status=rejected` the latest decided ones. `available` says whether the project has a provider |
@@ -249,6 +292,10 @@ and removing a link go through REST. The reports below are
 Two reports tell how the work with clients goes. You need **View conversations** and **View issues** in
 the project. They count only chats you may open and issues and comments you may see, so your colleagues
 may get other numbers.
+
+You find them beside the list of requests: **Request report** and **Client activity**.
+
+![The report on client requests](../../assets/img/client-request-report.webp)
 
 | Call | Purpose |
 |---|---|
