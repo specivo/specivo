@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import pagination %}
+
+{# Clients: the organisations the reader's projects work for (specivo.web.pages.clients). #}
+
+{% block title %}{% trans %}Clients{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/clients/_crumbs.html" %}
+<div class="sp-conv-lead-row">
+  <div>
+    <h1 class="sp-page-h1">{% trans %}Clients{% endtrans %}</h1>
+    <p class="sp-im-lead">{% trans %}The organisations your projects work for. A chat or a person without an account can belong to a client of its project.{% endtrans %}</p>
+  </div>
+  <a class="sp-btn sp-btn-primary" href="{{ base }}/clients/_new/" data-testid="client-new">{% trans %}New client{% endtrans %}</a>
+</div>
+
+{% if lost_homes and not without_home %}
+<div class="flash flash-warning" role="status" data-testid="clients-without-home">{% trans count=lost_homes %}The home project of {{ count }} client was deleted. Only administrators can change it now.{% pluralize %}The home projects of {{ count }} clients were deleted. Only administrators can change them now.{% endtrans %} <a href="{{ base }}/clients/?without_home=true">{% trans %}Choose new home projects{% endtrans %}</a></div>
+{% endif %}
+
+<form class="sp-form-row sp-conv-filter" method="get" action="{{ base }}/clients/" role="search" data-testid="clients-filter">
+  <div class="sp-form-field sp-conv-filter-text">
+    <label class="filter-label" for="clients-q">{% trans %}Name{% endtrans %}</label>
+    <input class="filter-input" type="search" id="clients-q" name="q" value="{{ q }}" maxlength="200" data-testid="clients-q">
+  </div>
+  <label class="sp-im-check sp-conv-filter-check"><input type="checkbox" class="sp-checkbox-accent-pointer" name="archived" value="true"{% if archived %} checked{% endif %} data-testid="clients-archived"> {% trans %}Archived too{% endtrans %}</label>
+  {% if user.is_admin and (lost_homes or without_home) %}
+  <label class="sp-im-check sp-conv-filter-check"><input type="checkbox" class="sp-checkbox-accent-pointer" name="without_home" value="true"{% if without_home %} checked{% endif %}> {% trans %}Home project deleted{% endtrans %}</label>
+  {% endif %}
+  <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button>
+</form>
+
+{% if clients %}
+<div class="sp-table-scroll">
+  <table class="sp-table sp-im-table" data-testid="clients-table">
+    <thead><tr><th scope="col">{% trans %}Name{% endtrans %}</th><th scope="col">{% trans %}Projects{% endtrans %}</th><th scope="col">{% trans %}Home project{% endtrans %}</th></tr></thead>
+    <tbody>
+      {% for client in clients %}
+      <tr data-testid="client-row" data-client="{{ client.key }}">
+        <td class="sp-im-main"><a href="{{ base }}/clients/{{ client.key }}/">{{ client.name }}</a>{% if client.archived_at %} <span class="sp-im-chip sp-im-chip-quiet">{% trans %}Archived{% endtrans %}</span>{% endif %}</td>
+        <td data-label="{{ _('Projects') }}">{% if client.projects %}{{ client.projects | map(attribute="key") | join(", ") }}{% else %}<span class="sp-text-muted">&ndash;</span>{% endif %}</td>
+        <td data-label="{{ _('Home project') }}">{% if client.home_project %}{{ client.home_project }}{% elif not client.has_home %}<span class="sp-im-chip sp-im-chip-warn">{% trans %}Deleted{% endtrans %}</span>{% else %}<span class="sp-text-muted">&ndash;</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{{ pagination(total, paging, clients_url, query) }}
+{% if not total %}
+<p class="sp-im-empty" data-testid="clients-empty">{% if q or without_home %}{% trans %}No client matches.{% endtrans %}{% else %}{% trans %}No client yet. Add the first one, then choose it for its chats.{% endtrans %}{% endif %}</p>
+{% endif %}
+{% endblock %}

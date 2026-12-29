@@ -1,0 +1,80 @@
+{# Shared pieces of the Conversations pages of the administration. #}
+
+{% macro kind_name(kind) -%}
+{{ {"telegram": "Telegram", "slack": "Slack", "whatsapp": "WhatsApp", "teams": "Microsoft Teams", "generic": _("Other"), "email": _("E-mail")}.get(kind, kind) }}
+{%- endmacro %}
+
+{# What a conversation is: a chat, an e-mail thread or a meeting. #}
+{% macro conversation_name(kind, project_key, number) -%}
+{% if kind == "meeting" %}{% trans key=project_key or "?", number=number %}Meeting %(key)s/%(number)s{% endtrans %}
+{%- elif kind == "email" %}{% trans key=project_key or "?", number=number %}E-mail %(key)s/%(number)s{% endtrans %}
+{%- else %}{% trans key=project_key or "?", number=number %}Chat %(key)s/%(number)s{% endtrans %}{% endif %}
+{%- endmacro %}
+
+{% macro kinds_name(kind) -%}
+{{ {"chat": _("Chats"), "email": _("E-mail"), "meeting": _("Meetings")}.get(kind, kind) }}
+{%- endmacro %}
+
+{% macro source_status(status) -%}
+{% if status == "paused" %}<span class="sp-im-chip sp-im-chip-warn" data-status="paused">{% trans %}Paused{% endtrans %}</span>
+{% else %}<span class="sp-im-chip sp-im-chip-ok" data-status="active">{% trans %}Active{% endtrans %}</span>{% endif %}
+{%- endmacro %}
+
+{% macro erasure_status(status) -%}
+{% if status == "preview" %}<span class="sp-im-chip sp-im-chip-quiet" data-status="preview">{% trans %}Not confirmed{% endtrans %}</span>
+{% elif status == "running" %}<span class="sp-im-chip sp-im-chip-info" data-status="running">{% trans %}Running{% endtrans %}</span>
+{% elif status == "failed" %}<span class="sp-im-chip sp-im-chip-bad" data-status="failed">{% trans %}Failed{% endtrans %}</span>
+{% else %}<span class="sp-im-chip sp-im-chip-ok" data-status="done">{% trans %}Done{% endtrans %}</span>{% endif %}
+{%- endmacro %}
+
+{# The message under a field of `form`; the input names it in aria-describedby as "<id>-error". #}
+{% macro field_error(form, name, id) -%}
+{% if form.errors.get(name) %}<p class="form-error" id="{{ id }}-error" data-testid="{{ id }}-error">{{ form.errors[name] }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro invalid(form, name, id, hint="") -%}
+{% set error = form.errors.get(name) %}{% if error %} aria-invalid="true"{% endif %}{% if error or hint %} aria-describedby="{{ (id ~ '-error ') if error else '' }}{{ hint }}"{% endif %}
+{%- endmacro %}
+
+{# The three settings of a source. #}
+{% macro source_settings(form, id) %}
+<div class="form-group">
+  <label class="sp-im-check">
+    <input type="checkbox" name="require_notice" value="1" class="sp-checkbox-accent-pointer"{% if form.require_notice %} checked{% endif %} aria-describedby="{{ id }}-notice-hint" data-testid="source-require-notice">
+    {% trans %}Take messages only after the recording notice{% endtrans %}
+  </label>
+  <p class="form-hint" id="{{ id }}-notice-hint">{% trans %}A chat stores nothing until its bot has told the people there that it is recorded. Turn this off only when they are told in another way.{% endtrans %}</p>
+</div>
+<div class="form-group">
+  <label class="form-label" for="{{ id }}-delete">{% trans %}When a message is deleted in the chat{% endtrans %}</label>
+  <select class="form-input" id="{{ id }}-delete" name="on_source_delete"{{ invalid(form, "on_source_delete", id ~ "-delete") }} data-testid="source-on-delete">
+    <option value="purge"{% if form.on_source_delete == "purge" %} selected{% endif %}>{% trans %}Delete its text here too{% endtrans %}</option>
+    <option value="hide"{% if form.on_source_delete == "hide" %} selected{% endif %}>{% trans %}Hide it; administrators can still read it{% endtrans %}</option>
+  </select>
+  {{ field_error(form, "on_source_delete", id ~ "-delete") }}
+</div>
+<div class="form-group">
+  <label class="form-label" for="{{ id }}-access">{% trans %}Who may open a new chat{% endtrans %}</label>
+  <select class="form-input" id="{{ id }}-access" name="default_access"{{ invalid(form, "default_access", id ~ "-access", id ~ "-access-hint") }} data-testid="source-access">
+    <option value="members"{% if form.default_access == "members" %} selected{% endif %}>{% trans %}Only its members{% endtrans %}</option>
+    <option value="project"{% if form.default_access == "project" %} selected{% endif %}>{% trans %}Everyone who may see the project's chats{% endtrans %}</option>
+  </select>
+  {{ field_error(form, "default_access", id ~ "-access") }}
+  <p class="form-hint" id="{{ id }}-access-hint">{% trans %}The person who connects a chat can choose otherwise.{% endtrans %}</p>
+</div>
+{% endmacro %}
+
+{# What the service that runs the bot is given; source_id is unknown before there is a source. #}
+{% macro bot_needs(app_address, source_id=none, level=2) %}
+<section class="card sp-card-pad sp-im-card" aria-labelledby="conv-bot-title" data-testid="bot-needs">
+  <h{{ level }} class="sp-card-h3" id="conv-bot-title">{% trans %}What the bot service needs{% endtrans %}</h{{ level }}>
+  <p class="sp-text-muted sp-im-card-lead">{% trans %}Specivo never talks to the chat platform. A service of yours runs the bot and sends its messages here. Give it:{% endtrans %}</p>
+  <dl class="sp-im-facts sp-im-facts-stack">
+    <div><dt>{% trans %}Address of Specivo{% endtrans %}</dt><dd class="sp-im-mono">{{ app_address }}</dd></div>
+    <div><dt>{% trans %}Source id{% endtrans %}</dt><dd{% if source_id %} class="sp-im-mono" data-testid="source-id"{% endif %}>{% if source_id %}{{ source_id }}{% else %}{% trans %}The number on the page of the source{% endtrans %}{% endif %}</dd></div>
+    <div><dt>{% trans %}API key{% endtrans %}</dt><dd>{% trans %}The key of the service account, shown once when it is made{% endtrans %}</dd></div>
+    <div><dt>{% trans %}The bot's own token{% endtrans %}</dt><dd>{% trans %}From the chat platform. Never enter it in Specivo{% endtrans %}</dd></div>
+  </dl>
+  <p class="sp-im-facts-link"><a href="https://specivo.io/docs/specivo/integrations/chat-sources/" target="_blank" rel="noopener noreferrer">{% trans %}Chat sources in the user guide{% endtrans %}</a></p>
+</section>
+{% endmacro %}

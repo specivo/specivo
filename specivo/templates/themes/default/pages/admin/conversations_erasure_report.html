@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{# Administration → Conversations → an erasure that was confirmed: progress and report; again, when it failed. #}
+
+{% block title %}{% trans id=report.id %}Erasure request #%(id)s{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+{% include "pages/admin/_conversations_erasure_report.html" %}
+{% if report.status == "failed" or refusal.problem or refusal.phrase %}
+{% include "pages/admin/_conversations_erasure_confirm.html" %}
+{% endif %}
+{% endblock %}

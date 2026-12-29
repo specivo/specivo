@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "pages/clients/_form.html" import problem, projects_field %}
+
+{% block title %}{% trans name=client.name %}Projects of %(name)s{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set crumb = _("Projects") %}
+{% include "pages/clients/_crumbs.html" %}
+<h1 class="sp-page-h1">{% trans name=client.name %}Projects of %(name)s{% endtrans %}</h1>
+{{ problem(form) }}
+{% if not client.has_home %}<div class="flash flash-warning" role="status">{% trans %}The home project was deleted. Choose another one.{% endtrans %}</div>{% endif %}
+<form class="card sp-card-pad sp-im-card sp-conv-form" method="post" action="{{ base }}/clients/{{ client.key }}/projects/" novalidate data-testid="client-projects-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="lock_version" value="{{ form.lock_version }}">
+  {{ projects_field(form, chosen, base) }}
+  <p class="form-hint sp-conv-before">{% trans %}A project you cannot see stays linked. The chats of a project you take off the list no longer show the client.{% endtrans %}</p>
+  <div class="sp-conv-buttons">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="client-projects-save">{% trans %}Save{% endtrans %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}/clients/{{ client.key }}/">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+</form>
+{% endblock %}

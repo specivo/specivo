@@ -61,7 +61,9 @@ Manager = Annotated[PageRequest, Depends(_manager)]
 
 
 async def _render(page: PageRequest, template: str, context: dict[str, Any], status_code: int = 200) -> Response:
-    return await page.render(f"pages/clients/{template}", {"active_page": "clients", **context}, status_code)
+    return await page.render(
+        f"pages/clients/{template}", {"active_page": "clients", "clients_url": CLIENTS, **context}, status_code
+    )
 
 
 async def _out(page: PageRequest, client: Client) -> ClientOut:

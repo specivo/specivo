@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "pages/admin/_conversations_macros.html" import conversation_name, erasure_status %}
+
+{# Administration → Conversations → an erasure request that waits: whom it means, what it would change, the phrase.
+   It names the person for the administrator who has to recognise them, and shows no message. #}
+
+{% macro account_line(account) -%}
+{{ account.display_name or account.username or account.external_user_id }}{% if account.username %} (@{{ account.username }}){% endif %} <span class="sp-text-muted">{% trans id=account.external_user_id, source=account.source_id %}account %(id)s, source %(source)s{% endtrans %}</span>
+{%- endmacro %}
+{% macro person_line(person) -%}
+{{ person.name }} <span class="sp-text-muted">{% trans project=person.project_key or "?" %}person in %(project)s{% endtrans %}</span>
+{%- endmacro %}
+
+{% block title %}{% trans id=request_id %}Erasure request #%(id)s{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+<header class="sp-im-source-head">
+  <h2 class="sp-im-source-name">{% trans id=request_id %}Erasure request #%(id)s{% endtrans %}</h2>
+  {{ erasure_status("preview") }}
+</header>
+
+{% if not preview %}
+<div class="flash flash-error" role="alert" data-testid="erasure-problem">{{ refusal.problem }}</div>
+<p><a class="sp-btn sp-btn-ghost" href="{{ again_href | prefixed }}">{% trans %}Change whom to erase{% endtrans %}</a></p>
+{% else %}
+<section class="sp-im-block" aria-labelledby="erasure-who-title">
+  <h3 class="sp-card-h3" id="erasure-who-title">{% trans %}The person{% endtrans %}</h3>
+  <ul class="sp-conv-refs" data-testid="erasure-who">
+    {% for account in preview.accounts %}<li>{{ account_line(account) }}</li>{% endfor %}
+    {% for person in preview.external_participants %}<li>{{ person_line(person) }}</li>{% endfor %}
+  </ul>
+  <p class="form-hint">{% if preview.block %}{% trans %}Nothing from these accounts will be stored again.{% endtrans %}{% else %}{% trans %}When the person writes again, they are recorded like anybody new.{% endtrans %}{% endif %}
+    <a href="{{ again_href | prefixed }}" data-testid="erasure-change">{% trans %}Change whom to erase{% endtrans %}</a></p>
+</section>
+
+{% if preview.connected_accounts or preview.connected_participants or preview.kept_speakers %}
+<div class="flash flash-warning" data-testid="erasure-connected">
+  {% if preview.connected_accounts or preview.connected_participants %}
+  <p><strong>{% trans %}These belong to the person as far as Specivo knows, and are not erased:{% endtrans %}</strong></p>
+  <ul class="sp-conv-refs">
+    {% for account in preview.connected_accounts %}<li>{{ account_line(account) }}</li>{% endfor %}
+    {% for person in preview.connected_participants %}<li>{{ person_line(person) }}</li>{% endfor %}
+  </ul>
+  <p>{% trans %}If they are the same person, change whom to erase and add them.{% endtrans %}</p>
+  {% endif %}
+  {% if preview.kept_speakers %}<p>{% trans count=preview.kept_speakers %}{{ count }} speaker stays, because it is matched to a user or to somebody you did not pick.{% pluralize %}{{ count }} speakers stay, because they are matched to a user or to somebody you did not pick.{% endtrans %}</p>{% endif %}
+</div>
+{% endif %}
+
+<section class="sp-im-block" aria-labelledby="erasure-what-title">
+  <h3 class="sp-card-h3" id="erasure-what-title">{% trans %}What would be erased{% endtrans %}</h3>
+  <p class="sp-im-lead" data-testid="erasure-counts">{% trans messages=preview.passage_count, conversations=preview.conversation_count %}Messages and passages of a transcript: %(messages)s, in conversations: %(conversations)s.{% endtrans %}</p>
+  {% if preview.conversations %}
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-im-table" data-testid="erasure-conversations">
+      <thead><tr><th scope="col">{% trans %}Conversation{% endtrans %}</th><th scope="col">{% trans %}Erased{% endtrans %}</th><th scope="col">{% trans %}Look at this first{% endtrans %}</th></tr></thead>
+      <tbody>
+        {% for one in preview.conversations %}
+        <tr data-testid="erasure-conversation">
+          <td class="sp-im-main">{% if one.kind == "meeting" and one.project_key %}<a href="{{ base }}/projects/{{ one.project_key }}/meetings/{{ one.number }}/">{{ conversation_name(one.kind, one.project_key, one.number) }}</a>{% else %}{{ conversation_name(one.kind, one.project_key, one.number) }}{% endif %}</td>
+          <td data-label="{{ _('Erased') }}">{{ one.passages }}</td>
+          <td class="sp-conv-notes">
+            {% if one.legal_hold %}<p class="sp-conv-stop">{% trans %}On legal hold: the erasure is refused until the hold is cleared.{% endtrans %}</p>{% endif %}
+            {% if one.unmapped_speakers %}<p>{% trans count=one.unmapped_speakers %}{{ count }} speaker has no name. If it is this person, match it first: its words stay otherwise.{% pluralize %}{{ count }} speakers have no name. If one is this person, match it first: its words stay otherwise.{% endtrans %}</p>{% endif %}
+            {% if one.given_away %}<p>{% trans count=one.given_away %}{{ count }} passage was given to another speaker. It stays.{% pluralize %}{{ count }} passages were given to another speaker. They stay.{% endtrans %}</p>{% endif %}
+            {% if one.merged_in %}<p>{% trans count=one.merged_in %}{{ count }} passage of somebody else was merged into this person's. It is erased too.{% pluralize %}{{ count }} passages of somebody else were merged into this person's. They are erased too.{% endtrans %}</p>{% endif %}
+            {% if one.replaced_history %}<p>{% trans count=one.replaced_history %}{{ count }} history entry of a replaced transcript loses its text, whoever said it.{% pluralize %}{{ count }} history entries of a replaced transcript lose their text, whoever said it.{% endtrans %}</p>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if preview.conversation_count > preview.conversations | length %}<p class="form-hint">{% trans shown=preview.conversations | length, total=preview.conversation_count %}The first %(shown)s of %(total)s.{% endtrans %}</p>{% endif %}
+  {% endif %}
+  <p class="form-hint">{% trans %}Recordings are not changed. The report lists the meetings that have one.{% endtrans %}</p>
+</section>
+
+{% if expired %}
+<div class="flash flash-warning" role="status" data-testid="erasure-expired">{% trans %}This preview is older than 24 hours. Make a new one to confirm the erasure.{% endtrans %} <a href="{{ again_href | prefixed }}">{% trans %}Make a new one{% endtrans %}</a></div>
+{% else %}
+{% set phrase = preview.confirm_phrase %}
+{% include "pages/admin/_conversations_erasure_confirm.html" %}
+{% endif %}
+{% endif %}
+{% endblock %}

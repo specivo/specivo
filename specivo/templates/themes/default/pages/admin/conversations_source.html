@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "components/pick_list.html" import pick_list %}
+{% from "pages/admin/_inbound_mail_macros.html" import reveal_field %}
+{% from "pages/admin/_conversations_macros.html" import bot_needs, field_error, invalid, kind_name, source_settings, source_status %}
+
+{# Administration → Conversations → one source. An API key appears in the answer to its making only. #}
+
+{% block title %}{{ source.name }} - {% trans %}Conversations{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+<div data-sp-mail-page="{{ base }}/admin/conversations/sources/{{ source.id }}/">
+{% include "pages/admin/_conversations_head.html" %}
+
+<header class="sp-im-source-head">
+  <h2 class="sp-im-source-name">{{ source.name }}</h2>
+  <span class="sp-im-kind">{{ kind_name(source.kind) }}</span>
+  {{ source_status(source.status) }}
+</header>
+
+{% if notice and not minted %}<div class="flash flash-success" role="status" data-testid="source-notice">
+  {%- if notice == "created" %}{% trans %}Source created.{% endtrans %}
+  {%- elif notice == "paused" %}{% trans %}Source paused. It stores nothing new; deletions still count.{% endtrans %}
+  {%- elif notice == "resumed" %}{% trans %}Source active again.{% endtrans %}
+  {%- else %}{% trans %}Source saved.{% endtrans %}{% endif -%}
+</div>{% endif %}
+{% if problem or form.errors %}<div class="flash flash-error" role="alert" data-testid="source-problem">{{ problem or form.errors.form or _("Nothing was saved. Check the marked fields.") }}</div>{% endif %}
+
+{% if minted %}
+<section class="card sp-card-pad sp-im-reveal" aria-labelledby="source-key-title" data-sp-mail-reveal data-testid="source-minted">
+  <h3 class="sp-card-h3" id="source-key-title" tabindex="-1" data-sp-mail-reveal-heading>{% trans login=minted.login %}API key of %(login)s{% endtrans %}</h3>
+  <p class="sp-im-reveal-lead"><strong>{% trans %}Copy it now: this is the only time it is shown.{% endtrans %}</strong> {% trans projects=minted.projects | map(attribute="key") | join(", ") %}Give it to the bot service. It can send messages to %(projects)s and read nothing there.{% endtrans %}</p>
+  <div class="form-group">{{ reveal_field("source-minted-key", _("API key"), minted.raw_key, "source-minted-key") }}</div>
+  <p class="sp-im-copy-status" role="status" aria-live="polite" data-sp-mail-copy-status></p>
+</section>
+{% endif %}
+
+<section class="sp-im-health" aria-label="{{ _('Facts') }}">
+  <dl class="sp-im-facts">
+    <div><dt>{% trans %}Service account{% endtrans %}</dt><dd data-testid="source-service-account">{% if account %}<a href="{{ base }}/admin/users/{{ account.id }}/">{{ account.login }}</a>{% else %}{% trans %}None that is active: nobody can send{% endtrans %}{% endif %}</dd></div>
+    <div><dt>{% trans %}Sends to{% endtrans %}</dt><dd data-testid="source-sends-to">{% if sends_to %}{{ sends_to | map(attribute="key") | join(", ") }}{% else %}{% trans %}No project{% endtrans %}{% endif %}</dd></div>
+    <div><dt>{% trans %}Chats{% endtrans %}</dt><dd data-testid="source-chats">{{ facts.chats }}{% if facts.archived %} {% trans count=facts.archived %}({{ count }} archived){% pluralize %}({{ count }} archived){% endtrans %}{% endif %}</dd></div>
+    <div><dt>{% trans %}Last messages received{% endtrans %}</dt><dd>{% if facts.last_ingest_at %}{{ facts.last_ingest_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd></div>
+  </dl>
+</section>
+
+<div class="sp-im-grid">
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="source-settings-title">
+    <h3 class="sp-card-h3" id="source-settings-title">{% trans %}Settings{% endtrans %}</h3>
+    <form method="post" action="{{ base }}/admin/conversations/sources/{{ source.id }}/" novalidate data-testid="source-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="lock_version" value="{{ form.lock_version }}">
+      <input type="hidden" name="account" value="existing">
+      <div class="form-group">
+        <label class="form-label" for="source-name">{% trans %}Name{% endtrans %}</label>
+        <input class="form-input" type="text" id="source-name" name="name" value="{{ form.name }}" maxlength="100" required{{ invalid(form, "name", "source-name") }} data-testid="source-name">
+        {{ field_error(form, "name", "source-name") }}
+      </div>
+      {{ pick_list("service_account_id", "source-account", base ~ "/admin/conversations/sources/accounts/", {
+           "label": _("Service account"), "list": _("Service accounts"), "placeholder": _("Search service accounts"),
+           "hint": _("The only account that may send for this source. Another one needs its own role and API key.")
+         }, [chosen_account] if chosen_account else [], "source-account", single=true, error=form.errors.get("service_account_id", "")) }}
+      {{ source_settings(form, "source") }}
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="source-save">{% trans %}Save{% endtrans %}</button>
+    </form>
+  </section>
+
+  <div class="sp-im-side">
+    <section class="card sp-card-pad sp-im-card" aria-labelledby="source-status-title">
+      <h3 class="sp-card-h3" id="source-status-title">{% if source.status == "paused" %}{% trans %}Resume{% endtrans %}{% else %}{% trans %}Pause{% endtrans %}{% endif %}</h3>
+      <p class="sp-text-muted sp-im-card-lead">{% if source.status == "paused" %}{% trans %}The bot's messages are refused. After you resume the source, it can send again; what was written meanwhile may be missing.{% endtrans %}{% else %}{% trans %}While a source is paused, its chats store nothing new. Messages deleted in the chat are still deleted here.{% endtrans %}{% endif %}</p>
+      <form method="post" action="{{ base }}/admin/conversations/sources/{{ source.id }}/status/">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="lock_version" value="{{ source.lock_version }}">
+        <input type="hidden" name="status" value="{{ 'active' if source.status == 'paused' else 'paused' }}">
+        <button type="submit" class="sp-btn sp-btn-ghost" data-testid="source-toggle">{% if source.status == "paused" %}{% trans %}Resume source{% endtrans %}{% else %}{% trans %}Pause source{% endtrans %}{% endif %}</button>
+      </form>
+    </section>
+
+    {% if account %}
+    <section class="card sp-card-pad sp-im-card" aria-labelledby="source-newkey-title">
+      <h3 class="sp-card-h3" id="source-newkey-title">{% trans %}New API key{% endtrans %}</h3>
+      <p class="sp-text-muted sp-im-card-lead">{% trans login=account.login %}A key was shown once, when it was made. A new one is limited to every project %(login)s sends to. The older keys keep working until you revoke them on the page of the account.{% endtrans %}</p>
+      <form method="post" action="{{ base }}/admin/conversations/sources/{{ source.id }}/key/" data-testid="source-key-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ pick_list("projects", "source-projects", base ~ "/admin/conversations/sources/projects/", {
+             "label": _("More projects it sends to (optional)"), "list": _("Projects"), "placeholder": _("Search projects"),
+             "hint": _("The account gets the role “Conversation bot” there.")
+           }, chosen_projects, "source-projects", error=key_form.error) }}
+        <button type="submit" class="sp-btn sp-btn-ghost" data-testid="source-new-key">{% trans %}Make API key{% endtrans %}</button>
+      </form>
+    </section>
+    {% endif %}
+    {{ bot_needs(app_address, source.id, 3) }}
+  </div>
+</div>
+</div>
+{% endblock %}

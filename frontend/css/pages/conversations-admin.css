@@ -1,0 +1,65 @@
+/* Administration → Conversations (pages/admin/conversations_*.html) and the clients pages (pages/clients/).
+   Cards, chips, facts and the phone layout of tables are those of the incoming mail pages (sp-im-*). */
+
+.sp-conv-tabs { flex-wrap: wrap; gap: 0 var(--sp-space-md); }
+.sp-conv-title { margin-bottom: var(--sp-space-lg); }
+.sp-conv-section { margin-top: var(--sp-space-2xl); }
+.sp-conv-second { margin-top: var(--sp-space-xl); }
+.sp-conv-caption { padding: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); font-weight: 600; text-align: left; }
+.sp-conv-lead-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0 var(--sp-space-xl); margin-bottom: var(--sp-space-lg); }
+.sp-conv-lead-row .sp-im-lead { margin-bottom: var(--sp-space-md); }
+.sp-conv-title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-space-lg); font-size: var(--sp-font-size-sm); }
+
+/* Forms: one column. */
+.sp-conv-form { max-width: 760px; }
+.sp-im-card .sp-conv-branch > .form-group:last-child { margin-bottom: var(--sp-space-xl); }
+.sp-conv-choices { margin: 0 0 var(--sp-space-lg); padding: 0; border: 0; }
+.sp-conv-choices .sp-meeting-choice { font-size: var(--sp-font-size-sm); }
+.sp-conv-branch { padding-left: var(--sp-space-lg); border-left: 2px solid var(--sp-border); }
+.sp-conv-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); }
+.sp-conv-buttons form { margin: 0; }
+.sp-conv-before { margin: 0 0 var(--sp-space-lg); }
+.sp-conv-text { line-height: 1.55; }
+.sp-conv-add { margin-top: var(--sp-space-lg); }
+.sp-conv-filter { margin-bottom: var(--sp-space-lg); }
+.sp-conv-filter-text { flex: 1 1 14rem; max-width: 24rem; }
+.sp-conv-filter-check { align-items: center; min-height: 2.25rem; }
+.sp-conv-filter-check input { margin-top: 0; }
+
+/* The notice as the chat shows it. */
+.sp-conv-preview {
+  max-width: 70ch; padding: var(--sp-space-md) var(--sp-space-lg); border-left: 3px solid var(--sp-accent-strong);
+  background: var(--sp-bg-page); font-size: var(--sp-font-size-sm); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.sp-conv-versions { margin: 0; padding: 0; list-style: none; }
+.sp-conv-versions li { border-bottom: 1px solid var(--sp-border); }
+.sp-conv-versions summary { padding: var(--sp-space-md) 0; cursor: pointer; font-size: var(--sp-font-size-sm); }
+.sp-conv-versions summary:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-conv-versions .sp-conv-preview { margin-bottom: var(--sp-space-md); }
+
+.sp-conv-refs { margin: var(--sp-space-xs) 0; padding-left: 1.2em; font-size: var(--sp-font-size-sm); line-height: 1.7; overflow-wrap: anywhere; }
+.sp-conv-notes p { margin: 0; font-size: var(--sp-font-size-sm); }
+.sp-conv-notes p + p { margin-top: var(--sp-space-xs); }
+.sp-conv-stop { color: var(--sp-danger-text); font-weight: 600; }
+.sp-conv-notes-text { max-width: 70ch; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--sp-font-size-sm); line-height: 1.55; }
+
+/* A field of several values (components/pick_list.html): the picked rows under the search field. */
+.sp-pick { min-width: 0; }
+.sp-pick-rows { margin: var(--sp-space-sm) 0 0; padding: 0; list-style: none; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); }
+.sp-pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-md); min-height: 2.75rem; padding: var(--sp-space-xs) var(--sp-space-md); font-size: var(--sp-font-size-sm); }
+.sp-pick-row + .sp-pick-row { border-top: 1px solid var(--sp-border); }
+.sp-pick-name { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.sp-pick-note { color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); }
+.sp-pick-option { display: inline-flex; align-items: center; gap: var(--sp-space-xs); min-height: 2rem; cursor: pointer; }
+.sp-pick-remove {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 2rem; height: 2rem;
+  border: 0; border-radius: var(--sp-border-radius); background: transparent; color: var(--sp-text-secondary); cursor: pointer;
+}
+.sp-pick-remove svg { width: 14px; height: 14px; }
+.sp-pick-remove:hover { background: var(--sp-bg-page); color: var(--sp-text-primary); }
+.sp-pick-remove:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+
+/* On a phone the notes of a conversation take the whole width under it. */
+@media (max-width: 768px) {
+  .sp-im-table td.sp-conv-notes { display: block; text-align: left; }
+}

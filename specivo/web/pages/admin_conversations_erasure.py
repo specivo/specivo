@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import HTMLResponse, Response
@@ -141,11 +142,13 @@ async def _preview_page(page: PageRequest, request_id: int, refusal: Refusal, st
         if exc.status_code == 404:
             raise
         refusal.problem = exc.message
+    tokens = await conversation_erasure_people.tokens_of(page.db, request_id)
+    kept = [("people", token) for token in tokens] + ([("block", "true")] if preview and preview.block else [])
     context = {
         "request_id": request_id,
         "preview": preview,
         "expired": preview is not None and preview.expires_at <= datetime.now(UTC),
-        "again": await conversation_erasure_people.tokens_of(page.db, request_id),
+        "again_href": f"{ERASURE}new/?{urlencode(kept)}",
         "refusal": refusal,
         "crumb": f"#{request_id}",
     }
@@ -160,6 +163,7 @@ def _report_context(report: ErasureReportOut) -> dict[str, Any]:
         "poll_seconds": POLL_SECONDS,
         "to_check": [(one, copy) for one in report.conversations for copy in one.copies if copy.outcome == "check"],
         "crumb": f"#{report.id}",
+        "request_id": report.id,
     }
 
 

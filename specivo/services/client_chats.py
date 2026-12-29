@@ -25,6 +25,10 @@ class ClientChat:
     status: str
     last_message_at: datetime | None
 
+    @property
+    def url(self) -> str:
+        return f"/projects/{self.project_key}/conversations/chat/{self.number}/"
+
 
 async def page(
     session: AsyncSession, client: Client, reader: User, offset: int, limit: int
