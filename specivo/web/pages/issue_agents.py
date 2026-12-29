@@ -49,6 +49,7 @@ from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.role import AI_USAGE_VISIBILITY_ALL
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.agent_timeline_service import (
     BLOCKS_PER_PAGE,
@@ -59,6 +60,7 @@ from specivo.services.agent_timeline_service import (
     IssueMember,
     StepRows,
 )
+from specivo.services.audit_search_text import shown_details
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, ai_usage_visibility, check_permission
 from specivo.web.deps import PERMISSION_DENIED, get_templates, require_user
@@ -125,16 +127,20 @@ def _cost_view(cost: BlockCost | None, locale: str) -> dict[str, Any] | None:
     }
 
 
-def _steps(project: Project, steps: StepRows | None, detail_url: str) -> dict[str, Any]:
+def _steps(project: Project, steps: StepRows | None, detail_url: str, user: User) -> dict[str, Any]:
     """The block's newest steps, in the shape ``pages/agent_sessions/_timeline.html`` renders."""
     steps = steps or StepRows([], 0)
+
+    def _details(item: SecurityAuditLog) -> dict[str, Any]:
+        return {k: v for k, v in shown_details(item, user).items() if k not in _HIDDEN_DETAILS}
+
     return {
         "rows": [
             {
                 "created_at": item.created_at,
                 "event_type": item.event_type,
                 "tool": str(item.details.get("tool") or ""),
-                "details": _detail_items({k: v for k, v in item.details.items() if k not in _HIDDEN_DETAILS}),
+                "details": _detail_items(_details(item)),
                 "project_key": project.key if item.project_id == project.id else "",
             }
             for item in steps.rows
@@ -182,6 +188,7 @@ def _activity_nav(state: TabState, block_id: int) -> ActivityNav:
 
 
 def _block_view(
+    user: User,
     project: Project,
     page: AgentPage,
     block: AgentBlock,
@@ -230,7 +237,7 @@ def _block_view(
         and (block.id in page.costs or (sees_all_cost and any(m.shows_own_work for m in block.members))),
         "cost": _cost_view((page.costs or {}).get(block.id), locale),
         "has_connection": bool(block.window_ids),
-        "timeline": _steps(project, page.steps.get(block.id), detail_url),
+        "timeline": _steps(project, page.steps.get(block.id), detail_url, user),
         "activity": paged_activity(
             activity_view(page.activities.get(block.id), locale), activity, _activity_nav(tab, block.id)
         ),
@@ -238,6 +245,7 @@ def _block_view(
 
 
 def _blocks(
+    user: User,
     project: Project,
     page: AgentPage,
     sees_all_cost: bool,
@@ -248,9 +256,18 @@ def _blocks(
     locale = get_locale()
     now = utcnow()
     chosen, state = activity
+    unpaged = ActivityState()
     return [
         _block_view(
-            project, page, block, sees_all_cost, now, locale, tab, state if block.id == chosen else ActivityState()
+            user,
+            project,
+            page,
+            block,
+            sees_all_cost,
+            now,
+            locale,
+            tab,
+            state if block.id == chosen else unpaged,
         )
         for block in page.blocks
     ]
@@ -296,7 +313,7 @@ async def _context(
         "issue": issue,
         "project": project,
         "state": state,
-        "blocks": _blocks(project, page, visibility == AI_USAGE_VISIBILITY_ALL, state, _activity_state(request)),
+        "blocks": _blocks(user, project, page, visibility == AI_USAGE_VISIBILITY_ALL, state, _activity_state(request)),
         "total": page.total,
         "first": state.offset + 1 if page.total else 0,
         "last": min(state.offset + state.limit, page.total),

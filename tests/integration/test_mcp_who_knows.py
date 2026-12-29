@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import app as mcp_app
@@ -19,10 +20,12 @@ from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.register.knowledge import specivo_who_knows
 from specivo.mcp.register.links import specivo_get_links
 from specivo.mcp.toolsets import TOOLSETS
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.journal_service import JournalService
-from tests.factories.user import UserFactory
+from specivo.testing.conftest_base import only_own_audit_rows
+from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant, issue
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -116,3 +119,22 @@ async def test_who_knows_off_and_hidden_refs_answer_errors(use_test_session, db_
     with pytest.raises(ToolError) as other:
         await specivo_who_knows(project_key=home_key, ref=there_key)
     assert "not an issue or wiki page of project" in str(other.value)
+
+
+async def test_the_audit_row_says_for_whom_an_agent_typed_the_query(use_test_session, db_session, world):
+    """Only that person and administrators are shown the query in the agent's steps."""
+    alex, here, _there = await _setup(db_session, world)
+    robot = ServiceAccountFactory.build(login="mwk_robot", status="active", works_for_id=alex.id)
+    db_session.add(robot)
+    await db_session.commit()
+    await grant(db_session, robot, world.home, ["view_issues", "view_wiki"])
+    _key, raw = await ApiKeyService().create_key(db_session, user_id=robot.id, name="mwk-robot")
+    await db_session.commit()
+    mcp_raw_key_var.set(raw)
+    await specivo_who_knows(project_key=world.home.key, query="rate limits")
+    await specivo_who_knows(project_key=world.home.key, ref=here.display_key)
+    rows = select(SecurityAuditLog.details).where(
+        SecurityAuditLog.user_id == robot.id, SecurityAuditLog.details["tool"].astext == "who_knows"
+    )
+    details = (await db_session.scalars(only_own_audit_rows(rows.order_by(SecurityAuditLog.id)))).all()
+    assert [(row["query"], row.get("on_behalf_of")) for row in details] == [("rate limits", alex.id), (None, None)]

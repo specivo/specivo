@@ -74,6 +74,7 @@ from specivo.services.agent_time_service import AgentTimeService, AgentTotals, S
 from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.agent_work_session_backfill import read_model_rebuilding
 from specivo.services.agent_work_summary import BlockActivity, VisibleActivity
+from specivo.services.audit_search_text import shown_details
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
@@ -551,7 +552,7 @@ async def timeline_context(
                 "created_at": step.row.created_at,
                 "event_type": step.row.event_type,
                 "tool": str(step.row.details.get("tool") or ""),
-                "details": _detail_items(step.row.details),
+                "details": _detail_items(shown_details(step.row, user)),
                 "project_key": keys.get(step.row.project_id, "") if step.row.project_id is not None else "",
                 "thread": thread_label(names, step.thread, step.assigned, _base_url(project)),
             }
