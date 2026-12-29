@@ -15,12 +15,14 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import access
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.erasure import ErasureRequest
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import Passage
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.models.meeting import ExternalParticipant, Meeting
+from specivo.models.user import User
 from specivo.services import conversation_erasure
 from specivo.testing.no_ai import AiGuard
 from tests.integration.admin_pages_world import ADMIN, Browser, frame_is_whole, value_of
@@ -315,7 +317,8 @@ async def test_what_changed_since_somebody_looked_is_shown_first(
     assert refused.status_code == 409
     assert "has changed since you looked" in page
     assert "Messages and passages of a transcript: 2, in conversations: 1." in page
-    assert f'name="phrase" value="{phrase}"' in page
+    assert value_of(page, "phrase") == ""  # one click must not erase what was just shown
+    assert "To erase" in page
     assert frame_is_whole(page)
     assert value_of(page, "fingerprint") != seen
     assert WORDS in await _texts(db_session)
@@ -332,6 +335,27 @@ async def test_an_administrator_who_is_none_any_more_is_not_shown_the_page_again
         raise PermissionDeniedError("Admin access required")
 
     monkeypatch.setattr("specivo.conversations.access.recheck_instance_admin", refuse)
+    refused = await _confirm(browser, where)
+    assert refused.status_code == 403
+    assert NAME not in refused.text
+    assert (await db_session.scalars(select(ErasureRequest))).one().status == "preview"
+
+
+@pytest.mark.parametrize("status", ["locked", "deactivated"])
+async def test_an_administrator_stopped_meanwhile_is_not_shown_the_page_again(
+    db_session: AsyncSession, browser: Browser, source: dict, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    """The account passed the gate, and is stopped before the conversations are locked."""
+    where = await _asked(browser, db_session)
+    recheck = access.recheck_instance_admin
+
+    async def stopped(session: AsyncSession, actor: User) -> User:
+        await session.execute(
+            update(User).where(User.id == actor.id).values(status=status).execution_options(synchronize_session=False)
+        )
+        return await recheck(session, actor)
+
+    monkeypatch.setattr(access, "recheck_instance_admin", stopped)
     refused = await _confirm(browser, where)
     assert refused.status_code == 403
     assert NAME not in refused.text
