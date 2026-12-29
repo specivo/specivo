@@ -17,12 +17,17 @@ those of [the REST call](#send-messages). Connecting the chat and the recording 
 ## Set up a source
 
 An administrator does this once per bot service. First turn on the **Conversations** module in each project
-that takes chats. Then open **Admin → Conversations → Sources** and choose **New source**:
+that takes chats. Then open **Admin → Conversations → Sources** and choose **New source**.
+
+![The list of chat sources, with the account, status and number of chats of each bot](../../assets/img/admin-chat-sources.webp)
+
+In the form:
 
 1. Choose the kind and a name.
 2. Let Specivo create a service account for the bot, and pick the projects it sends to. The account gets the
    role **Conversation bot** there, which can send messages and read nothing, and an API key limited to
-   these projects. You can also use a service account you have; it keeps its roles and keys.
+   these projects. You can also use a service account you have; it keeps its roles and keys. It cannot be an
+   administrator, and the page of the source warns when it may do more than send messages.
 3. Say whether chats need [the recording notice](#the-recording-notice), what happens to a message deleted in
    the chat, and who may open a new chat.
 4. Copy the API key. **It is shown once.** The page of the source says what else the bot service needs: the
@@ -54,7 +59,7 @@ curl -X POST https://specivo.example.com/api/v1/conversation-sources/ \
 |---|---|
 | `kind` | `telegram`, `slack`, `whatsapp`, `teams` or `generic` |
 | `name` | Up to 100 characters |
-| `service_account_id` | The only account that may send for this source |
+| `service_account_id` | The only account that may send for this source. An active service account that is not an administrator |
 | `settings.default_access` | Who may open a chat whose connect code does not say: `members` (default) or `project` |
 | `settings.require_notice` | Whether a chat takes messages only after its bot has posted [the recording notice](#the-recording-notice). Default `true` |
 | `settings.on_source_delete` | What happens to a message deleted in the chat: `purge` (default) or `hide`, see [Edits and deletions](#edits-and-deletions) |
@@ -135,6 +140,8 @@ People with **Manage clients** in a project add clients to it on the **Clients**
 to them. There you create a client, change its name and notes, link it to projects, and archive it. A client's
 page lists its projects and the chats held with it. **You see only the projects and chats you may open**, and
 the number counts only those, so two people can see different lists.
+
+![The page of a client with its notes, projects and chats](../../assets/img/client-page.webp)
 
 With the API:
 
@@ -432,8 +439,8 @@ active again, the messages the bot did not keep are missing, unless it can read 
 The account still needs its permission.
 
 !!! warning
-    A pause does not stop a stolen key: whoever has it can still delete messages. Revoke the key, or lock
-    the service account.
+    A pause does not stop a stolen key: whoever has it can still delete messages. Revoke the key, or
+    deactivate the service account. Locking the account is not enough: a lock stops passwords, not API keys.
 
 ### Errors for a whole call
 

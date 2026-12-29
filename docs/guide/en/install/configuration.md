@@ -1758,6 +1758,8 @@ settings change that, each in whole months before the current one, counted in UT
 `CONVERSATION_RETENTION_MEETING_MONTHS`. With `24`, a run on 28 December 2026 deletes everything
 before 1 December 2024. `0` keeps everything. Restart the API and the workers after a change.
 
+![The retention page with the settings, the next run and the legal holds](../../assets/img/admin-chat-retention.webp)
+
 `celery-beat` starts the run every day at 03:20 UTC. For good, with no trash, it deletes:
 
 - the messages or the transcript, with their history, hidden text, attachments' text, reactions,
@@ -1809,7 +1811,8 @@ needs the permission **Manage project**, and the conversation has to be one you 
 hold is on:
 
 - the chat or the meeting cannot be deleted, a transcript cannot be replaced, and nobody can delete a
-  chat message here (409);
+  chat message here (409). Only people with **Manage project** are told that a hold is the reason
+  (`conversation_on_hold`); others are asked to turn to them;
 - a message deleted in the chat app is only hidden, also when the source is set to `purge`:
   administrators can still read it. Edits keep the old text in the history;
 - the recording of a meeting stays, whatever its [own retention](#meeting-recordings) says, and nobody
@@ -1853,6 +1856,8 @@ anybody: every key is refused with `403 api_key_not_allowed`, an administrator's
 3. Type the phrase it shows, such as `ERASE 12`, and confirm. A preview is valid for 24 hours.
 4. Follow the progress on the same page. The work goes on in the background when you leave it. At the end it
    shows the report, which holds numbers and references, and no name or text.
+
+![The preview of an erasure: the person, the conversations and the phrase to type](../../assets/img/admin-chat-erasure.webp)
 
 The rest of this section describes each step as the API gives it. The page shows the same facts in words.
 
@@ -1907,8 +1912,14 @@ also those from a time when the person was not recorded.
 
 ### 2. Confirm
 
-`POST /api/v1/admin/conversations/erasure-requests/{id}/confirm/` with `{"phrase": "ERASE 12"}`, the
-phrase of the preview. A preview is valid for 24 hours.
+`POST /api/v1/admin/conversations/erasure-requests/{id}/confirm/` with
+`{"phrase": "ERASE 12", "fingerprint": "..."}`, both from the preview. A preview is valid for 24 hours.
+
+The fingerprint stands for everything the preview found: the conversations, the passages, and the warnings. If any of
+it is different now, for example because a speaker was mapped to the person, the answer is `409 preview_changed` and
+nothing is erased. `details.preview` is a new preview: read it, then confirm with its fingerprint. The page shows
+the new preview by itself. What the person writes meanwhile in a chat of the preview needs no new one: it is
+erased too.
 
 While any of the conversations is on [legal hold](#legal-hold), the answer is `409 conversation_on_hold` and
 nothing is erased. `details.held` names the conversations in projects you may manage, and `details.total`
@@ -1950,7 +1961,8 @@ No transcript can be imported any more into a meeting named in a report, by anyo
 back. A meeting that has not taken place yet, and never had a transcript or a recording, is the exception. A speech transcript that was waiting to be imported there is deleted.
 
 `failed` keeps the accounts blocked. Find the reason in `error` and in the log of the workers, then
-confirm the same request again. An administrator can also lift the block with the
+confirm the same request again. The page shows who and what is left to erase. Over the API, the
+first try answers `409 preview_changed` with that as a new preview. An administrator can also lift the block with the
 [preferences call](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded).
 
 ### What is erased and what is not
@@ -1981,7 +1993,7 @@ A block is stored as a hash made with `SECRET_KEY`, not as the account's id. If 
 same platform again as a new source, the accounts are recorded again. Without a block, a bot that sends the older history
 of a chat can also bring in messages Specivo never had.
 
-Each confirmation and each end of an erasure is in the [audit log](audit-log.md#conversations).
+Each preview, each confirmation and each end of an erasure is in the [audit log](audit-log.md#conversations).
 
 ## Live updates (WebSockets)
 

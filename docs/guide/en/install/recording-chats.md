@@ -74,7 +74,11 @@ and cannot post it, so no new chat starts recording.
 
 On the same page, open a language, change the text and choose **Preview**: you see it as the people in a chat
 will, with the organisation and the contact filled in. **Publish** makes it the current text at once. To add
-a language, type its code below the list. The API does the same:
+a language, type its code below the list.
+
+![The English recording notice after publishing, with its text and earlier versions](../../assets/img/admin-chat-notice.webp)
+
+The API does the same:
 
 ```bash
 curl -X POST https://specivo.example.com/api/v1/admin/conversations/notice-texts/ \
