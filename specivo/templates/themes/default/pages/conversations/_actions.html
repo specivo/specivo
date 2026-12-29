@@ -7,6 +7,7 @@
 <div class="sp-select-source">
   <p class="form-label" id="{{ id }}-quoted">{% trans %}Message{% endtrans %} <span class="sp-select-parts" data-sp-chat-number></span></p>
   <blockquote class="sp-select-quote" aria-labelledby="{{ id }}-quoted" data-sp-chat-quote data-testid="{{ id }}-quote"></blockquote>
+  <p class="form-hint" hidden data-sp-chat-quote-file data-testid="{{ id }}-from-file">{{ _('From an imported file') }}</p>
 </div>
 {% endmacro %}
 

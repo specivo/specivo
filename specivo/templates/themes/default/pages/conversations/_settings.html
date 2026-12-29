@@ -64,6 +64,19 @@
   {% endif %}
 </form>
 {% endif %}
+{% set brought = out.history_import %}
+{% if brought and brought.state in ("queued", "running", "failed") %}
+<section class="sp-chat-section" aria-labelledby="sp-chat-import-title" data-testid="history-import" data-state="{{ brought.state }}">
+  <h2 class="sp-meeting-panel-title" id="sp-chat-import-title">{% trans %}Import of older history{% endtrans %}</h2>
+  <p class="sp-chat-lead">
+    {%- if brought.state == "queued" %}{% trans %}Waiting to start.{% endtrans %}
+    {%- elif brought.state == "running" %}{% trans %}Running.{% endtrans %}
+    {%- else %}{% trans when=brought.finished_at | localdt(user.timezone) %}Failed on %(when)s.{% endtrans %}{% endif %}
+    {% trans done=brought.position, total=brought.entries %}%(done)s of %(total)s entries of the file are dealt with.{% endtrans %}
+    {%- if brought.error %} {% trans %}Reason:{% endtrans %} <code>{{ brought.error }}</code>{% endif -%}
+  </p>
+</section>
+{% endif %}
 {% if rights.hold %}
 <section class="sp-chat-section" aria-labelledby="sp-chat-hold-title" data-testid="legal-hold">
   <h2 class="sp-meeting-panel-title" id="sp-chat-hold-title">{% trans %}Legal hold{% endtrans %}</h2>

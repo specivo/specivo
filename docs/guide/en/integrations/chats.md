@@ -33,6 +33,7 @@ them.
 | **In reply to** and a name | The message answers another one. Click it to go there |
 | **Thread, 4 messages** | Click it to read only this thread |
 | **Edited** | The message was changed in the chat app. Click it to see what it said before |
+| **From an imported file** | Somebody [imported](chat-sources.md#import-older-history) the message; the chat itself has not confirmed it. The mark goes when the bot sends the message too |
 | **Transcribed from speech** | The text of a voice message |
 | `[deleted]` | The message was deleted, in the chat app or in Specivo |
 | `[redacted]` | Somebody hid these words |
@@ -75,7 +76,8 @@ project, an external person, or nobody of these. Members of the project count as
 client's side. That decides [what is a request and what is an answer](client-requests.md#what-becomes-a-request).
 Until you map somebody, they are marked **Not mapped**. The new name appears at all their messages at once.
 
-**Not recorded** marks an account whose owner asked not to be recorded.
+**Not recorded** marks an account whose owner asked not to be recorded. **Known only from an imported file**
+means that the bot has not sent a message of the account yet.
 
 ### Link your own chat account
 
@@ -104,6 +106,9 @@ somebody an owner or changes who may open the chat. A chat always has an owner, 
 | **Client** | One of the project's [clients](chat-sources.md#clients) |
 | **Recording** | **Paused** or **Archived**: new messages are not kept |
 | **Keep messages for** | After this many days messages are deleted for good. Before you save a shorter time, the page says how many messages it deletes |
+
+While an [import of older history](chat-sources.md#import-older-history) runs, or when the last one failed, the tab
+shows how far it came and why it stopped.
 
 **Legal hold** keeps a chat as evidence: no message expires, a message deleted in the chat app is only hidden,
 and neither the chat nor the project can be deleted. People with **Manage project settings** set and lift it,

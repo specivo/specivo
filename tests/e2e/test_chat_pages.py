@@ -8,7 +8,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
-from specivo.testing.e2e_base import create_project
+from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.chat_bot import ALEX, ChatBot, connected
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
 from tests.e2e.pages.chat_page import ChatList, ChatPage
@@ -143,6 +143,52 @@ def test_the_menu_by_keyboard(admin_page: Page, chat: ChatBot, key: str) -> None
     admin_page.keyboard.press("Escape")
     expect(admin_page.get_by_test_id("delete-dialog")).to_be_hidden()
     expect(page.toggle(127)).to_be_focused()
+
+
+def test_the_issue_field_says_nothing_before_it_was_asked(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str
+) -> None:
+    """No "No matches" before anything was typed; Escape closes the field's list first, then the dialog."""
+    issue = create_issue(api_client, key, "Spring sale banner")
+    page = ChatPage(admin_page)
+    page.open(key)
+    page.open_menu(130)
+    admin_page.get_by_test_id("menu-link").click()
+    dialog = admin_page.get_by_test_id("link-dialog")
+    field, menu = dialog.get_by_test_id("link-target"), dialog.locator(".sp-ac-menu")
+    expect(field).to_be_focused()
+    admin_page.wait_for_timeout(500)  # an answer that must not come
+    expect(menu).to_be_hidden()
+    expect(field).to_have_attribute("aria-expanded", "false")
+    field.press_sequentially("zebra")
+    expect(menu.get_by_text("No matches")).to_be_visible()
+    field.fill("Spring sale")
+    expect(menu.get_by_role("option", name=issue["key"])).to_be_visible()
+    field.press("Escape")
+    expect(menu).to_be_hidden()
+    expect(dialog).to_be_visible()
+    expect(field).to_have_value("Spring sale")
+    field.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(page.toggle(130)).to_be_focused()
+
+
+def test_a_message_from_a_file_says_so_in_a_dialog_too(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str
+) -> None:
+    chat.brings(api_client, key, "The old gate code")
+    page = ChatPage(admin_page)
+    page.open(key)
+    expect(page.messages.first).to_be_visible()
+    for number, marked in ((131, True), (130, False)):
+        page.toggle(number).scroll_into_view_if_needed()
+        page.open_menu(number)
+        admin_page.get_by_test_id("menu-link").click()
+        note = admin_page.get_by_test_id("sp-chat-link-from-file")
+        expect(admin_page.get_by_test_id("link-dialog")).to_be_visible()
+        expect(note).to_be_visible() if marked else expect(note).to_be_hidden()
+        admin_page.keyboard.press("Escape")
+        expect(admin_page.get_by_test_id("link-dialog")).to_be_hidden()
 
 
 def test_hide_words_of_a_message(admin_page: Page, chat: ChatBot, key: str) -> None:

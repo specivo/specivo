@@ -185,6 +185,7 @@ from specivo.conversations.services import (
     chat_people,
     erasure,
     erasure_subject,
+    file_messages,
     history_import,
     history_import_rows,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
@@ -597,6 +598,7 @@ __all__ = [
     "notice_texts",
     "chat_excerpts",
     "chat_facts",
+    "file_messages",
     "chat_graph",
     "chat_people",
     "chat_request_list",

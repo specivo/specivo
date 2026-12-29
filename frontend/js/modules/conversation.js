@@ -324,7 +324,10 @@ function openDialog(kind, item, opener) {
     dialog.spMessage = numberOf(item);
     dialog.querySelectorAll('[data-sp-chat-number]').forEach((el) => { el.textContent = `#${numberOf(item)}`; });
     const quote = dialog.querySelector('[data-sp-chat-quote]');
-    if (quote) quote.textContent = words;
+    if (quote) {
+        quote.textContent = words;
+        dialog.querySelector('[data-sp-chat-quote-file]').hidden = !item.hasAttribute('data-from-file');
+    }
     if (kind === 'redact') dialog.querySelector('textarea').value = words;
     if (kind === 'issue') {
         const copying = dialog.querySelector('[name="copy_quote"]');

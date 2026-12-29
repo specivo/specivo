@@ -4,7 +4,7 @@
    no change here. The menu button moves the page's one menu (_actions.html) under the message, in the flow. #}
 {% set m = r.message %}
 <li id="p{{ m.number }}" class="sp-transcript-passage sp-chat-message sp-transcript-hue-{{ r.hue }}{% if r.turn_start %} sp-transcript-turn{% endif %}"
-    data-message="{{ m.number }}" data-lock="{{ m.lock_version }}" data-url="{{ r.url | prefixed }}"{% if m.speaker_id %} data-speaker-id="{{ m.speaker_id }}"{% endif %}{% if m.deleted %} data-deleted{% endif %}{% if r.hidden %} data-hidden{% endif %} tabindex="-1" data-testid="chat-message">
+    data-message="{{ m.number }}" data-lock="{{ m.lock_version }}" data-url="{{ r.url | prefixed }}"{% if m.speaker_id %} data-speaker-id="{{ m.speaker_id }}"{% endif %}{% if m.deleted %} data-deleted{% endif %}{% if r.hidden %} data-hidden{% endif %}{% if m.imported %} data-from-file{% endif %} tabindex="-1" data-testid="chat-message">
   <div class="sp-transcript-meta">
     <span class="sp-transcript-speaker{% if not r.turn_start %} sp-visually-hidden{% endif %}" data-sp-speaker-name data-testid="message-speaker">{{ r.name }}</span>
     <a class="sp-transcript-time" href="{{ r.url | prefixed }}" aria-label="{% trans number=m.number, time=r.time %}Message %(number)s, %(time)s{% endtrans %}" data-testid="message-time"><time datetime="{{ r.iso }}">{{ r.time }}</time></a>
@@ -18,7 +18,7 @@
   <div class="sp-chat-body">
     {% if r.reply %}
     {% if r.reply.number %}
-    <a class="sp-chat-reply" href="{{ r.reply.url | prefixed }}" data-sp-chat-reply-to="{{ r.reply.number }}"{% if r.reply.speaker_id %} data-sp-reply-speaker="{{ r.reply.speaker_id }}"{% endif %} data-testid="message-reply"><span class="sp-chat-reply-who">{% trans name=r.reply.name %}In reply to %(name)s{% endtrans %}</span> <span>{{ r.reply.text }}</span></a>
+    <a class="sp-chat-reply" href="{{ r.reply.url | prefixed }}" data-sp-chat-reply-to="{{ r.reply.number }}"{% if r.reply.speaker_id %} data-sp-reply-speaker="{{ r.reply.speaker_id }}"{% endif %} data-testid="message-reply"><span class="sp-chat-reply-who">{% trans name=r.reply.name %}In reply to %(name)s{% endtrans %}</span> <span>{{ r.reply.text }}</span>{% if r.reply.imported %} <span class="sp-chat-reply-file" data-testid="reply-from-file">{{ _('From an imported file') }}</span>{% endif %}</a>
     {% else %}
     <p class="sp-chat-reply" data-testid="message-reply">{% trans %}In reply to a message that is not recorded{% endtrans %}</p>
     {% endif %}
@@ -40,7 +40,7 @@
     <div class="sp-chat-foot">
       {% for mark in r.marks %}
       {% if mark.url %}<a class="sp-chat-mark" href="{{ mark.url | prefixed }}" data-testid="message-mark" data-mark="{{ mark.code }}">{{ mark.label }}<span class="sp-visually-hidden">, {% trans %}show the earlier text{% endtrans %}</span></a>
-      {% else %}<span class="sp-chat-mark" data-testid="message-mark" data-mark="{{ mark.code }}">{{ mark.label }}</span>{% endif %}
+      {% else %}<span class="sp-chat-mark"{% if mark.note %} title="{{ mark.note }}"{% endif %} data-testid="message-mark" data-mark="{{ mark.code }}">{{ mark.label }}</span>{% endif %}
       {% endfor %}
       {% if r.thread_size > 1 and not ask.thread %}
       <a class="sp-chat-chip" href="{{ thread_url(r.thread_id) | prefixed }}" data-testid="message-thread">{% trans count=r.thread_size %}Thread, {{ count }} message{% pluralize %}Thread, {{ count }} messages{% endtrans %}</a>

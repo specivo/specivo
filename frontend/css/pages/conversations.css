@@ -46,6 +46,7 @@
 a.sp-chat-reply:hover { border-left-color: var(--sp-accent-strong); text-decoration: underline; }
 a.sp-chat-reply:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
 .sp-chat-reply-who { font-weight: 600; color: var(--sp-text-link); }
+.sp-chat-reply-file { display: block; font-size: var(--sp-font-size-xs); }
 
 .sp-chat-files { list-style: none; max-width: 70ch; margin: var(--sp-space-xs) 0; padding: 0; }
 .sp-chat-file {

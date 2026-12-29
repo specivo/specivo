@@ -12,7 +12,9 @@ import httpx
 
 from tests.e2e.e2e_helpers import db_value
 
-CHAT_ID = "-1002003004"
+#: The id an export file gives the chat, and the one bots see.
+FILE_ID = 2003004005
+CHAT_ID = f"-100{FILE_ID}"
 DANA = {"external_user_id": "501", "display_name": "Dana Wong", "username": "dana"}
 ALEX = {"external_user_id": "700", "display_name": "Alex Rivera"}
 
@@ -114,6 +116,18 @@ class ChatBot:
             "text": text,
             **fields,
         }
+
+    def brings(self, api: httpx.Client, key: str, *texts: str, minute: int = 140) -> None:
+        """Somebody imports an export file with messages of Dana that the bot never sent."""
+        at = int((self.start + timedelta(minutes=minute)).timestamp())
+        dana = {"from": DANA["display_name"], "from_id": f"user{DANA['external_user_id']}"}
+        messages = [
+            {"id": 9000 + n, "type": "message", "date_unixtime": str(at + n), "text": text, **dana}
+            for n, text in enumerate(texts)
+        ]
+        file = {"name": "Harbour", "type": "private_supergroup", "id": FILE_ID, "messages": messages}
+        done = _ok(api.post(f"/api/v1/projects/{key}/conversations/chat/1/history/", json=file))
+        assert (done["state"], done["counts"]) == ("done", {"stored": len(texts)}), done
 
     def _url(self, chat_id: str) -> str:
         return f"/api/v1/conversation-sources/{self.source['id']}/chats/{chat_id}/"

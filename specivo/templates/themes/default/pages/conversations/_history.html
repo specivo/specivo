@@ -23,6 +23,7 @@
       <span>{{ actions.get(rev.action, rev.action) }}
         {%- if rev.passage_number %} <a href="{{ message_url(rev.passage_number) | prefixed }}" aria-label="{% trans number=rev.passage_number %}Message %(number)s{% endtrans %}">#{{ rev.passage_number }}</a>{% endif %}
         {%- if rev.redacted %} <span class="sp-meeting-person-tag" data-testid="history-hidden">{% trans %}Text hidden{% endtrans %}</span>{% endif %}
+        {%- if rev.passage_number in from_file %} <span class="sp-meeting-person-tag" data-testid="history-from-file">{{ _('From an imported file') }}</span>{% endif %}
       </span>
       <time class="sp-meeting-history-when" datetime="{{ rev.created_at.isoformat() }}">{{ rev.created_at | localdt(user.timezone) }}</time>
     </div>

@@ -179,7 +179,9 @@ async def _history(page: OpenChat, message: int | None, paging: Paging) -> dict[
         replace(row, extra_text=hidden.get(revision.id, row.extra_text))
         for row, revision in zip(history_rows(revisions, _("Someone")), revisions, strict=True)
     ]
-    return {"revisions": rows, "revisions_total": total, "history_message": message}
+    numbers = {row.passage_number for row in rows if row.passage_number is not None}
+    from_file = await conversations.file_messages.numbers_of(page.db, page.chat, numbers)
+    return {"revisions": rows, "revisions_total": total, "history_message": message, "from_file": from_file}
 
 
 async def _settings(

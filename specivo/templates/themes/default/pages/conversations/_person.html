@@ -19,6 +19,7 @@
     {% if p.name != p.label or p.username %}<span>{% trans %}In the chat:{% endtrans %} {{ p.label }}{% if p.username %} (@{{ p.username }}){% endif %}</span>{% endif %}
     {% if p.last_passage_number %}<a href="{{ message_url(p.last_passage_number) | prefixed }}">{% trans count=p.passage_count %}{{ count }} message{% pluralize %}{{ count }} messages{% endtrans %}<span class="sp-visually-hidden">, {% trans name=p.name %}the last one of %(name)s{% endtrans %}</span></a>
     {% else %}<span>{% trans %}No messages{% endtrans %}</span>{% endif %}
+    {% if p.imported %}<span data-testid="person-from-file">{% trans %}Known only from an imported file{% endtrans %}</span>{% endif %}
     {% if p.left_at %}<span>{% trans when=p.left_at | localdt(user.timezone, 'yMMMd') %}Left on %(when)s{% endtrans %}</span>{% endif %}
     {% if p.do_not_record %}<span>{% trans %}What this account sends is not kept, as its owner asked{% endtrans %}</span>{% endif %}
     <span data-testid="person-how">
