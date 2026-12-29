@@ -58,18 +58,33 @@ function replaceAsk(fresh) {
     replaceContent(here, fresh);
 }
 
+/** Messages asked about in one request; the server takes no more. */
+const AT_ONCE = 200;
+
+/** What the server shows of the requests that begin with one of messages *numbers*, and the suggestions. */
+async function read(numbers) {
+    const page = await readPage(`${state.box.getAttribute('data-page')}requests/?numbers=${numbers.join(',')}`, leavePage);
+    return page && page.querySelector('[data-sp-markers]') ? { page, numbers } : null;
+}
+
 const refresh = oneAtATime(async (detail) => {
-    const page = await readPage(`${state.box.getAttribute('data-page')}requests/`, leavePage);
-    const markers = page && page.querySelector('[data-sp-markers]');
-    if (!markers) {
-        sayRead(false, detail);
-        return;
+    const shown = Array.from(state.box.querySelectorAll('.sp-chat-message'), (one) => one.getAttribute('data-message'));
+    const parts = [];
+    for (let at = 0; at === 0 || at < shown.length; at += AT_ONCE) {
+        const part = await read(shown.slice(at, at + AT_ONCE));
+        if (!part) {
+            sayRead(false, detail);
+            return;
+        }
+        parts.push(part);
     }
+    const { page } = parts[0];
     const was = focused() || (detail.id && focusOf(detail.id));
-    state.box.querySelectorAll('.sp-chat-message').forEach((message) => {
-        const slot = message.querySelector('[data-sp-request-slot]');
-        if (slot) replaceContent(slot, markers.querySelector(`[data-for="${message.getAttribute('data-message')}"]`));
-    });
+    // A message that came in meanwhile was not asked about, and brought its mark along.
+    parts.forEach((part) => part.numbers.forEach((number) => {
+        const slot = state.box.querySelector(`#p${number} [data-sp-request-slot]`);
+        if (slot) replaceContent(slot, part.page.querySelector(`[data-sp-markers] [data-for="${number}"]`));
+    }));
     replaceContent(state.box.querySelector('[data-sp-chat-suggestions]'), page.querySelector('[data-sp-chat-suggestions]'));
     replaceAsk(page.querySelector('[data-sp-chat-ask]'));
     restore(was);

@@ -176,13 +176,15 @@ async def dismiss_locked(
     await audit(session, chat, actor, EVENT_REQUEST_DISMISSED, request)
 
 
-async def reopen(session: AsyncSession, conversation: Conversation, request_id: int, actor: User) -> Request:
+async def reopen(
+    session: AsyncSession, conversation: Conversation, request_id: int, lock_version: int, actor: User
+) -> Request:
     # Told again below: their account before the conversation, as in :func:`assign`.
     assignee_id = await session.scalar(select(Request.assignee_id).where(Request.id == request_id))
     if assignee_id is not None:
         await ports.people().lock_users(session, {assignee_id})
     chat = await begin(session, conversation, actor)
-    request = await get(session, chat, request_id)
+    request = await get(session, chat, request_id, lock_version)
     if request.status not in (ANSWERED, DISMISSED):
         raise _wrong_state(request)
     if not await request_tracking.messages_of(session, chat, request):
@@ -203,23 +205,45 @@ async def reopen(session: AsyncSession, conversation: Conversation, request_id: 
 # ---------------------------------------------------------------------------
 
 
+async def to_link(session: AsyncSession, chat: Conversation, request_id: int, lock_version: int) -> Request:
+    """The request an issue is about to be linked to, under the chat's lock; 409 when it changed or was dismissed.
+
+    A dismissed one would stay dismissed, link or not.
+    """
+    request = await get(session, chat, request_id, lock_version)
+    if request.status == DISMISSED:
+        raise _wrong_state(request)
+    return request
+
+
 async def begin_issue(
-    session: AsyncSession, conversation: Conversation, request_id: int, actor: User
+    session: AsyncSession,
+    conversation: Conversation,
+    request_id: int,
+    actor: User,
+    lock_version: int | None = None,
 ) -> tuple[Conversation, Request, list[int]]:
     """Before an issue is made from a request: the chat locked, the request, and the numbers of its messages.
 
-    Who may open the chat may do this (404 for anybody else); 409 when the request has an issue, was
-    dismissed, or has no message left.
+    Who may open the chat may do this (404 for anybody else); 409 when the request is not at *lock_version*, has
+    an issue, was dismissed, or has no message left.
     """
     await access.guard(session, actor, access.VIEW, conversation.project_id, conversation=conversation)
     chat = await access.recheck_under_lock(session, actor, access.VIEW, conversation)
-    request = await get(session, chat, request_id)
+    request = await get(session, chat, request_id, lock_version)
     if request.status not in (OPEN, ANSWERED):
         raise _wrong_state(request)
     messages = await request_tracking.messages_of(session, chat, request)
     if not messages:
         raise ConflictError(_("The messages of this request were deleted"))
     return chat, request, [m.number for m in messages]
+
+
+async def check_messages(session: AsyncSession, chat: Conversation, request: Request, numbers: Collection[int]) -> None:
+    """409 unless messages *numbers* are all in *request*: written in its time and thread, by staff too, and there."""
+    clients, staff = await request_tracking.said(session, chat, Passage.number.in_(numbers))
+    if {m.number for m in (*clients, *staff) if request_bursts.covers(request, m)} != set(numbers):
+        raise ConflictError(_("Some of these messages are not in the request any more; reload it and try again"))
 
 
 async def finish_issue(session: AsyncSession, chat: Conversation, request: Request, issue_id: int, actor: User) -> None:

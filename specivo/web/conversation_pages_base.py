@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Annotated, Any
 from fastapi import Query
 from pydantic import AfterValidator
 
+from specivo.core.constants import MAX_DB_INT
+from specivo.core.exceptions import ValidationError
 from specivo.services import acting_principal
 from specivo.services.permission_service import Permission, check_permission
 from specivo.web.deps import get_templates
@@ -36,6 +38,16 @@ def _words(text: str) -> str:
 
 #: The words of a search field in the address.
 SearchWords = Annotated[str, Query(max_length=200), AfterValidator(_words)]
+
+
+def message_numbers(raw: str, most: int) -> tuple[int, ...]:
+    """The message numbers of ``numbers=3,17``; 422 for anything else."""
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    if len(parts) > most or not all(
+        part.isascii() and part.isdigit() and 0 < int(part) <= MAX_DB_INT for part in parts
+    ):
+        raise ValidationError(f"numbers: at most {most} message numbers, separated by commas")
+    return tuple(int(part) for part in parts)
 
 
 @dataclass(frozen=True, slots=True)

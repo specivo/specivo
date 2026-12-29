@@ -218,8 +218,9 @@ async def specivo_conversation_people(
         "description": "create_issue.",
         "target_project_key": "create_issue: another project.",
         "copy_quote": "create_issue: copy the client's words into it.",
+        "numbers": "create_issue: the messages to copy, once you read them.",
         "reason": "dismiss.",
-        "lock_version": "assign, dismiss: refuse if changed since.",
+        "lock_version": "All changes but mark: refuse if changed since.",
         "suggestion_id": "accept_, reject_suggestion.",
         "items": "suggest: {kind: request|no_reply_needed, passage_numbers, quote}.",
     },
@@ -287,10 +288,24 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
             )
         ),
     ] = None,
+    numbers: Annotated[
+        list[int] | None,
+        Field(
+            description=(
+                "For create_issue: the numbers of the request's messages the issue is made from. Needed to copy "
+                "words of a request that has several messages: name the ones you read."
+            )
+        ),
+    ] = None,
     reason: Annotated[str | None, Field(description="For dismiss: why; readers of the chat see it.")] = None,
     lock_version: Annotated[
         int | None,
-        Field(description="For assign and dismiss: the lock_version you read; refused when it changed since."),
+        Field(
+            description=(
+                "For link, create_issue, assign, dismiss and reopen: the lock_version you read; refused when the "
+                "request changed since, as when the client wrote again."
+            )
+        ),
     ] = None,
     suggestion_id: Annotated[
         int | None,
@@ -319,13 +334,13 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
     list: those you may see, due first at the top: its #, the chat and message
     numbers (read them with specivo_read_conversation), status, due time,
     assignee and issue. mark: make message number of chat ref a request. link:
-    link its first message to an issue (other_ref); an open or answered request
-    is then linked, a dismissed one stays dismissed. create_issue: make an
-    issue from it; needs add_issues in the issue's project, subject and
-    tracker. assign: say who takes care of it; they must be able to open the
-    chat. dismiss: it needs no reply. reopen: it waits again from now on. All
-    changes but create_issue need manage_conversations. A request in a chat
-    you may not open is "not found".
+    link its first message to an issue (other_ref); it is then linked. Reopen
+    a dismissed one first. create_issue: make an issue from it; needs
+    add_issues in the issue's project, subject and tracker, and numbers when
+    it copies words of several messages. assign: say who takes care of it;
+    they must be able to open the chat. dismiss: it needs no reply. reopen: it
+    waits again from now on. All changes but create_issue need
+    manage_conversations. A request in a chat you may not open is "not found".
 
     suggestions: what an agent or the project's model suggested about chat ref
     and nobody decided yet. suggest: propose items for a person to decide;
@@ -349,6 +364,7 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
         description=description,
         target_project_key=target_project_key,
         copy_quote=copy_quote,
+        numbers=numbers,
         reason=reason,
         lock_version=lock_version,
         suggestion_id=suggestion_id,

@@ -60,15 +60,22 @@ function describe(field, id, add) {
     else field.removeAttribute('aria-describedby');
 }
 
-/** Say *message* in the dialog ('' clears it), at *field* when it is about one. */
+/** Say *message* in the dialog ('' clears it): under *field* when it is about one, else above the buttons. */
 export function showError(dialog, message, field = null) {
-    const out = dialog.querySelector('[data-sp-chat-error]');
+    const lines = Array.from(dialog.querySelectorAll('[data-sp-chat-error], [data-sp-field-error]'));
     dialog.querySelectorAll('[aria-invalid="true"]').forEach((el) => {
         el.removeAttribute('aria-invalid');
-        describe(el, out.id, false);
+        lines.forEach((line) => describe(el, line.id, false));
     });
-    out.textContent = message || '';
-    out.hidden = !message;
+    lines.forEach((line) => {
+        line.textContent = '';
+        line.hidden = true;
+    });
+    if (!message) return;
+    const group = field && field.closest('.form-group');
+    const out = (group && group.querySelector('[data-sp-field-error]')) || dialog.querySelector('[data-sp-chat-error]');
+    out.textContent = message;
+    out.hidden = false;
     if (!field) return;
     field.setAttribute('aria-invalid', 'true');
     describe(field, out.id, true);
@@ -121,8 +128,23 @@ export function offerSubject(dialog, subject) {
 }
 
 export function initSubject(dialog) {
-    const copying = dialog.querySelector('[name="copy_quote"]');
-    if (copying) copying.addEventListener('change', () => followCopying(dialog));
+    dialog.addEventListener('change', (event) => {
+        if (event.target.name === 'copy_quote') followCopying(dialog);
+    });
+}
+
+/** What the "Create issue" *form* asks for; {error, field} when something is missing (*texts* says it). */
+export function issueBody(form, texts) {
+    const subject = form.elements.namedItem('subject');
+    if (!subject.value.trim()) return { error: texts.needText, field: subject };
+    const body = {
+        subject: subject.value.trim(),
+        tracker_id: Number(form.elements.namedItem('tracker_id').value),
+        copy_quote: form.elements.namedItem('copy_quote').checked,
+    };
+    const assignee = form.elements.namedItem('assigned_to_id').value;
+    if (assignee) body.assigned_to_id = Number(assignee);
+    return { body };
 }
 
 /** Let the keyboard scroll the quote of the open *dialog* when it is longer than its box. */

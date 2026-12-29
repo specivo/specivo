@@ -17,6 +17,7 @@ from tests.integration.ingest_world import sent
 from tests.integration.meeting_world import World, add_issue, call, forget_audit_throttle
 from tests.integration.request_world import (
     act,
+    as_now,
     build_request_world,
     configure,
     link_to,
@@ -185,7 +186,7 @@ async def test_a_reopened_request_is_told_of_again(
     assert (await act(client, world, "author", request, "dismiss")).status_code == 200
     await _assign(client, world, request, "member")
     assert await _rows(db_session, world) == {}
-    assert (await act(client, world, "author", request, "reopen")).status_code == 200
+    assert (await act(client, world, "author", await as_now(client, world, request), "reopen")).status_code == 200
     assert await _rows(db_session, world) == {"member": ("request_assigned", 1, False)}
 
 
@@ -195,7 +196,7 @@ async def test_reopening_keeps_a_notice_that_still_holds(
     await configure(client, world, request_requires_issue=True)
     request = await _assign(client, world, await _ask(client, world, source), "member")
     await sent(client, world, source, staff_says("s1", 0, thread="m1") | at(DUE))
-    assert (await act(client, world, "author", request, "reopen")).status_code == 200
+    assert (await act(client, world, "author", await as_now(client, world, request), "reopen")).status_code == 200
     assert await _rows(db_session, world) == {"member": ("request_assigned", 2, False)}
     assert await _title(client, world) == ONE
 

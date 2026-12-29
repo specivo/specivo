@@ -14,7 +14,9 @@
 
    Saying who a person is (_person.html, htmx) relabels their messages: the answer's sp:chat-speaker event. */
 
-import { errorText, fillIn, initAssignee, initSubject, offerSubject, reachQuote, send, setAssignee, showError } from '../lib/chat-forms';
+import {
+    errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, reachQuote, readPage, send, setAssignee, showError,
+} from '../lib/chat-forms';
 import { announce, writeClipboard } from '../lib/clipboard';
 import { codeLength, codePointsBefore, subjectFrom } from './transcript-select-rules';
 
@@ -265,6 +267,14 @@ async function showCopies(copies) {
 // Actions and their dialogs
 // ---------------------------------------------------------------------------
 
+/** Put into *dialog* whether an issue copies the words, as the chat is now; false when that cannot be read. */
+async function readCopying(dialog) {
+    const page = await readPage(state.box.getAttribute('data-issue-copying'));
+    const fresh = page && page.querySelector('[data-sp-issue-copying]');
+    if (fresh) dialog.querySelector('[data-sp-issue-copying]').replaceWith(document.importNode(fresh, true));
+    return Boolean(fresh);
+}
+
 function openDialog(kind, item, opener) {
     const dialog = state.box.querySelector(`[data-sp-chat-dialog="${kind}"]`);
     const words = textOf(item);
@@ -302,18 +312,12 @@ const SUBMIT = {
         return result.ok ? { said: t('linked', { ref: result.data.target_ref }) } : { error: errorOf(result), field };
     },
     async issue(form, number) {
-        const field = form.elements.namedItem('subject');
-        const subject = field.value.trim();
-        if (!subject) return { error: t('needText'), field };
+        const asked = issueBody(form, state.i18n); // all of it now: the form is another message's once this one is closed
+        if (asked.error) return asked;
         const request = await requestOf(number);
         if (!request.ok) return { error: errorOf(request) };
-        const body = {
-            subject,
-            tracker_id: Number(form.elements.namedItem('tracker_id').value),
-            copy_quote: form.elements.namedItem('copy_quote').checked,
-        };
-        const assignee = form.elements.namedItem('assigned_to_id').value;
-        if (assignee) body.assigned_to_id = Number(assignee);
+        // The request can hold more messages than the one that was shown.
+        const body = { ...asked.body, numbers: [number] };
         const result = await send('POST', `${state.box.getAttribute('data-requests')}${request.id}/issue/`, body);
         if (!result.ok) return { error: errorOf(result) };
         return { said: t('issueCreated', { ref: result.data.issue_ref }) };
@@ -339,17 +343,19 @@ const SUBMIT = {
 async function submitDialog(dialog) {
     if (state.busy) return;
     state.busy = true;
+    const number = dialog.spMessage;
     const submit = dialog.querySelector('[type="submit"]');
     submit.setAttribute('aria-disabled', 'true');
     try {
-        const done = await SUBMIT[dialog.getAttribute('data-sp-chat-dialog')](dialog.querySelector('form'), dialog.spMessage);
+        const done = await SUBMIT[dialog.getAttribute('data-sp-chat-dialog')](dialog.querySelector('form'), number);
         if (done.error) {
-            showError(dialog, done.error, done.field);
+            if (dialog.open) showError(dialog, done.error, done.field);
+            else say(done.error, true); // closed meanwhile: nobody would read it there
             return;
         }
         dialog.spOpener = null; // its message is drawn anew and takes the focus
         dialog.close();
-        await redraw(dialog.spMessage);
+        await redraw(number);
         document.dispatchEvent(new CustomEvent('sp:request-changed', { detail: {} }));
         await showCopies(done.copies);
         say(done.said);
@@ -370,6 +376,16 @@ async function act(kind, item) {
         const result = await requestOf(numberOf(item));
         if (result.ok) document.dispatchEvent(new CustomEvent('sp:request-changed', { detail: {} }));
         say(result.ok ? t('marked') : errorOf(result), !result.ok);
+    } else if (state.busy) {
+        say(t('sending'), true); // its answer belongs to the dialog that was closed
+    } else if (kind === 'issue') {
+        state.busy = true;
+        button.setAttribute('aria-busy', 'true');
+        const read = await readCopying(state.box.querySelector('[data-sp-chat-dialog="issue"]'));
+        state.busy = false;
+        button.removeAttribute('aria-busy');
+        if (read) openDialog(kind, item, button);
+        else say(t('failed'), true);
     } else {
         openDialog(kind, item, button);
     }

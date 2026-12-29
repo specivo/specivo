@@ -218,7 +218,7 @@ async def _tab(page: OpenChat, tab: str, ask: MessagesAsk, message: int | None, 
         **messages,
         **await page.people(0, chat_pages.PEOPLE_PANEL),
         **await page.issue_choices(rights),
-        **await page.waiting(rights, messages["rows"]),
+        **await page.waiting(rights, [row.message.number for row in messages["rows"]]),
         **await page.suggested(rights),
         "quote_copies": copies,
     }

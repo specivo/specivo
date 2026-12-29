@@ -21,6 +21,7 @@ from tests.integration.meeting_world import World, add_issue, call
 from tests.integration.request_page_world import actions, counts, get, inbox, inbox_url, minutes_ago, row, rows
 from tests.integration.request_world import (
     act,
+    as_now,
     build_request_world,
     client_says,
     configure,
@@ -88,7 +89,7 @@ async def test_what_settled_a_request_is_said(client: AsyncClient, db_session: A
     shown = row(await inbox(client, world, "author", "?tab=resolved"), request["id"])
     assert "No reply needed, said RQP author: Only &lt;i&gt;thanks&lt;/i&gt;" in " ".join(shown.split())
 
-    assert (await act(client, world, "author", request, "reopen")).status_code == 200
+    assert (await act(client, world, "author", await as_now(client, world, request), "reopen")).status_code == 200
     issue = await add_issue(db_session, world, "Gate")
     assert (await link_to(client, db_session, world, source, 1, issue.display_key)).status_code == 201
     shown = row(await inbox(client, world, "author", "?tab=resolved"), request["id"])
@@ -99,7 +100,7 @@ async def test_what_settled_a_request_is_said(client: AsyncClient, db_session: A
     await db_session.commit()
     shown = row(await inbox(client, world, "participant", "?tab=resolved"), request["id"])
     assert items(shown, "request-outcome") == ["Linked to an issue"]
-    assert issue.display_key not in shown and issue.title not in shown
+    assert issue.display_key not in shown and issue.subject not in shown
 
 
 @serial
@@ -184,9 +185,12 @@ async def test_a_person_the_reader_may_not_list_is_someone(
     request = await one_request(client, world, source, WORDS)
     stranger = world.user("other_member")
     await db_session.execute(update(Request).where(Request.id == request["id"]).values(assignee_id=stranger.id))
-    await _change_editors(db_session, world, users_visibility="members_of_visible_projects")
+    # Every role of the author: one that lists all users is enough to name anybody.
+    await db_session.execute(update(Role).values(users_visibility="members_of_visible_projects"))
+    await db_session.commit()
+    clear_role_cache(db_session)
     html = await inbox(client, world, "author")
-    assert "Assigned to Someone" in row(html, request["id"]) and "RQP other_member" not in html
+    assert "Assigned to Someone" in row(html, request["id"]) and "RQP other member" not in html
     dialog = (await get(client, world, "author", inbox_url(world, f"{request['id']}/dialog/assign/"))).text
     [field] = [line for line in dialog.splitlines() if 'name="assigned_to_id"' in line]
     assert 'value=""' in field and "Chosen: Someone" in dialog and "None" not in dialog
@@ -237,7 +241,7 @@ async def test_a_dialog_shows_the_beginning_of_a_long_request(
     html = (await get(client, world, "author", url)).text
     assert "Line 5" in html and "Line 6" not in html and "and 4 more messages" in html
     monkeypatch.setattr(request_pages, "COUNTED_MESSAGES", 7)
-    assert "and 2 more messages" in (await get(client, world, "author", url)).text
+    assert "and at least 2 more messages" in (await get(client, world, "author", url)).text
 
 
 @serial
@@ -323,14 +327,17 @@ async def test_a_chat_marks_the_requests_that_wait(client: AsyncClient, db_sessi
     assert 'data-testid="request-marker"' in mark and 'data-testid="request-overdue"' not in mark
     assert "Reply due" in mark and "min of working time" in mark
     # The fragment a live event reads has the same mark, and the list of messages comes with it too.
-    fragment = (await view(client, world, "author", "chat/1/requests/")).text
+    fragment = (await view(client, world, "author", "chat/1/requests/?numbers=1,2,3")).text
     assert 'data-for="3"' in fragment and 'data-for="1"' not in fragment
     window = (await view(client, world, "author", "chat/1/messages/?numbers=3")).text
     assert 'data-testid="request-marker"' in window
     window = (await view(client, world, "author", "chat/1/messages/?numbers=2")).text
     assert "request-marker" not in window
     await sent(client, world, source, staff_says("a2", minutes_ago(1), text="Done"))
-    assert "data-for" not in (await view(client, world, "author", "chat/1/requests/")).text
+    assert "data-for" not in (await view(client, world, "author", "chat/1/requests/?numbers=1,2,3")).text
+    too_many = ",".join(str(n) for n in range(1, request_pages.MARKS_LIMIT + 2))
+    for wrong in (too_many, "x", "0"):
+        assert (await view(client, world, "author", f"chat/1/requests/?numbers={wrong}")).status_code == 422, wrong
 
 
 @serial

@@ -517,6 +517,7 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/projects/{}/conversation-requests/{}/assignees/"): REQUEST_PAGE_REASON,
     ("GET", "/projects/{}/conversation-requests/{}/dialog/{}/"): REQUEST_PAGE_REASON,
     ("GET", "/projects/{}/conversations/chat/{}/requests/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/issue-copying/"): REQUEST_PAGE_REASON,
     ("GET", "/projects/{}/reports/client-activity/"): REQUEST_PAGE_REASON,
     ("GET", "/projects/{}/reports/conversation-requests/"): REQUEST_PAGE_REASON,
     ("GET", "/projects/{}/conversations/"): PAGE_REASON,

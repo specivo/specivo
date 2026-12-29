@@ -18,7 +18,7 @@ from specivo.conversations.models.request_suggestion import SUGGESTION_ORIGINS, 
 from specivo.conversations.schemas.request import RequestConversationOut, RequestIssueRef, RequestOut, SuggestionOut
 from specivo.conversations.services import file_messages, request_suggestions, request_tracking
 from specivo.conversations.services.chat_excerpts import ChatMessage, messages_by_number
-from specivo.conversations.services.request_bursts import waits
+from specivo.conversations.services.request_bursts import last_place, waits
 from specivo.conversations.services.speaker_names import names_of_speakers
 from specivo.core.sql_ids import id_in
 
@@ -98,21 +98,19 @@ async def _counts(session: AsyncSession, stmt: _Requests, strict: Collection[int
 
 
 async def waiting_in(
-    session: AsyncSession, chat: Conversation, reader: User, most: int, numbers: Collection[int] | None = None
+    session: AsyncSession, chat: Conversation, reader: User, numbers: Collection[int]
 ) -> list[RequestOut]:
-    """The requests of *chat*, which *reader* may open, that still need something, the latest *most*, by time.
-
-    With *numbers* only those whose first message is one of them.
-    """
+    """The requests of *chat*, which *reader* may open, that begin with one of messages *numbers* and still need
+    something, by time."""
+    if not numbers:
+        return []
     waiting = _waiting(await _strict(session, [chat.project_id]))
-    begins = [] if numbers is None else [Request.first_number.in_(numbers)]
     rows = await session.scalars(
         select(Request)
-        .where(Request.conversation_id == chat.id, waiting, *begins)
-        .order_by(Request.opened_at.desc(), Request.first_number.desc())
-        .limit(most)
+        .where(Request.conversation_id == chat.id, waiting, Request.first_number.in_(numbers))
+        .order_by(Request.opened_at, Request.first_number)
     )
-    return await items_out(session, reader, [(request, chat) for request in reversed(rows.all())])
+    return await items_out(session, reader, [(request, chat) for request in rows])
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,14 +225,14 @@ def _in_tab(tab: str, strict: Collection[int]) -> ColumnElement[bool]:
 
 async def messages_of(
     session: AsyncSession, chat: Conversation, request_id: int, most: int, counted: int
-) -> tuple[list[ChatMessage], int]:
-    """The first *most* messages of a request of *chat* that are still there, and how many there are.
-
-    No more than *counted* messages are looked at.
+) -> tuple[list[ChatMessage], int, bool]:
+    """The first *most* messages of a request of *chat* that are still there, how many there are, and whether
+    there are more than that: no more than *counted* messages are looked at.
     """
     request = await session.get_one(Request, request_id)
     found = (await request_tracking.messages_by_request(session, chat, [request], most=counted))[request.id]
-    return await messages_by_number(session, chat, [m.number for m in found[:most]]), len(found)
+    shown = await messages_by_number(session, chat, [m.number for m in found[:most]])
+    return shown, len(found), bool(found) and found[-1].place < last_place(request)
 
 
 async def item_out(session: AsyncSession, reader: User, request: Request, chat: Conversation) -> RequestOut:

@@ -35,6 +35,11 @@
 </header>
 {% endmacro %}
 
+{# What is wrong with one field; showError in chat-forms.js fills it and ties it to the field of its form group. #}
+{% macro field_error(field_id) %}
+<p class="form-error" id="{{ field_id }}-error" role="alert" hidden data-sp-field-error data-testid="{{ field_id }}-error"></p>
+{% endmacro %}
+
 {% macro dialog_foot(id, submit, kind="primary") %}
 <p class="form-error sp-select-error" id="{{ id }}-error" role="alert" hidden data-sp-chat-error data-testid="{{ id }}-error"></p>
 <footer class="sp-import-footer">

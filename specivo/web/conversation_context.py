@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 
     from specivo.models.project import Project
     from specivo.models.user import User
-    from specivo.web.conversation_view import MessageRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,9 +101,8 @@ class OpenChat:
         people, total = await conversations.chat_people.list_people(self.db, self.chat, self.user, offset, limit)
         return {"people": people, "people_total": total}
 
-    async def waiting(self, rights: ChatRights, shown: Sequence[MessageRow] | None = None) -> dict[str, Any]:
-        """The requests of the chat that wait, by their first message; with *shown* only those that begin there."""
-        numbers = [row.message.number for row in shown] if shown is not None else None
+    async def waiting(self, rights: ChatRights, numbers: Sequence[int]) -> dict[str, Any]:
+        """The requests that wait, by their first message, of those that begin with one of messages *numbers*."""
         rows = await request_pages.waiting_rows(self.db, self.chat, self.user, numbers)
         views = request_views(rows, {self.project.key: rights})
         return {"waiting": {view.request.first_number: view for view in views}}
@@ -135,10 +133,13 @@ class OpenChat:
         """What a "Create issue" dialog offers."""
         if not rights.add_issues:
             return {"trackers": []}
+        return {"trackers": list((await get_lookups(self.db)).trackers), **await self.copy_choice()}
+
+    async def copy_choice(self) -> dict[str, Any]:
+        """Whether an issue may hold words of the chat, and gets them unless somebody says otherwise."""
         hides = await conversations.has_redactions(self.db, self.chat.id)
         open_to_project = self.chat.access == conversations.ACCESS_PROJECT
         return {
-            "trackers": list((await get_lookups(self.db)).trackers),
             "copy_forbidden": hides,
             "copy_default": open_to_project and not self.project.is_public and not hides,
         }

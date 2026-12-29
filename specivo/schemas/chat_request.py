@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from specivo.conversations.api import EXCERPT_MAX_PARTS
 from specivo.conversations.schemas.conversation import MessageRedactOut
 from specivo.conversations.schemas.request import RequestOut, SuggestionOut
 from specivo.schemas.passage_link import LinkType, QuoteCopiesOut, TargetType
@@ -23,6 +24,15 @@ class ChatLinkCreate(BaseModel):
     last: int | None = Field(
         default=None, gt=0, le=_MAX_INT, description="The last message of a range, by time, in the same thread"
     )
+
+
+class RequestLinkCreate(BaseModel):
+    """``POST .../conversation-requests/{id}/link/``: link the request's first message to an issue."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target: str = Field(min_length=1, max_length=300, description="ACME-12")
+    lock_version: int
 
 
 class ChatLinkOut(BaseModel):
@@ -46,6 +56,10 @@ class RequestIssueCreate(BaseModel):
     client's messages into the description, where every reader of the issue
     sees them; it defaults to true only for a chat open to its project and an
     issue in that same project when that is not public.
+
+    Only messages the caller has read are copied: ``numbers`` names them, and
+    the issue is linked to them. A request of one message needs no ``numbers``;
+    copying from one of several does (422).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -57,6 +71,15 @@ class RequestIssueCreate(BaseModel):
     assigned_to_id: int | None = Field(default=None, gt=0, le=_MAX_INT)
     priority_id: int | None = Field(default=None, gt=0, le=_MAX_INT)
     copy_quote: bool | None = None
+    numbers: list[Annotated[int, Field(gt=0, le=_MAX_INT)]] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=EXCERPT_MAX_PARTS,
+        description="The messages of the request the issue is made from; the first ones of it when left out",
+    )
+    lock_version: int | None = Field(
+        default=None, description="409 when the request has changed since, as when it got another message"
+    )
 
     @field_validator("subject")
     @classmethod

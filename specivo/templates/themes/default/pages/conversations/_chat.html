@@ -5,7 +5,7 @@
 {% set whole = not ask.thread and not ask.q %}
 <div class="sp-chat" data-sp-chat data-number="{{ chat_number }}" data-project-id="{{ project.id }}" data-api="{{ base }}/api/v1/projects/{{ project.key }}/conversations/chat/{{ chat_number }}/"
      data-requests="{{ base }}/api/v1/projects/{{ project.key }}/conversation-requests/"
-     data-messages="{{ chat_url | prefixed }}messages/" data-page="{{ chat_url | prefixed }}"
+     data-issue-copying="{{ chat_url | prefixed }}issue-copying/" data-messages="{{ chat_url | prefixed }}messages/" data-page="{{ chat_url | prefixed }}"
      data-i18n='{{ {
        "copied": _("Link copied."),
        "copyFailed": _("The link could not be copied. Copy it from the message's time."),
@@ -18,6 +18,7 @@
        "newerLoaded": _("Newer messages loaded."),
        "deleted": _("Message deleted."),
        "needTarget": _("Enter an issue key such as ACME-12, or a page as wiki:ACME/page-name."),
+       "sending": _("The last action is still being sent. Try again in a moment."),
        "needText": _("This field is required."),
        "needWords": _("Select the words to hide in the text."),
        "signedOut": _("You are signed out. Sign in in another tab, then try again."),

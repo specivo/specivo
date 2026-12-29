@@ -28,7 +28,7 @@ from specivo.conversations import api as conversations
 from specivo.conversations.schemas.source import ConnectCodeCreate
 from specivo.core.constants import MAX_DB_INT
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import AppError, NotFoundError, ValidationError
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.rate_limit import rate_limit
 from specivo.services import chat_pages
 from specivo.services.client_service import ClientService
@@ -36,7 +36,7 @@ from specivo.services.conversation_lookup import find_chat, find_project
 from specivo.services.conversation_urls import chat_url
 from specivo.services.permission_service import Permission
 from specivo.web.conversation_context import MessagesAsk, OpenChat
-from specivo.web.conversation_pages_base import HEADERS, SearchWords, render
+from specivo.web.conversation_pages_base import HEADERS, SearchWords, message_numbers, render
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.meeting_form import posted_id
 
@@ -52,16 +52,6 @@ Offset = Annotated[int, Query(ge=0, le=500)]
 Limit = Annotated[int, Query(ge=1, le=50)]
 
 
-def _numbers(raw: str) -> tuple[int, ...]:
-    """The message numbers of ``numbers=3,17``; 422 for anything else."""
-    parts = [part.strip() for part in raw.split(",") if part.strip()]
-    if len(parts) > chat_pages.REDRAW_LIMIT or not all(
-        part.isascii() and part.isdigit() and 0 < int(part) <= MAX_DB_INT for part in parts
-    ):
-        raise ValidationError(f"numbers: at most {chat_pages.REDRAW_LIMIT} message numbers, separated by commas")
-    return tuple(int(part) for part in parts)
-
-
 def _window(
     before: int | None = Query(None, ge=1, le=MAX_DB_INT),
     after: int | None = Query(None, ge=1, le=MAX_DB_INT),
@@ -69,7 +59,9 @@ def _window(
     q: SearchWords = "",
     numbers: str = Query("", max_length=400),
 ) -> MessagesAsk:
-    return MessagesAsk(before=before, after=after, thread=thread, q=q, numbers=_numbers(numbers))
+    return MessagesAsk(
+        before=before, after=after, thread=thread, q=q, numbers=message_numbers(numbers, chat_pages.REDRAW_LIMIT)
+    )
 
 
 @router.get(f"{_CHAT}/messages/", response_class=HTMLResponse)
@@ -85,7 +77,7 @@ async def messages_partial(
     project, chat = await find_chat(db, project.key, number, user, request=request)
     page = OpenChat(request, db, user, project, chat)
     context = {**await page.base_context(), **await page.messages(ask)}
-    context |= await page.waiting(context["rights"], context["rows"])
+    context |= await page.waiting(context["rights"], [row.message.number for row in context["rows"]])
     if context["lost"] is not None:
         context |= {"rows": [], "older_query": "", "newer_query": "", "gone_beside": True}
     # It goes beside the messages that are there already, so it leads on in its own direction only.

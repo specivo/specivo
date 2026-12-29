@@ -5,8 +5,11 @@
   REST routes (``frontend/js/modules/request-actions.js``), which check
   everything again.
 - ``GET .../conversation-requests/{id}/assignees/``: who can take care of it.
-- ``GET .../conversations/chat/{n}/requests/``: what the page of a chat shows
-  of its requests: the ones that wait and the suggestions, read anew after a change.
+- ``GET .../conversations/chat/{n}/requests/?numbers=``: what the page of a chat
+  shows of its requests: the ones that wait and begin with a message on the page,
+  and the suggestions, read anew after a change.
+- ``GET .../conversations/chat/{n}/issue-copying/``: whether a new issue copies
+  words of the chat, read when the dialog of a message opens.
 - ``GET .../conversation-requests/chats/``: the chats of the inbox' filter.
 
 A request in a chat the reader may not open is 404, like one that does not exist.
@@ -28,7 +31,7 @@ from specivo.services import chat_request_issues, request_pages, request_suggest
 from specivo.services.conversation_lookup import find_chat, find_project
 from specivo.services.permission_service import Permission
 from specivo.web.conversation_context import OpenChat
-from specivo.web.conversation_pages_base import HEADERS, SearchWords, render
+from specivo.web.conversation_pages_base import HEADERS, SearchWords, message_numbers, render
 from specivo.web.deps import ProjectForReader, WebUser
 from specivo.web.request_view import DIALOGS, request_views
 
@@ -55,7 +58,7 @@ async def chat_choices(
 ) -> Response:
     """The project's chats the reader may open: ``[{id, name, note}]``, the id being the chat's number."""
     await find_project(db, project.key, user, request=request)
-    filters = conversations.ConversationFilters(q=q or None)
+    filters = conversations.ConversationFilters(kind=conversations.KIND_CHAT, q=q or None)
     chats, _total = await _chats.list_for_reader(db, project.id, user, filters, offset, limit)
     items = await _chats.items_out(db, project.key, chats, user)
     return _json(
@@ -103,7 +106,9 @@ async def request_dialog(
     rights = await page.rights()
     if not (rights.add_issues if kind == "issue" else rights.manage):
         raise PermissionDeniedError(_("You do not have permission to do this"))
-    found = await request_pages.read_request(db, chat, request_id, user)
+    # An issue may copy the messages: whoever makes it sees all it can hold.
+    most = conversations.EXCERPT_MAX_PARTS if kind == "issue" else request_pages.SHOWN_MESSAGES
+    found = await request_pages.read_request(db, chat, request_id, user, most)
     [view] = request_views(await request_pages.rows_of(db, [found.request]), {project.key: rights})
     if kind not in view.actions:
         raise ConflictError(_("The request was changed meanwhile."))
@@ -114,6 +119,7 @@ async def request_dialog(
         "view": view,
         "messages": found.messages,
         "more_messages": found.more,
+        "more_uncounted": found.uncounted,
         "reason_max": conversations.REQUEST_REASON_MAX,
     }
     if kind == "issue":
@@ -125,15 +131,34 @@ async def request_dialog(
 
 @router.get(f"{_PROJECT}/conversations/chat/{{number}}/requests/", response_class=HTMLResponse)
 async def chat_requests(
-    request: Request, number: int, user: WebUser, project: ProjectForReader, db: AsyncSession = DB_SESSION
+    request: Request,
+    number: int,
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+    numbers: str = Query("", max_length=request_pages.MARKS_LIMIT * 11),
 ) -> Response:
-    """The chat's waiting requests and the suggestions, as its page shows them."""
+    """The waiting requests that begin with one of messages *numbers*, and the suggestions, as the page shows them."""
+    shown = message_numbers(numbers, request_pages.MARKS_LIMIT)
     project, chat = await find_chat(db, project.key, number, user, request=request)
     page = OpenChat(request, db, user, project, chat)
     context = await page.base_context()
     rights = context["rights"]
-    context |= {**await page.waiting(rights), **await page.suggested(rights)}
+    context |= {**await page.waiting(rights, shown), **await page.suggested(rights)}
     return render(request, "pages/conversations/_chat_requests.html", context)
+
+
+@router.get(f"{_PROJECT}/conversations/chat/{{number}}/issue-copying/", response_class=HTMLResponse)
+async def issue_copying(
+    request: Request, number: int, user: WebUser, project: ProjectForReader, db: AsyncSession = DB_SESSION
+) -> Response:
+    """The "Copy the message" field of a new issue, as the chat is now; 403 without the right to make one."""
+    project, chat = await find_chat(db, project.key, number, user, request=request)
+    page = OpenChat(request, db, user, project, chat)
+    if not (await page.rights()).add_issues:
+        raise PermissionDeniedError(_("You do not have permission to do this"))
+    context = {"project": project, "user": user, "field_id": "sp-chat-issue", "testid": "issue"}
+    return render(request, "pages/conversations/_issue_copying.html", {**context, **await page.copy_choice()})
 
 
 def _json(rows: list[dict[str, Any]]) -> Response:

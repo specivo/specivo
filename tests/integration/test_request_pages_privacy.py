@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.role import Role
+from specivo.services.permission_service import clear_role_cache
 from specivo.testing.no_ai import AiGuard
 from tests.integration.conversation_graph_world import (
     CLIENT_NAME,
@@ -73,6 +75,15 @@ async def test_a_filter_by_a_hidden_client_reads_like_one_by_none(
 ) -> None:
     client_id = await db_session.scalar(text("SELECT id FROM clients WHERE name = :n"), {"n": CLIENT_NAME})
     assert counts(await inbox(client, chat.world, "author", f"?client={client_id}"))["open"] == 1
+    # Who sees the project's issues knows its clients anyway, but not that one of them has a chat.
+    for who in HIDDEN_FROM:
+        known = await inbox(client, chat.world, who, f"?client={client_id}")
+        assert set(counts(known).values()) == {0} and ASKED not in known and TITLE not in known, who
+    for role in await db_session.scalars(select(Role).where(Role.name.like("RQV %"))):
+        role.permissions = ["view_conversations", "manage_conversations"]
+    await db_session.commit()
+    clear_role_cache(db_session)
+    assert counts(await inbox(client, chat.world, "author", f"?client={client_id}"))["open"] == 1
     for who in HIDDEN_FROM:
         hidden = await inbox(client, chat.world, who, f"?client={client_id}")
         missing = await inbox(client, chat.world, who, "?client=2000000000")
@@ -119,8 +130,10 @@ async def test_a_hidden_request_reads_like_none(client: AsyncClient, chat: Chat)
             assert hidden.status_code == missing.status_code == 404, (who, tail)
             _silent(hidden.text)
     fragment = f"/projects/{chat.world.project.key}/conversations/chat/{chat.number}/requests/"
+    copying = fragment.replace("/requests/", "/issue-copying/")
     for who in HIDDEN_FROM:
-        assert (await get(client, chat.world, who, fragment)).status_code == 404
+        assert (await get(client, chat.world, who, f"{fragment}?numbers=1")).status_code == 404
+        assert (await get(client, chat.world, who, copying)).status_code == 404
 
 
 async def test_the_pages_take_no_api_key(client: AsyncClient, chat: Chat) -> None:

@@ -34,8 +34,8 @@ _lists = conversations.chat_request_list
 SHOWN_MESSAGES = 5
 #: How far the messages of a request are counted: it can grow without end.
 COUNTED_MESSAGES = 1000
-#: The most requests a chat's page marks.
-MARKED_MAX = 200
+#: Messages of a chat's page whose marks are read at once.
+MARKS_LIMIT = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,30 +55,30 @@ async def rows_of(session: AsyncSession, requests: Sequence[RequestOut]) -> list
 
 
 async def waiting_rows(
-    session: AsyncSession, chat: conversations.Conversation, reader: User, numbers: Sequence[int] | None = None
+    session: AsyncSession, chat: conversations.Conversation, reader: User, numbers: Sequence[int]
 ) -> list[RequestRow]:
-    """The requests of the chat that still need an answer or an issue, by time; of *numbers* that begin there."""
-    return await rows_of(session, await _lists.waiting_in(session, chat, reader, MARKED_MAX, numbers))
+    """The requests that begin with one of messages *numbers* and still need an answer or an issue, by time."""
+    return await rows_of(session, await _lists.waiting_in(session, chat, reader, numbers))
 
 
 @dataclass(frozen=True, slots=True)
 class OpenRequest:
-    """A request with its first :data:`SHOWN_MESSAGES` messages; ``more``: how many follow, counted up to
-    :data:`COUNTED_MESSAGES` messages."""
+    """A request with its first messages; ``more``: how many follow, at least that many with ``uncounted``."""
 
     request: RequestOut
     messages: list[conversations.chat_excerpts.ChatMessage]
     more: int
+    uncounted: bool
 
 
 async def read_request(
-    session: AsyncSession, chat: conversations.Conversation, request_id: int, reader: User
+    session: AsyncSession, chat: conversations.Conversation, request_id: int, reader: User, most: int = SHOWN_MESSAGES
 ) -> OpenRequest:
-    """404 for a request that is not one of *chat*."""
+    """The request and its first *most* messages; 404 for one that is not of *chat*."""
     request = await conversations.chat_requests.get(session, chat, request_id)
-    messages, count = await _lists.messages_of(session, chat, request_id, SHOWN_MESSAGES, COUNTED_MESSAGES)
+    messages, count, uncounted = await _lists.messages_of(session, chat, request_id, most, COUNTED_MESSAGES)
     shown = await _lists.item_out(session, reader, request, chat)
-    return OpenRequest(shown, messages, count - len(messages))
+    return OpenRequest(shown, messages, count - len(messages), uncounted)
 
 
 async def assignee_choices(

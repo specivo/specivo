@@ -22,7 +22,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
-from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.passage_link import LINK_DISCUSSED, PassageLink
 from specivo.schemas.chat_request import ChatLinkOut
@@ -55,7 +55,31 @@ async def link(
     """Link message *number*, or the range up to *last*, to *target*."""
     item = await resolve_target(session, actor, target)
     await _authorize(session, chat, item, actor)
-    messages = await conversations.chat_excerpts.message_range(session, chat, number, last)
+    return await _link(session, chat, item, (number, last), actor)
+
+
+async def link_request(
+    session: AsyncSession,
+    chat: conversations.Conversation,
+    request_id: int,
+    lock_version: int,
+    target: str,
+    actor: User,
+) -> PassageLink:
+    """Link the first message of a request to the issue *target*, which settles it; 409 when it changed meanwhile."""
+    item = await resolve_target(session, actor, target)
+    if item[0] != ISSUE:
+        raise ValidationError(_("A request can only be linked to an issue"), field="target")
+    await _authorize(session, chat, item, actor)
+    request = await conversations.chat_requests.to_link(session, chat, request_id, lock_version)
+    return await _link(session, chat, item, (request.first_number, None), actor)
+
+
+async def _link(
+    session: AsyncSession, chat: conversations.Conversation, item: Item, span: tuple[int, int | None], actor: User
+) -> PassageLink:
+    """Under the chat's lock, once everything was checked."""
+    messages = await conversations.chat_excerpts.message_range(session, chat, *span)
     numbers = [m.number for m in messages]
     if await _is_linked(session, chat, item, numbers):
         raise AppError(

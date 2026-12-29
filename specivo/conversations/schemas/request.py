@@ -43,6 +43,14 @@ class RequestDismiss(BaseModel):
     reason: Reason | None = Field(default=None, description="Shown to everybody who may open the chat")
 
 
+class RequestReopen(BaseModel):
+    """``POST .../conversation-requests/{id}/reopen/``: it waits again."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lock_version: int
+
+
 class RequestIssueRef(BaseModel):
     ref: str
     title: str

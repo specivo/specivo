@@ -2,7 +2,7 @@
    dialogs. Only the actions the reader may do are here; the REST routes check each again. An action about a client
    request belongs next to "Mark as a request". #}
 {% from "components/filter_combobox.html" import issue_combobox, pick_combobox %}
-{% from "pages/conversations/_macros.html" import dialog_head, dialog_foot, chosen_person %}
+{% from "pages/conversations/_macros.html" import dialog_head, dialog_foot, field_error, chosen_person %}
 {% macro quoted(id) %}
 <div class="sp-select-source">
   <p class="form-label" id="{{ id }}-quoted">{% trans %}Message{% endtrans %} <span class="sp-select-parts" data-sp-chat-number></span></p>
@@ -34,6 +34,7 @@
       <div class="form-group">
         <label class="form-label" for="sp-chat-link-target">{% trans %}Issue or page{% endtrans %}</label>
         {{ issue_combobox("target", "sp-chat-link-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="link-target", maxlength=300, input_class="form-input", required=true, min_chars=2, hint_id="sp-chat-link-target-hint") }}
+        {{ field_error("sp-chat-link-target") }}
         <p class="form-hint" id="sp-chat-link-target-hint">{% trans %}Type an issue key or a few words of its subject; a page as wiki:KEY/page-name.{% endtrans %}</p>
       </div>
     </div>
@@ -69,6 +70,7 @@
       <div class="form-group">
         <label class="form-label" for="sp-chat-redact-text">{% trans %}Text of the message{% endtrans %}</label>
         <textarea id="sp-chat-redact-text" name="text" class="form-input" rows="5" readonly aria-describedby="sp-chat-redact-hint" data-testid="redact-text"></textarea>
+        {{ field_error("sp-chat-redact-text") }}
         <p class="form-hint" hidden data-sp-chat-quote-file data-testid="sp-chat-redact-from-file">{{ _('From an imported file') }}</p>
         <p class="form-hint" id="sp-chat-redact-hint" data-sp-chat-picked data-label="{{ _('Selected: %(words)s') }}">{% trans %}Select words with the mouse, by a long press, or with Shift and the arrow keys.{% endtrans %}</p>
       </div>

@@ -8,7 +8,7 @@
    {id, said, message}: request-inbox.js and chat-requests.js read their page anew and then say `said`. */
 
 import {
-    assigneeTouched, errorText, fillIn, initAssignee, initSubject, offerSubject, reachQuote, readPage, readTexts, send, showError,
+    assigneeTouched, errorText, fillIn, initAssignee, initSubject, issueBody, offerSubject, reachQuote, readPage, readTexts, send, showError,
 } from '../lib/chat-forms';
 import { subjectFrom } from './transcript-select-rules';
 
@@ -53,32 +53,33 @@ function changed(detail) {
     document.dispatchEvent(new CustomEvent('sp:request-changed', { detail }));
 }
 
-function required(form, name, message) {
+function required(form, name) {
     const field = form.elements.namedItem(name);
-    return { field, value: field.value.trim(), message };
+    return { field, value: field.value.trim() };
+}
+
+/** The request as the dialog shows it: the server refuses when it has changed since. */
+function versionOf(dialog) {
+    return Number(dialog.getAttribute('data-version'));
 }
 
 /** What each dialog sends: {method, body}, {error, field}, or {nothing}; `said` words the answer. */
 const FORMS = {
-    issue(form) {
-        const subject = required(form, 'subject');
-        if (!subject.value) return { error: t('needText'), field: subject.field };
-        const body = {
-            subject: subject.value,
-            tracker_id: Number(form.elements.namedItem('tracker_id').value),
-            copy_quote: form.elements.namedItem('copy_quote').checked,
-        };
-        const assignee = form.elements.namedItem('assigned_to_id').value;
-        if (assignee) body.assigned_to_id = Number(assignee);
+    issue(form, dialog) {
+        const asked = issueBody(form, state.texts);
+        if (asked.error) return asked;
+        // Only the messages shown here, and only while the request has no others.
+        const numbers = dialog.getAttribute('data-numbers').split(',').map(Number);
+        const body = { ...asked.body, numbers, lock_version: versionOf(dialog) };
         return { method: 'POST', body, said: (data) => t('issue', { ref: data.issue_ref }) };
     },
     link(form, dialog, submitter) {
         const target = required(form, 'target');
         const ref = submitter && submitter.name === 'suggested' ? submitter.value : target.value;
         if (!ref) return { error: t('needTarget'), field: target.field };
-        // A request is settled by an issue: the route would also link the message to a page.
+        // Only an issue settles a request.
         if (/^wiki:/i.test(ref)) return { error: t('needTarget'), field: target.field };
-        return { method: 'POST', body: { target: ref }, field: target.field, said: (data) => t('link', { ref: data.target_ref }) };
+        return { method: 'POST', body: { target: ref, lock_version: versionOf(dialog) }, field: target.field, said: (data) => t('link', { ref: data.target_ref }) };
     },
     assign(form, dialog) {
         // The person may be one the reader is not shown, so what was not touched is not sent.
@@ -86,13 +87,13 @@ const FORMS = {
         const id = form.elements.namedItem('assigned_to_id').value;
         return {
             method: 'PATCH',
-            body: { lock_version: Number(dialog.getAttribute('data-version')), assignee_id: id ? Number(id) : null },
+            body: { lock_version: versionOf(dialog), assignee_id: id ? Number(id) : null },
             said: (data) => (data.assignee ? t('assign', { name: data.assignee.name }) : t('unassign')),
         };
     },
     dismiss(form, dialog) {
         const reason = form.elements.namedItem('reason');
-        const body = { lock_version: Number(dialog.getAttribute('data-version')), reason: reason.value.trim() || null };
+        const body = { lock_version: versionOf(dialog), reason: reason.value.trim() || null };
         return { method: 'POST', body, field: reason, said: () => t('dismiss') };
     },
 };
@@ -115,6 +116,11 @@ async function submit(dialog, submitter) {
     const result = await send(asked.method, dialog.getAttribute('data-url'), asked.body);
     state.busy = false;
     buttons.forEach((button) => button.removeAttribute('aria-disabled'));
+    if (!result.ok && !dialog.open) {
+        // Closed meanwhile: the page says it, and shows the request as it is now.
+        changed({ id: dialog.spRequest, said: errorText(result, state.texts), error: true });
+        return;
+    }
     if (!result.ok) {
         showError(dialog, errorText(result, state.texts), result.status === 422 || result.status === 404 ? asked.field : null);
         if (result.status === 409) dialog.spChanged = true; // the page shows an older state of the request
@@ -167,7 +173,9 @@ async function open(kind, row, button) {
     const project = row.getAttribute('data-project');
     let result = null;
     if (kind === 'reopen') {
-        result = await send('POST', window.spUrl(`/api/v1/projects/${project}/conversation-requests/${id}/reopen/`));
+        result = await send('POST', window.spUrl(`/api/v1/projects/${project}/conversation-requests/${id}/reopen/`), {
+            lock_version: Number(row.getAttribute('data-version')),
+        });
     } else {
         const page = await readPage(window.spUrl(`/projects/${project}/conversation-requests/${id}/dialog/${kind}/`));
         const dialog = page && page.querySelector('[data-sp-request-dialog]');

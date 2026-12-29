@@ -16,12 +16,24 @@ from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
-from specivo.conversations.schemas.request import RequestDismiss, RequestOut, RequestStatus, RequestUpdate
+from specivo.conversations.schemas.request import (
+    RequestDismiss,
+    RequestOut,
+    RequestReopen,
+    RequestStatus,
+    RequestUpdate,
+)
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.security import get_current_user
 from specivo.models.user import User
-from specivo.schemas.chat_request import ChatLinkCreate, ChatLinkOut, RequestIssueCreate, RequestIssueOut
+from specivo.schemas.chat_request import (
+    ChatLinkCreate,
+    ChatLinkOut,
+    RequestIssueCreate,
+    RequestIssueOut,
+    RequestLinkCreate,
+)
 from specivo.schemas.common import PaginatedResponse
 from specivo.services import chat_links, chat_request_issues
 from specivo.services.conversation_lookup import find_chat, find_project
@@ -121,14 +133,29 @@ async def dismiss_request(
 async def reopen_request(
     project_key: str,
     request_id: RequestId,
+    data: RequestReopen,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> RequestOut:
     """An answered or dismissed request waits again, from now on; ``linked`` if its messages were linked meanwhile."""
     chat = await _managed(db, project_key, request_id, current_user)
-    changed = await _requests.reopen(db, chat, request_id, current_user)
+    changed = await _requests.reopen(db, chat, request_id, data.lock_version, current_user)
     await chat_links.settle(db, chat, [changed.first_number], current_user)
     return await _lists.item_out(db, current_user, changed, chat)
+
+
+@router.post(f"{_REQUEST}/link/", response_model=ChatLinkOut, status_code=status.HTTP_201_CREATED)
+async def link_request(
+    project_key: str,
+    request_id: RequestId,
+    data: RequestLinkCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> ChatLinkOut:
+    """Link the request's first message to an issue, which settles it; 409 when it changed or was dismissed."""
+    chat = await _managed(db, project_key, request_id, current_user)
+    link = await chat_links.link_request(db, chat, request_id, data.lock_version, data.target, current_user)
+    return (await chat_links.links_out(db, [link], current_user))[0]
 
 
 @router.post(f"{_REQUEST}/issue/", response_model=RequestIssueOut, status_code=status.HTTP_201_CREATED)

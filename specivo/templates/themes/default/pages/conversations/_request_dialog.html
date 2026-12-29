@@ -1,15 +1,14 @@
 {# The dialog of one action (`kind`) on a client request (`view`), read when its button is pressed.
    request-actions.js sends the form to the REST route in data-url and shows what is wrong in it. #}
 {% from "components/filter_combobox.html" import issue_combobox, pick_combobox %}
-{% from "pages/conversations/_macros.html" import dialog_head, dialog_foot, chosen_person %}
+{% from "pages/conversations/_macros.html" import dialog_head, dialog_foot, field_error, chosen_person %}
 {% set r = view.request %}
-{% set api = base ~ "/api/v1/projects/" ~ view.project_key ~ "/" %}
-{% set request_api = api ~ "conversation-requests/" ~ r.id ~ "/" %}
+{% set request_api = base ~ "/api/v1/projects/" ~ view.project_key ~ "/conversation-requests/" ~ r.id ~ "/" %}
 {% set titles = {"issue": _("Create an issue from the request"), "link": _("Link the request to an issue"), "assign": _("Assign the request"), "dismiss": _("No reply needed")} %}
 {% set submits = {"issue": _("Create issue"), "link": _("Link"), "assign": _("Save"), "dismiss": _("Mark as no reply needed")} %}
-{% set urls = {"issue": request_api ~ "issue/", "link": api ~ "conversations/chat/" ~ r.conversation.number ~ "/passages/" ~ r.first_number ~ "/links/", "assign": request_api, "dismiss": request_api ~ "dismiss/"} %}
+{% set urls = {"issue": request_api ~ "issue/", "link": request_api ~ "link/", "assign": request_api, "dismiss": request_api ~ "dismiss/"} %}
 <dialog class="sp-import-dialog sp-select-dialog" id="sp-request-dialog" aria-labelledby="sp-request-dialog-title" data-sp-request-dialog="{{ kind }}"
-        data-url="{{ urls[kind] | prefixed }}" data-version="{{ r.lock_version }}" data-message="{{ r.first_number }}" data-testid="request-dialog">
+        data-url="{{ urls[kind] | prefixed }}" data-version="{{ r.lock_version }}" data-message="{{ r.first_number }}" data-numbers="{{ messages | join(',', attribute='number') }}" data-testid="request-dialog">
   <form class="sp-import-form" novalidate>
     {{ dialog_head("sp-request-dialog", titles[kind]) }}
     <div class="sp-import-body">
@@ -18,7 +17,11 @@
         <blockquote class="sp-select-quote" aria-labelledby="sp-request-quoted" data-testid="request-quote">
           {%- for m in messages %}<p{% if loop.first %} data-sp-request-words{% endif %}>{{ m.text }}{% if m.imported %} <span class="sp-request-file">{{ _('From an imported file') }}</span>{% endif %}</p>{% endfor -%}
         </blockquote>
-        {% if more_messages %}<p class="form-hint">{% trans count=more_messages %}and {{ count }} more message{% pluralize %}and {{ count }} more messages{% endtrans %}</p>{% endif %}
+        {% if more_messages %}<p class="form-hint" data-testid="request-more">
+          {%- if more_uncounted %}{% trans count=more_messages %}and at least {{ count }} more message{% pluralize %}and at least {{ count }} more messages{% endtrans %}
+          {%- else %}{% trans count=more_messages %}and {{ count }} more message{% pluralize %}and {{ count }} more messages{% endtrans %}{% endif %}
+          {%- if kind == "issue" %}. {% trans %}The issue is made from the messages shown here.{% endtrans %}{% endif -%}
+        </p>{% endif %}
       </div>
 
       {% if kind == "issue" %}
@@ -40,6 +43,7 @@
       <div class="form-group">
         <label class="form-label" for="sp-request-target">{% if suggested.items %}{% trans %}Another issue{% endtrans %}{% else %}{% trans %}Issue{% endtrans %}{% endif %}</label>
         {{ issue_combobox("target", "sp-request-target", _("Issues"), _("ACME-12 or words of its subject"), base ~ "/api/v1/issues/autocomplete/", testid="request-target", maxlength=50, input_class="form-input", required=true, min_chars=2, hint_id="sp-request-target-hint") }}
+        {{ field_error("sp-request-target") }}
         <p class="form-hint" id="sp-request-target-hint">{% trans %}The issue then shows the message to those who may open the chat, and the request leaves the open ones.{% endtrans %}</p>
       </div>
 
@@ -55,6 +59,7 @@
       <div class="form-group">
         <label class="form-label" for="sp-request-reason">{% trans %}Reason (optional){% endtrans %}</label>
         <input type="text" id="sp-request-reason" name="reason" class="form-input" maxlength="{{ reason_max }}" aria-describedby="sp-request-reason-hint" data-testid="request-reason">
+        {{ field_error("sp-request-reason") }}
         <p class="form-hint" id="sp-request-reason-hint">{% trans %}Everybody who may open the chat can read it. Nothing is sent to the client, and the request can be reopened.{% endtrans %}</p>
       </div>
       {% endif %}

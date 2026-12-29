@@ -109,8 +109,7 @@ def test_create_an_issue_from_the_inbox(admin_page: Page, api_client: httpx.Clie
     copying.uncheck()
     expect(subject).to_have_value("")
     dialog.get_by_test_id("sp-request-dialog-submit").click()
-    expect(dialog.get_by_test_id("sp-request-dialog-error")).to_have_text("This field is required.")
-    expect(dialog.get_by_test_id("request-issue-subject")).to_be_focused()
+    _missing_subject(dialog, "request-issue", "sp-request-issue")
     dialog.get_by_test_id("request-issue-subject").fill("Gate stays shut")
     dialog.get_by_test_id("sp-request-dialog-submit").click()
     expect(dialog).to_have_count(0)
@@ -128,6 +127,19 @@ def test_create_an_issue_from_the_inbox(admin_page: Page, api_client: httpx.Clie
     expect(block).to_contain_text(ASKED)
     expect(block.get_by_test_id("quote-kind")).to_have_text("Chat")
     tracker.assert_no_errors()
+
+
+def _missing_subject(dialog: Locator, testid: str, field_id: str) -> None:
+    """What is wrong is said under the field, for screen readers too, and not again at the end of the dialog."""
+    subject, error = dialog.get_by_test_id(f"{testid}-subject"), dialog.get_by_test_id(f"{field_id}-subject-error")
+    expect(error).to_have_text("This field is required.")
+    expect(error).to_be_visible()
+    expect(subject).to_be_focused()
+    expect(subject).to_have_attribute("aria-invalid", "true")
+    expect(subject).to_have_accessible_description("This field is required.")
+    expect(dialog.locator("[data-sp-chat-error]")).to_be_hidden()
+    field, line = subject.bounding_box(), error.bounding_box()
+    assert field is not None and line is not None and 0 <= line["y"] - field["y"] - field["height"] < 20
 
 
 def _issue_dialog(page: Page, key: str, where: str) -> tuple[Locator, Locator]:
@@ -171,6 +183,152 @@ def test_the_subject_holds_words_of_the_chat_only_while_they_are_copied(
     subject, copying = _issue_dialog(admin_page, key, where)
     expect(copying).to_be_checked()
     expect(subject).to_have_value(offered)
+
+
+def _burst(chat: ChatBot) -> None:
+    """Two more messages in the first thread, after the message with number 1: the second is the marker."""
+    chat.send(
+        chat.says("11", "It worked on Monday", minute=11, thread={"external_id": "t1"}),
+        chat.says("12", "The code is 7731", minute=12, thread={"external_id": "t1"}),
+    )
+
+
+def _only_issue(api_client: httpx.Client, key: str) -> dict:
+    [found] = api_client.get(f"/api/v1/projects/{key}/issues/").json()["items"]
+    return api_client.get(f"/api/v1/issues/{found['key']}/").json()
+
+
+def test_an_issue_from_a_message_copies_that_message_only(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str
+) -> None:
+    _burst(chat)
+    subject, copying = _issue_dialog(admin_page, key, "message")
+    dialog = admin_page.get_by_test_id("issue-dialog")
+    dialog.get_by_test_id("sp-chat-issue-submit").click()
+    _missing_subject(dialog, "issue", "sp-chat-issue")
+    copying.check()
+    subject.fill("Gate stays shut")
+    expect(dialog).not_to_contain_text("7731")
+    dialog.get_by_test_id("sp-chat-issue-submit").click()
+    expect(admin_page.get_by_test_id("chat-message-status")).to_contain_text("created.")
+    assert _only_issue(api_client, key)["description"] == f"> {ASKED}"
+
+
+def test_an_issue_from_a_request_copies_what_the_dialog_shows(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str
+) -> None:
+    _burst(chat)
+    subject, copying = _issue_dialog(admin_page, key, "inbox")
+    dialog = admin_page.get_by_test_id("request-dialog")
+    expect(dialog.get_by_test_id("request-quote")).to_contain_text("The code is 7731")
+    expect(dialog).to_contain_text("Copy the 3 messages above into the issue")
+    copying.check()
+    subject.fill("Gate stays shut")
+    # The client writes on: that message was not shown, so nothing is made without a look at it.
+    chat.send(chat.says("13", "And another secret", minute=13, thread={"external_id": "t1"}))
+    dialog.get_by_test_id("sp-request-dialog-submit").click()
+    expect(dialog.get_by_test_id("sp-request-dialog-error")).to_contain_text("changed")
+    assert api_client.get(f"/api/v1/projects/{key}/issues/").json()["items"] == []
+    admin_page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    subject, copying = _issue_dialog(admin_page, key, "inbox")
+    expect(dialog).to_contain_text("Copy the 4 messages above into the issue")
+    subject.fill("Gate stays shut")
+    copying.check()
+    dialog.get_by_test_id("sp-request-dialog-submit").click()
+    expect(admin_page.get_by_test_id("request-status")).to_contain_text("created.")
+    text = _only_issue(api_client, key)["description"]
+    assert "The code is 7731" in text and "And another secret" in text
+
+
+def test_a_dialog_closed_while_it_sends(admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str) -> None:
+    """The issue is that of the dialog as it was sent, and no other dialog opens on top of it."""
+    held: list[Route] = []
+    admin_page.route("**/passages/1/request/", lambda route: held.append(route))
+    subject, _copying = _issue_dialog(admin_page, key, "message")
+    subject.fill("Gate stays shut")
+    dialog = admin_page.get_by_test_id("issue-dialog")
+    dialog.get_by_test_id("sp-chat-issue-submit").click()
+    admin_page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    page = ChatPage(admin_page)
+    page.open_menu(3)
+    admin_page.get_by_test_id("menu-issue").click()
+    status = admin_page.get_by_test_id("chat-message-status")
+    expect(status).to_have_text("The last action is still being sent. Try again in a moment.")
+    expect(dialog).to_be_hidden()
+    assert len(held) == 1
+    held[0].continue_()
+    expect(status).to_contain_text("created.")
+    issue = _only_issue(api_client, key)
+    assert issue["subject"] == "Gate stays shut"
+    [link] = api_client.get(f"/api/v1/projects/{key}/conversations/chat/1/links/").json()
+    assert (link["target_ref"], link["numbers"]) == (issue["key"], [1])
+
+
+@pytest.mark.parametrize("where", ["inbox", "message"])
+def test_what_went_wrong_is_said_when_the_dialog_is_closed(
+    admin_page: Page, chat: ChatBot, key: str, where: str
+) -> None:
+    held: list[Route] = []
+    admin_page.route("**/conversation-requests/*/issue/", lambda route: held.append(route))
+    subject, _copying = _issue_dialog(admin_page, key, where)
+    subject.fill("Gate stays shut")
+    name, line = ("request-dialog", "request-status") if where == "inbox" else ("issue-dialog", "chat-message-status")
+    dialog = admin_page.get_by_test_id(name)
+    dialog.locator('[type="submit"]').click()
+    admin_page.wait_for_timeout(300)
+    admin_page.keyboard.press("Escape")
+    expect(dialog.locator("form:visible")).to_have_count(0)
+    held[0].fulfill(status=500, json={"errors": [{"code": "busy", "message": "The server is busy"}]})
+    expect(admin_page.get_by_test_id(line)).to_have_text("The server is busy")
+
+
+def test_the_choice_to_copy_follows_the_chat(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str
+) -> None:
+    """The page is open while an owner restricts the chat: the dialog of a message knows."""
+    url = f"/api/v1/projects/{key}/conversations/chat/1/"
+
+    def access(value: str) -> None:
+        version = api_client.get(url).json()["lock_version"]
+        api_client.patch(url, json={"access": value, "lock_version": version}).raise_for_status()
+
+    access("project")
+    subject, copying = _issue_dialog(admin_page, key, "message")
+    expect(copying).to_be_checked()
+    admin_page.keyboard.press("Escape")
+    access("members")
+    ChatPage(admin_page).open_menu(1)
+    admin_page.get_by_test_id("menu-issue").click()
+    expect(copying).not_to_be_checked()
+    expect(subject).to_have_value("")
+    expect(admin_page.get_by_test_id("issue-copy-hint")).to_contain_text("open to its members only")
+
+
+def test_linking_a_request_somebody_dismissed(
+    admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str
+) -> None:
+    issue = create_issue(api_client, key, "Crane plan")
+    _inbox(admin_page, key)
+    row = _row(admin_page, "crane")
+    row.get_by_test_id("request-link").click()
+    dialog = admin_page.get_by_test_id("request-dialog")
+    dialog.get_by_test_id("request-target").fill(issue["key"])
+    dialog.get_by_test_id("request-target").press("Escape")
+    url = f"/api/v1/projects/{key}/conversation-requests/{row.get_attribute('data-sp-request')}/dismiss/"
+    api_client.post(url, json={"lock_version": int(row.get_attribute("data-version") or 0)}).raise_for_status()
+    dialog.get_by_test_id("sp-request-dialog-submit").click()
+    expect(dialog.get_by_test_id("sp-request-dialog-error")).to_contain_text("changed")
+    admin_page.keyboard.press("Escape")
+    expect(row).to_have_count(0)
+
+
+def test_the_sidebar_leads_to_ones_own_requests(admin_page: Page, chat: ChatBot, key: str) -> None:
+    admin_page.goto("/projects/")
+    admin_page.get_by_test_id("sidebar-my-requests").click()
+    expect(admin_page).to_have_url(re.compile(r"/my/conversation-requests/$"))
+    expect(admin_page.get_by_test_id("sidebar-my-requests")).to_have_attribute("aria-current", "page")
 
 
 def test_link_assign_dismiss_and_reopen(admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str) -> None:
@@ -231,7 +389,7 @@ def test_enter_links_the_issue_that_was_typed(
     _row(admin_page, "crane").get_by_test_id("request-link").click()
     target = dialog.get_by_test_id("request-target")
     target.press("Enter")
-    expect(dialog.get_by_test_id("sp-request-dialog-error")).to_be_visible()
+    expect(dialog.get_by_test_id("sp-request-target-error")).to_have_text("Enter an issue key such as ACME-12.")
     target.fill(typed["key"])
     target.press("Escape")
     target.press("Enter")
@@ -312,6 +470,29 @@ def test_the_marks_in_a_chat(admin_page: Page, chat: ChatBot, key: str) -> None:
     # The browser itself reports the refusal.
     tracker.errors = [error for error in tracker.errors if "409" not in error]
     tracker.assert_no_errors()
+
+
+def test_a_long_chat_keeps_all_its_marks(admin_page: Page, chat: ChatBot, key: str) -> None:
+    """More waiting requests than the marks one answer holds: reading them anew loses none."""
+    more = 205
+    chat.send(
+        *(chat.says(f"m{n}", f"Question {n}", minute=30 + n, thread={"external_id": f"m{n}"}) for n in range(more))
+    )
+    page = ChatPage(admin_page)
+    page.open(key)
+    markers = admin_page.get_by_test_id("request-marker")
+    page.scroll.hover()
+    for _ in range(60):
+        if markers.count() == more + 3:
+            break
+        admin_page.mouse.wheel(0, -4000)
+        admin_page.wait_for_timeout(150)
+    expect(markers).to_have_count(more + 3)
+    page.message(1).get_by_test_id("request-dismiss").click()
+    admin_page.get_by_test_id("request-dialog").get_by_test_id("sp-request-dialog-submit").click()
+    expect(admin_page.get_by_test_id("request-status")).to_have_text("Marked as needing no reply.")
+    expect(markers).to_have_count(more + 2)
+    expect(page.message(2).get_by_test_id("request-marker")).to_be_visible()
 
 
 def test_the_working_hours_editor(admin_page: Page, api_client: httpx.Client, chat: ChatBot, key: str) -> None:
