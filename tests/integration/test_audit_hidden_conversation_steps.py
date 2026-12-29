@@ -14,6 +14,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.api_audit import named_params
 from specivo.models.meeting import Meeting
 from specivo.models.project import ProjectKeyAlias
 from specivo.models.security_audit import SecurityAuditLog
@@ -75,6 +76,11 @@ async def talks(client: AsyncClient, db_session: AsyncSession) -> Talks:
     return out
 
 
+def _params(**path_params: object) -> dict[str, object]:
+    """What the API middleware stores of a request's path parameters."""
+    return named_params({"type": "http", "path_params": path_params})
+
+
 async def _shapes(talks: Talks, chat: int, meeting: int) -> dict[str, dict]:
     """Every way a writer names a chat or a meeting."""
     key = talks.world.project.key
@@ -95,9 +101,19 @@ async def _shapes(talks: Talks, chat: int, meeting: int) -> dict[str, dict]:
             "details": {
                 "method": "PATCH",
                 "route": f"{route}conversations/chat/{{number}}/",
-                "params": {"project_key": key.lower(), "number": str(chat)},
+                "params": _params(project_key=key.lower(), number=chat),
             },
         },
+        "chat_part_route": {
+            "event": AuditEvent.API_REQUEST,
+            "details": {
+                "method": "PATCH",
+                "route": f"{route}conversations/chat/{{number}}/people/{{speaker_id}}/",
+                "params": _params(project_key=key, number=chat, speaker_id="4"),
+            },
+        },
+        "chat_in_a_query": {"details": {"tool": "search", "query": f"who wrote in chat:{key}/{chat}, and why"}},
+        "meeting_after_a_line_break": {"details": {"tool": "who_knows", "ref": f"\nmeeting:{key}/{meeting}"}},
         "meeting_tool": {"details": {"tool": "show_meeting", "ref": f"meeting:{key}/{meeting}"}},
         "meeting_event": {
             "event": AuditEvent.MEETING_UPDATED,
@@ -116,7 +132,7 @@ async def _shapes(talks: Talks, chat: int, meeting: int) -> dict[str, dict]:
             "details": {
                 "method": "PATCH",
                 "route": f"{route}meetings/{{number}}/",
-                "params": {"project_key": key, "number": str(meeting)},
+                "params": _params(project_key=key, number=meeting),
             },
         },
     }
@@ -145,6 +161,22 @@ async def test_one_hidden_ref_among_open_ones_hides_the_row(talks: Talks) -> Non
     rows = {"mixed": {"details": {"tool": "resolve_refs", "refs": refs}}}
     assert await talks.kept(rows, "manager") == set()
     assert await talks.kept(rows, "member") == {"mixed"}
+
+
+async def test_each_ref_of_a_text_is_looked_up_in_its_own_project(talks: Talks, client: AsyncClient) -> None:
+    """A text naming an open chat and an open meeting stays, though neither number is open in the other's place."""
+    key = talks.world.project.key
+    text = f"compare chat:{key}/{talks.open_chat} with meeting:{key}/{talks.open_meeting}"
+    rows = {
+        "both_open": {"details": {"tool": "search", "query": text}},
+        "one_closed": {"details": {"tool": "search", "query": f"{text} and chat:{key}/{talks.closed_chat}"}},
+        "after_a_broken_ref": {
+            "details": {"tool": "search", "query": f"chat:{key}/latest and meeting:{key}/{talks.closed_meeting}"}
+        },
+        "no_such_project": {"details": {"tool": "search", "query": f"{text} and chat:NOSUCH/{talks.open_chat}"}},
+    }
+    assert await talks.kept(rows, "manager") == {"both_open"}
+    assert await talks.kept(rows, "member") == {"both_open", "one_closed"}
 
 
 async def test_a_number_is_looked_up_among_what_the_row_is_about(talks: Talks, client: AsyncClient) -> None:
@@ -176,8 +208,14 @@ async def test_rows_that_name_no_chat_stay_and_those_that_lead_nowhere_go(talks:
         "report": {"details": {"tool": "conversation_report", "project_key": key}},
         "list_route": {
             "event": AuditEvent.API_REQUEST,
-            "details": {"route": "/api/v1/projects/{project_key}/conversations/", "params": {"project_key": key}},
+            "details": {
+                "method": "GET",
+                "route": "/api/v1/projects/{project_key}/conversations/",
+                "params": _params(project_key=key),
+            },
         },
+        "address": {"details": {"tool": "search", "query": "notes of the meeting: https://example.org/2026/12"}},
+        "words": {"details": {"tool": "search", "query": "chat: and/or 3 people"}},
         "issue": {"details": {"tool": "show_issue", "query": "Meeting: chat about 12/3", "number": 4}},
     }
     go = {
@@ -189,12 +227,34 @@ async def test_rows_that_name_no_chat_stay_and_those_that_lead_nowhere_go(talks:
             "resource_id": 1,
             "details": {"source_id": 1, "code": "chat_not_connected"},
         },
+        "series_tool": {"details": {"tool": "series_speakers", "series_id": 1, "op": "list"}},
         "other_parameter": {
             "event": AuditEvent.API_REQUEST,
             "details": {
                 "route": "/api/v1/conversation-sources/{source_id}/chats/{external_chat_id}",
                 "params": {"source_id": "1", "external_chat_id": "-100200"},
             },
+        },
+        # A row written before the number was stored.
+        "old_route": {
+            "event": AuditEvent.API_REQUEST,
+            "details": {
+                "method": "PUT",
+                "route": "/api/v1/projects/{project_key}/conversations/chat/{number}/members/",
+                "params": {"project_key": key},
+            },
+        },
+        "created_by_route": {
+            "event": AuditEvent.API_REQUEST,
+            "details": {
+                "method": "POST",
+                "route": "/api/v1/projects/{project_key}/meetings/",
+                "params": _params(project_key=key),
+            },
+        },
+        "odd_params": {
+            "event": AuditEvent.API_REQUEST,
+            "details": {"method": "PUT", "route": "/api/v1/projects/{project_key}/meetings/{number}/", "params": [1]},
         },
         "odd_number": {
             "event": AuditEvent.API_REQUEST,

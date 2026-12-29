@@ -20,7 +20,9 @@ It fails closed. A row is left out
   none.
 
 Rows that only tell that a list or a report was asked for (:data:`LIST_TOOLS`,
-a route with no parameter but the project's key) name nothing and stay.
+a REST read with no parameter but the project's key) name nothing and stay. A
+REST write without a number (a chat or meeting was created, or the row is older
+than the stored number) cannot be resolved, so it goes.
 
 A ref of something deleted leads nowhere either, so its rows go too: that it
 existed is no more the reader's business than before. Only an instance
@@ -71,11 +73,12 @@ if TYPE_CHECKING:
 LIST_TOOLS = ("list_conversations", "list_meetings", "conversation_report", "conversation_requests")
 
 #: Words in an event, resource, tool or route that make the row one about chats or meetings.
-_ABOUT_RE = "chat|conversation|meeting|transcript|passage"
-#: The strings of the details that may be refs, any space or case the ref grammar accepts around the scheme.
-_REF_VALUES = '$.** ? (@.type() == "string" && @ like_regex "^[^a-z]*(chat|meeting)[^a-z]*:" flag "i")'
+ABOUT_RE = "chat|conversation|meeting|transcript|passage|series"
+#: The strings of the details that may hold a ref, alone or inside a text (a search query), any space or case
+#: the ref grammar accepts around the scheme.
+_REF_VALUES = '$.** ? (@.type() == "string" && @ like_regex "(chat|meeting)[^a-z]*:" flag "is")'
 #: Scheme, project key and number of a ref, upper-cased first.
-_REF_RE = r"^[^A-Z]*(CHAT|MEETING)[^A-Z]*:[^A-Z]*([A-Z][A-Z0-9_]*)[^A-Z0-9_]*/[^0-9]*([0-9]{1,9})(?![0-9])"
+_REF_RE = r"(?<![A-Z])(CHAT|MEETING)[^A-Z]*:[^A-Z]*([A-Z][A-Z0-9_]*)[^A-Z0-9_]*/[^0-9A-Z]*([0-9]{1,9})(?![0-9])"
 _NUMBER_RE = "^[0-9]{1,9}$"
 
 
@@ -130,8 +133,12 @@ async def _open_to(session: AsyncSession, viewer: User) -> _Open:
 
 def _projects_of(key: ColumnElement[Any]) -> Any:
     """The ids of the projects *key* (upper case) is or was a key of."""
-    current = select(Project.id).where(func.upper(Project.key) == key)
-    retired = select(ProjectKeyAlias.project_id).where(func.upper(ProjectKeyAlias.old_key) == key)
+    current = select(Project.id).where(func.upper(Project.key) == key).correlate_except(Project)
+    retired = (
+        select(ProjectKeyAlias.project_id)
+        .where(func.upper(ProjectKeyAlias.old_key) == key)
+        .correlate_except(ProjectKeyAlias)
+    )
     return current.union_all(retired)
 
 
@@ -157,8 +164,10 @@ def _named_refs(may: _Open, *, hidden_only: bool) -> ColumnElement[bool]:
         .alias("detail_conversation_refs")
     )
     text = values.c.value.op("#>>", return_type=Text)(literal_column("'{}'::text[]"))
-    ref = func.regexp_match(func.upper(text), _REF_RE, type_=ARRAY(Text))
-    found = select(literal(1)).select_from(values).where(ref.is_not(None))
+    ref = func.regexp_matches(func.upper(text), _REF_RE, "g", type_=ARRAY(Text)).column_valued(
+        "conversation_ref", joins_implicitly=True
+    )
+    found = select(literal(1)).select_from(values, ref.scalar_alias)
     if hidden_only:
         found = found.where(not_(may.numbered(ref[1] == "MEETING", _projects_of(ref[2]), cast(ref[3], Integer))))
     return exists(found)
@@ -167,7 +176,7 @@ def _named_refs(may: _Open, *, hidden_only: bool) -> ColumnElement[bool]:
 def _about_conversations() -> ColumnElement[bool]:
     return or_(
         *(
-            func.coalesce(column.op("~*", is_comparison=True)(_ABOUT_RE), false())
+            func.coalesce(column.op("~*", is_comparison=True)(ABOUT_RE), false())
             for column in (
                 SecurityAuditLog.event_type,
                 SecurityAuditLog.resource_type,
@@ -196,8 +205,10 @@ def _leads_to_an_open_one(may: _Open) -> ColumnElement[bool]:
     is_meeting = _is_about_a_meeting()
     is_meeting_route = or_(route.like("%/meetings/%"), func.coalesce(_param("kind"), "") == "meeting")
     route_project = _projects_of(func.upper(func.btrim(_param("project_key"))))
-    only_project = audit.details.op("#-")(literal_column("'{params,project_key}'::text[]")).op("#>")(
-        literal_column("'{params}'::text[]")
+    # A read of a list or a report. A write without a number (something was created) is not known to be open.
+    is_list = and_(
+        _detail("method") == "GET",
+        func.replace(route, "{project_key}", "").not_like("%{%"),
     )
     return case(
         # A conversation row of a meeting (a legal hold) names it by number: its resource is the transcript.
@@ -206,7 +217,7 @@ def _leads_to_an_open_one(may: _Open) -> ColumnElement[bool]:
         (
             audit.event_type == str(AuditEvent.API_REQUEST),
             or_(
-                func.coalesce(only_project, literal_column("'{}'::jsonb")) == literal_column("'{}'::jsonb"),
+                func.coalesce(is_list, false()),
                 may.numbered(is_meeting_route, route_project, _number(_param("number"))),
             ),
         ),
@@ -232,4 +243,4 @@ async def hidden_conversations_clause(session: AsyncSession, viewer: User) -> Co
     )
 
 
-__all__ = ["LIST_TOOLS", "hidden_conversations_clause"]
+__all__ = ["ABOUT_RE", "LIST_TOOLS", "hidden_conversations_clause"]
