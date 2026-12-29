@@ -74,24 +74,27 @@ async def _delete_imported(batch: Batch, out: EventOut, event: DeleteEvent, key:
     if passage is not None:
         if key.state == STATE_LIVE:
             await take_out(batch, passage)
-        await put_aside(batch, passage)
+        await put_aside(batch, passage, key)
     await close_for_good(batch, event.external_id)
     return out
 
 
-async def put_aside(batch: Batch, passage: Passage) -> None:
-    """Give a message from a file, which is hidden or deleted, a closed key of its own.
+async def put_aside(batch: Batch, passage: Passage, key: Key) -> None:
+    """Give a message from a file, which is hidden or deleted, a closed key of its own instead of *key*.
 
-    Its id at the source is free then, and it stays marked as what only a file said.
+    Its id at the source is free then, and it stays marked as what only a file said, also in a request that a
+    person made of it.
     """
     passage.external_id = f"file:{passage.number}"
     await batch.session.flush()
-    await add_key(batch, passage.external_id, Key(passage.id, passage.number, 0, STATE_DELETED, imported=True))
+    aside = Key(passage.id, passage.number, 0, STATE_DELETED, imported=True, marked=key.marked)
+    await add_key(batch, passage.external_id, aside)
 
 
 async def close_for_good(batch: Batch, external_id: str) -> None:
     """No message with this id is taken any more, and none that is stored has it."""
-    await set_key(batch, external_id, passage_id=None, number=None, version=0, state=STATE_DELETED, imported=False)
+    closed = {"passage_id": None, "number": None, "version": 0, "state": STATE_DELETED}
+    await set_key(batch, external_id, **closed, imported=False, marked=False)
     batch.keys[external_id] = Key(None, None, 0, STATE_DELETED)
 
 
