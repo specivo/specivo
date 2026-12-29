@@ -89,7 +89,10 @@ def legacy_transcript_replacement(monkeypatch: pytest.MonkeyPatch):
 
 
 async def tables_holding(db: AsyncSession, marker: str) -> list[str]:
-    """Every table of the application, core's and the conversations', with *marker* anywhere in a row."""
+    """Every table of the application, core's and the conversations', with *marker* anywhere in a row.
+
+    Bytes print as hex, so the marker is looked for in that form too; compressed or encrypted bytes would hide it.
+    """
     await db.flush()
     names = await db.execute(
         text(
@@ -101,8 +104,10 @@ async def tables_holding(db: AsyncSession, marker: str) -> list[str]:
     found = []
     for schema, name in names.tuples().all():
         held = await db.scalar(
-            text(f'SELECT EXISTS (SELECT 1 FROM {schema}."{name}" t WHERE t::text ILIKE :marker)'),
-            {"marker": f"%{marker}%"},
+            text(
+                f'SELECT EXISTS (SELECT 1 FROM {schema}."{name}" t WHERE t::text ILIKE :marker OR t::text LIKE :bytes)'
+            ),
+            {"marker": f"%{marker}%", "bytes": f"%{marker.encode().hex()}%"},
         )
         if held:
             found.append(f"{schema}.{name}")

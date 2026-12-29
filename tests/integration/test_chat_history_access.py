@@ -321,7 +321,7 @@ async def test_an_erasure_ends_the_import_and_nothing_of_the_person_comes_back(
 ) -> None:
     import_id = await queued(client, world, source, *_files_of_two())
     await run_batches(db_session, 1)
-    assert "conv.history_import_files" not in await tables_holding(db_session, MARK)  # bytes are not searched as text
+    assert "conv.history_import_files" in await tables_holding(db_session, MARK)
     assert await files(db_session) == 1
     asked = await preview(client, world, accounts=[account(source, "501")], block=block)
     started = await confirm(client, world, asked["id"])
