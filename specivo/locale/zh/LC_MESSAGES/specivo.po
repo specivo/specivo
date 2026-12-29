@@ -17351,7 +17351,7 @@ msgstr "推理令牌"
 #: specivo/templates/themes/default/pages/calendar/_item.html:32
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:12
 msgid "Requests"
-msgstr "请求数"
+msgstr "请求"
 
 #: specivo/templates/themes/default/pages/ai_usage/form.html:137
 msgid "Automatic (from your AI subscriptions)"
