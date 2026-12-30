@@ -303,6 +303,8 @@ def test_the_subject_holds_words_of_the_meeting_only_while_they_are_copied(
     # A project's own meeting: the words are copied from the start.
     subject, copying = dialog_of(meeting)
     expect(copying).to_be_checked()
+    readers = "Everyone who can see the new issue will read the copied words."
+    expect(copying).to_have_accessible_description(re.compile(readers))
     expect(subject).to_have_value(words)
     copying.uncheck()
     expect(subject).to_have_value("")

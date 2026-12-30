@@ -343,7 +343,8 @@ The days of the period are in the time zone of the project's working hours.
 For each client of the project that is not archived, the report counts what changed in the client's
 issues (new issues, status changes and comments) and what clients and staff wrote in its chats. The
 issues are those linked to its chats, or every issue of a project that works for this client alone. The
-chats are those in all projects of the client.
+chats are those in all projects of the client. When every client is archived, or there is none, the page says
+"This project has no active clients."
 
 | Field | Meaning |
 |---|---|
