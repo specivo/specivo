@@ -388,7 +388,7 @@ async def test_people_edges_of_fifty_issues_take_a_bounded_number_of_queries(db_
     async def count(ids: set[int]) -> int:
         hubs = HubReader(db, alex)
         with recorded_statements(db) as statements:
-            edges, _hit = await hubs.people.item_edges(ids, set(), PEOPLE_KINDS, 1000)
+            edges, _hit = await hubs.people.item_edges([("issue", i) for i in ids], PEOPLE_KINDS, 1000)
         assert edges
         return len(statements)
 

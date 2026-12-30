@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, replica_status
+from specivo.core.email_address import readable_email
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
@@ -128,6 +129,7 @@ async def admin_dashboard(
             **await media_card_context(db, request),
             **await inbound_mail_card_context(db),
             "conversation_partitions": partitions,
+            "replica_status": replica_status(),
             "usage_rollup": usage_rollup,
             "usage_rollup_age_minutes": usage_rollup.age_minutes(now) if usage_rollup else None,
             "usage_rollup_stale": usage_rollup is not None and usage_rollup.stale(now),
@@ -164,6 +166,7 @@ async def admin_users(
             "id": u.id,
             "login": u.login,
             "email": u.email,
+            "readable_email": readable_email(u.email),
             "display_name": u.display_name,
             "is_admin": u.is_admin,
             "is_service_account": u.is_service_account,
@@ -505,6 +508,7 @@ async def admin_projects(
 ) -> Response:
     """Render the admin projects management page."""
     from specivo.core.constants import DEFAULT_PROJECT_COLORS, project_color_names
+    from specivo.services.project_purge import list_progress
     from specivo.services.project_service import ProjectService
 
     svc = ProjectService()
@@ -538,6 +542,8 @@ async def admin_projects(
             }
         )
 
+    project_purges, purges_truncated = await list_progress(db)
+
     # For parent dropdown (active projects only)
     active_projects = [{"key": p.key, "name": p.name} for p in all_projects if p.status != 9]
 
@@ -549,6 +555,8 @@ async def admin_projects(
             "user": user,
             "active_page": "admin",
             "projects_data": projects_data,
+            "project_purges": project_purges,
+            "purges_truncated": purges_truncated,
             "all_projects": active_projects,
             "project_colors": DEFAULT_PROJECT_COLORS,
             "project_color_names": project_color_names(),

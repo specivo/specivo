@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "pages/clients/_form.html" import name_field, notes_field, problem %}
+
+{% block title %}{% trans name=client.name %}Edit %(name)s{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set crumb = _("Edit") %}
+{% include "pages/clients/_crumbs.html" %}
+<h1 class="sp-page-h1">{% trans name=client.name %}Edit %(name)s{% endtrans %}</h1>
+{{ problem(form) }}
+<form class="card sp-card-pad sp-im-card sp-conv-form" method="post" action="{{ base }}/clients/{{ client.key }}/edit/" novalidate data-testid="client-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="lock_version" value="{{ form.lock_version }}">
+  {{ name_field(form) }}
+  {{ notes_field(form) }}
+  <div class="sp-conv-buttons">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="client-save">{% trans %}Save{% endtrans %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}/clients/{{ client.key }}/">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+</form>
+{% endblock %}

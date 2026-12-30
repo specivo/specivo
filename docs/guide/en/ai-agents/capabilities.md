@@ -5,7 +5,7 @@ description: What an AI agent can do through the Specivo MCP server — the tool
 # What agents can do
 
 Through the MCP server, an agent can reach most of what you'd do in the Specivo UI. The server
-exposes a catalog of around 70 tools, all prefixed `specivo_`. You rarely call them by name — you
+exposes a catalog of around 100 tools, all prefixed `specivo_`. You rarely call them by name — you
 describe what you want, and the client picks the right tool. This page groups them by area so you
 know the shape of what's possible. A connection loads the `core` toolset unless its URL asks for
 more: planning, recurring tasks, tag and schema management and AI spend are opt-in
@@ -20,7 +20,7 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 | **Search** | Search across issues, wiki, and more using Specivo's hybrid (keyword + meaning) search. With `expand=1`, each of the top 5 issue and wiki page hits also lists up to 10 things it is linked to (links, backlinks, relations, parent, children, tags, version, assignee), one line per link, so the agent sees a hit's context without a second call. Comments and attachments are not expanded. |
 | **Wiki** | List, read, create, edit, and append to wiki pages, including section-level reads and edits, and history/restore. |
 | **Metadata & schemas** | Read and set [issue metadata](../metadata/values.md) values, and list the available metadata schemas. |
-| **Tags** | List a project's [tags](../projects/tags.md), tag issues and wiki pages (also while creating them), and, with **Manage project**, create, rename, recolor and delete tags. |
+| **Tags** | List a project's [tags](../projects/tags.md), tag issues and wiki pages (also while creating them), and, with **Manage project settings**, create, rename, recolor and delete tags. |
 | **Relations** | Link issues with typed [relations](../issues/relations.md) — relates, blocks, duplicates, and so on — and remove them. |
 | **Links** | Follow the links between items: `specivo_show_issue` and `specivo_read_wiki` list what an item links to and what links to it (backlinks), and `specivo_get_links` returns the neighbourhood as JSON. See [Navigating the link graph](#navigating-the-link-graph). Agents only see links between items the key may open. `specivo_resolve_refs` checks the refs an answer cites; see [Citing items and checking refs](#citing-items-and-checking-refs). |
 | **Development** | `specivo_issue_development(issue_ref, kinds=[...], limit, offset)` returns an issue's [development activity](../integrations/repositories.md#reading-development-activity-through-the-api-and-mcp) as JSON, the same document as the REST API: commits, pull requests, reviews, CI runs, deployments with their environment type, and releases, with a summary and a paged timeline. `specivo_show_issue` sums it up on one `Development:` line. Agents see it only for issues the key may open. |
@@ -31,8 +31,9 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 | **Time** | Log time against an issue or project with an activity, or run your own timer: start it on an issue, check it, stop it to log the time, or discard it. Agents whose sessions the [AI usage reporter](reporting-ai-usage.md#measured-agent-time) measures should not log their own time. Use these tools for a person's own time and for agents without a reporter; what an agent logs is shown as an [estimate](../projects/time-tracking.md#which-number-is-which). |
 | **AI usage** | `specivo_log_ai_usage` logs the tokens an AI tool used on an issue or project, and `specivo_ai_usage` lists, reads, corrects, excludes and includes [AI usage entries](reporting-ai-usage.md#read-correct-and-exclude-entries). Each of the agent's own entries names the agent session it came from, and `session_id` lists one session's entries in every project, so an agent can check where its usage went. `specivo_ai_usage_report` totals spend like the [AI spend reports](../projects/ai-spend-reports.md); with `issue_ref` it covers one issue, and `include_sub_issues=true` adds the issues below it. Agents cannot see their own token counters, so the numbers must come from a hook, the [reporter](reporting-ai-usage.md) or the tool's own `/cost` output, never from an estimate. Without an issue or project, an entry goes to the issue the agent session works on (see [Agent sessions](#agent-sessions)), or stays unassigned. |
 | **AI subscriptions** | `specivo_ai_subscriptions` lists, adds, corrects, ends and deletes the [AI subscriptions](../install/ai-subscriptions.md#with-your-ai-agent) of the person whose key the agent uses, for example from their invoices, several plan periods in one call. It warns about overlaps and gaps between periods of one plan, and refuses a project-limited key and a service account. |
-| **Agent sessions** | `specivo_agent_session` names the connection's own client session (`op="set"`) and shows how it is matched (`op="get"`). With **Manage project**, `op="list"` lists the [agent sessions](#agent-sessions) of an issue or a project, with their subagents. `op="trail"` shows [what a write's session searched and read before it](#how-this-was-written-the-evidence-trail). |
+| **Agent sessions** | `specivo_agent_session` names the connection's own client session (`op="set"`) and shows how it is matched (`op="get"`). With **Manage project settings**, `op="list"` lists the [agent sessions](#agent-sessions) of an issue or a project, with their subagents. `op="trail"` shows [what a write's session searched and read before it](#how-this-was-written-the-evidence-trail). |
 | **Meetings** | With the `meetings` [toolset](connecting.md#choose-toolsets): `specivo_list_meetings` lists a project's meetings you may open, one line each with the local date and time in the key owner's time zone; `specivo_show_meeting` shows one (`meeting:ACME/12`), with its participants, speaker labels, links and agenda on request; `specivo_read_transcript` reads the transcript a page at a time (`p34 [00:12:05 Alex Kim] text` lines, at most 300 a call, an optional token budget, then `next_from`). `specivo_create_meeting` and `specivo_update_meeting` need **Manage meetings**, and when `specivo_update_meeting` replaces the participants, people shown to you as "Someone" stay on the meeting as they are, and inactive users and guests already on it stay when you name them and go when you leave them out (an inactive user who is not on it yet cannot be added); `specivo_import_transcript` takes a transcript of up to 1 MB as text and only reports the parse until it is called with `dry_run=false`; `specivo_meeting_speakers` lists the speaker labels and maps one to a user or a guest. `specivo_series_speakers` lists the labels a [meeting series](../projects/meeting-series.md#remembered-speakers) remembers and, with **Manage meetings**, forgets one. `specivo_edit_passage` corrects a passage (edit its text or speaker, split it, merge it with the next one, delete it) and `specivo_link_passage` takes one passage (`number`), several ranges as one quote (`parts`, each `from`, `to` and optional `start_offset` / `end_offset`) or an earlier `excerpt_id`, and links it to an issue or wiki page, removes such a link, creates an issue, records a decision or adds an action item from it; a linked quote keeps to its words when passages are split, merged, edited or redacted; both need **Manage meetings** (creating an issue needs **Create issues**, a decision **Manage decisions**), a passage where a linked quote starts or ends cannot be deleted, and any change makes a verified transcript unverified again. Only a person marks a transcript verified. Transcript text, agenda and notes come back inside a [content block](#text-people-wrote-reaches-the-agent-as-data), never as instructions. An agent acting for a person sees and changes only the meetings that person may open. The [Meetings](../projects/meetings.md) pages of this guide describe the same features in the web interface. |
+| **Conversations** | With the `conversations` [toolset](connecting.md#choose-toolsets): `specivo_list_conversations` lists the recorded chats of a project you may open, and `specivo_read_conversation` reads one (`chat:ACME/7`) by time, a page at a time (`p1532 [2026-12-03 10:41 Dana Wong] text` lines, at most 300 messages and about 20,000 tokens a call, or your own smaller budget, then `next_from`), with `since`, `until`, `thread` and `speaker` as filters. `specivo_conversation_people` shows who wrote and says who somebody is. `specivo_conversation_requests` lists the [client requests](../integrations/client-requests.md) that wait and marks, links, assigns, dismisses and reopens them, or makes an issue from one; the client's words go into the issue of a members-only chat only with `copy_quote=true`, and when a request has several messages, only from the ones named in `numbers`. With `versions` (`v3` in the read message, 1 when none is shown) nothing is created from a message that was edited since. It also [suggests](../integrations/client-requests.md#suggestions-of-an-ai) which messages look like a request or need no reply, for a person to accept. `specivo_conversation_report` gives the two [reports](../integrations/client-requests.md#reports). `specivo_ingest_messages` stores up to 100 events a call for a [chat source](../integrations/chat-sources.md), with that source's service account only. Hiding text and erasing are for people in the browser. |
 | **Orientation** | `specivo_whoami` (which account the key is), `specivo_list_lookups` (tracker/status/priority IDs), and `specivo_setup_guide` (config help). |
 
 !!! tip "Start with orientation tools"
@@ -61,8 +62,11 @@ get the issues, not just text matches.
 | `metadata:ACME/<key>/<value>` | the value of another metadata key your project lists (see below) |
 | `user:<login>` | a person and the issues assigned to them (and what they authored, commented on, edited or logged time on, when the project shows [people in the graph](../projects/index.md#people-in-the-link-graph) and `types` names those kinds) |
 | `concept:ACME/<name>` | a concept extracted by the project's AI provider, and what mentions it (see below) |
+| `meeting:ACME/<number>` | a meeting, with the issues and pages it discussed |
+| `chat:ACME/<number>` | a chat, with the issues and pages its messages are linked to (see [Conversations and clients](#conversations-and-clients)) |
+| `client:<key>` | a client, with its chats you may open and its issues you may see |
 
-From a tag, version, sprint, component, metadata value or person, the result lists the members,
+From a tag, version, sprint, component, metadata value, person or client, the result lists the members,
 newest first, up to `limit`. Anywhere else these nodes are leaves with a `degree`, the number of
 items you may see that point at them. Hand-entered commit SHAs in an issue's `commits` metadata
 become commit nodes too.
@@ -72,8 +76,8 @@ The options:
 | Option | What it does |
 |---|---|
 | `direction` | `in` (what points here, or a node's members), `out` or `both` (default). |
-| `depth` | `1` (default) or `2`, which expands the linked issues and pages once more. From a tag, version, sprint, component, metadata value or person, `3` is allowed, for example a version, its issues, their tags and the pages with those tags. |
-| `types` | Edge kinds to keep. Text links: `wiki_link`, `mention`, `attachment_link`. Typed links (accepted suggestions): `typed_link`. Structured: `relation`, `parent`, `child`, `attachment`, `commit`, `pull_request`. Nodes: `tagged`, `in_component`, `in_metadata`, `targets_version`, `in_sprint`, `assigned_to`, `mentions` (concepts; `concept` works too). People, where the project shows them: `authored`, `commented`, `edited` (wiki pages), `logged_time`. Suggested links: `similar` (never returned unless named). Naming a node kind also expands those nodes at depth 2. |
+| `depth` | `1` (default) or `2`, which expands the linked issues and pages once more. From a tag, version, sprint, component, metadata value, person or client, `3` is allowed, for example a version, its issues, their tags and the pages with those tags. |
+| `types` | Edge kinds to keep. Text links: `wiki_link`, `mention`, `attachment_link`. Typed links (accepted suggestions): `typed_link`. Structured: `relation`, `parent`, `child`, `attachment`, `commit`, `pull_request`. Nodes: `tagged`, `in_component`, `in_metadata`, `targets_version`, `in_sprint`, `assigned_to`, `mentions` (concepts; `concept` works too). People, where the project shows them: `authored`, `commented`, `edited` (wiki pages), `logged_time`, `spoke_in` (meetings), `wrote_in` (chats). Meetings and chats: `discussed_in`, `requested_in`, `held_for`. Clients: `with_client`, `client_of`. Suggested links: `similar` (never returned unless named). Naming a node kind also expands those nodes at depth 2. |
 | `include_suggestions` | `true` adds suggested links (kind `similar`) to the kinds read, and the concept mentions below the project's confidence threshold. Off by default. |
 | `limit` | Neighbours at most, 1 to 200 (default 50). `truncated` says when more were left out. |
 | `to` | Another ref. Returns the shortest path between the two instead of the neighbours (see below). |
@@ -86,8 +90,8 @@ Attachments are not listed as nodes by default. Each issue and page node has an 
 instead, and `types=["attachment"]` lists them.
 
 **How are two things connected?** `specivo_get_links("ACME-12", to="wiki:ACME/runbook")` returns the
-shortest path, at most 4 hops, over links the key may see. It steps through issues and wiki pages
-over text links, relations and parent/child links, and never through an item the key cannot see.
+shortest path, at most 4 hops, over links the key may see. It steps through issues, wiki pages,
+decisions, meetings and chats, and never through an item the key cannot see.
 Tags, versions and other nodes are passed through only when `types` names their kind, but either end
 of the path may be one. The answer is a `path` with `hops`, ordered `nodes` and `edges`, or
 `path: null` with a `reason`: `no_path_within_4_hops`, or `budget_exhausted` when the search stopped
@@ -238,10 +242,40 @@ by then.
 Private notes count only for readers who may see them, time entries only with permission to view
 them, and signed-out readers get no people.
 
+### Conversations and clients
+
+An issue or page points at the meetings and chats that are about it:
+
+- `discussed_in`: a passage of a meeting, or messages of a chat, are linked to the item;
+- `requested_in`: the issue was made from messages of a chat, or a client's request there is linked to it.
+  The `label` is the state of the request.
+
+An edge from a stored link carries `anchor` (`chat:ACME/7#p34`), `excerpt` (`p34, p36`) and `quote`, cut to
+300 characters. Where a message was hidden or deleted, the quote shows the placeholder. The node's `url` is
+the chat's page. A chat covers many topics, so at depth 2 it is not expanded unless `types`
+names one of its kinds. Over REST, `expand_chats=false` keeps it that way even then.
+
+A **client** is a node too. `specivo_get_links("client:acme-retail")` lists the chats held with it
+(`with_client`) and its issues (`client_of`): all issues of a project dedicated to the client, and
+elsewhere the issues its chats are linked to. Paths pass through a client only when `types` names its kind.
+
+Where the project adds `conversation_speaker` to its
+[people in the graph](../projects/index.md#people-in-the-link-graph), a chat also points at the users who
+wrote in it (`wrote_in`, with the number of messages).
+
+`specivo_show_issue` and `specivo_read_wiki` print a **Conversations** line with up to five quotes, newest
+first. Over REST, `GET /api/v1/issues/ACME-12/conversation-quotes/` and
+`GET /api/v1/projects/ACME/wiki/<slug>/conversation-quotes/` return the quotes of meetings and chats, cut
+to 600 characters; `.../meeting-quotes/` returns those of meetings only.
+
+All of it is only for readers who may open the meeting or chat. For anyone else, and for an agent whose
+person may not open it, there is no node, edge, quote or count. A client's `degree` counts only what you may
+see.
+
 ### Context pack
 
 `specivo_context_pack(ref="ACME-12")` lists what to read before working on an issue, a wiki page
-or a decision: specs, decisions, related issues, meeting passages, glossary concepts and people,
+or a decision: specs, decisions, related issues, quotes from meetings and chats, glossary concepts and people,
 best first, each with an excerpt, cut to `budget_tokens` (characters / 4). `omitted` counts per
 section the items the budget left out. Over REST: `GET /api/v1/context-pack/?ref=ACME-12`.
 
@@ -289,6 +323,8 @@ Every item an agent can cite has a **ref**, the same text the tools print:
 | `wiki:ACME/release-process` | a wiki page (`#2` after it: its comment 2) |
 | `meeting:ACME/12` | a meeting |
 | `meeting:ACME/12#p41` | passage 41 of that meeting's transcript |
+| `chat:ACME/7` | a chat |
+| `chat:ACME/7#p34` | message 34 of that chat |
 | `decision:ACME/12` | a decision of the decision log |
 | `attachment:7` | a file on an issue, a comment or a wiki page |
 | `commit:3f9a2c41b7e0` | a commit, by its SHA or the first 4 or more characters of it |
@@ -313,17 +349,19 @@ Before an agent answers with citations, `specivo_resolve_refs(refs, since)` chec
 once. For each one it answers:
 
 - `visible`: whether you may still open it, by the same rules as everywhere else: the project's
-  modules and your roles, private issues and notes, and for a meeting whether you are let in (an
-  agent that works for a person sees only the meetings that person may open). A file, commit or pull
+  modules and your roles, private issues and notes, and for a meeting or chat whether you are let in (an
+  agent that works for a person sees only the ones that person may open). A file, commit or pull
   request is visible through what it belongs to: a file through its issue, comment or wiki page (a
   meeting recording never), a commit or pull request through an issue it is linked to, and a commit
   SHA also through an issue whose `commits` field holds it. A version, sprint or pattern is visible
   when you may view the issues of its project (with issue tracking turned on), and a private pattern
   only when you would see its private issues. An abbreviated SHA in that field
   and a visible full SHA it matches count as one commit. Use a longer prefix or the full SHA
-  when several visible commits share a prefix. A check for that shared prefix returns `visible: false`;
+  when several visible commits share a prefix. A check for that shared prefix returns `visible: false`.
+  The anchor of a deleted chat message is not visible either, although a quote still shows its placeholder;
 - `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after
-  that time. A meeting also counts as changed when its transcript was edited. A commit never changes:
+  that time. A meeting also counts as changed when its transcript was edited, and a chat
+  when a message arrived or was edited. A commit never changes:
   a SHA known only from an issue's `commits` field has no `updated_at`, and `changed` is false. The
   `url` of a file is its download; of a commit or pull request, its page on the forge, or the
   issue's page when there is none;
@@ -359,7 +397,7 @@ add comments, update status, log time or AI usage, edit wiki). The split matters
   deactivated reaches nothing.
 - **Settings an agent reads for a person** follow the person too. A project's outgoing webhooks,
   repository integrations, agent sessions, search and link graph status, concept extraction and
-  metadata schemas need **Manage project**, and the wiki trash needs **Delete wiki pages**: an agent
+  metadata schemas need **Manage project settings**, and the wiki trash needs **Delete wiki pages**: an agent
   reads them only while its person holds that permission in the project as well. Otherwise it gets
   the same "permission denied" answer (403) the person would, recorded in the audit log as a refusal
   on behalf of the person. Where these permissions only add detail, the agent sees what its person
@@ -583,13 +621,18 @@ with `?session=<client session id>` shows one client session.
   whose wiki you may not view) are left out too. A step that links items of two projects, such as a
   typed link between them, belongs to no project: only the administrators'
   [audit log](../install/audit-log.md) shows it.
+- Steps about a chat or a meeting you may not open are left out and not counted, also for a project
+  manager. Steps about one that was deleted, about a chat source or a meeting series, and REST calls that
+  create a chat or meeting or change a client request show only to administrators, as do REST calls on
+  chats and meetings made before the upgrade to 0.23.0. A call that only lists chats or meetings, or
+  reads a report, stays.
 - A parent that worked only on issues you cannot see, while one of its subagents worked on one you
   can, shows as **Parent session**, with nothing of its own but the account.
 - A session linked to no issue (it only ran `whoami` or searches, for example) is listed in no project.
 - Time, cost and work follow the [AI usage](../projects/ai-usage.md) rules: without **View AI usage**
   you see them only for your own usage.
 
-**API clients.** Project managers (anyone with **Manage project**, and administrators) also have a
+**API clients.** Project managers (anyone with **Manage project settings**, and administrators) also have a
 **Kind** filter: **Agents** (the default) or **API clients**. The API clients view lists the REST key
 use in the project that is not an agent (curl, scripts, CI): **Account**, **API key**, **Client**,
 **Calls**, **First use** and **Last use**. A client is listed when it wrote in the project; a client
@@ -600,7 +643,7 @@ The dashboard's **Agents working now** card lists the active sessions with "with
 
 ### A session's page
 
-Project managers (anyone with **Manage project**, and administrators) can open a session. A parent
+Project managers (anyone with **Manage project settings**, and administrators) can open a session. A parent
 session, a subagent and a "connection only" session each have a page at
 `/projects/{key}/agent-sessions/{id}/`. Opening one is recorded in the audit log.
 
@@ -745,7 +788,7 @@ never add up to more, and may add up to less. Who sees the breakdown follows the
 On an issue, the **Agents** tab shows what agents did for it and what that cost: one block per session
 that worked on the issue, with the parts of it that worked there, newest work first, 20 per page. It
 answers "what did my agent do overnight, and what did it cost". Like a session's page, the tab is for
-project managers (anyone with **Manage project**, and administrators), and only on issues they can
+project managers (anyone with **Manage project settings**, and administrators), and only on issues they can
 see. It also works as a page of its own, `/issue/{key}/agents/`.
 
 A session is on the tab when some part of it worked on the issue: reporter usage or work activity on
@@ -826,10 +869,10 @@ slash.
 | Request | What it returns |
 |---|---|
 | `GET /api/v1/projects/{key}/agent-sessions/` | The project's sessions, paged over parents (`offset`, `limit`), each with its subagents in `children`. Filters: `account`, `issue`, `active`, `session` (alias `external_session_id`). `children=false` leaves `children` empty for a lighter page. `kind=api` lists the API clients instead (managers only, else empty), with `api_key_name`. |
-| `GET .../agent-sessions/{id}/` | One session, parent or subagent (**Manage project**). |
-| `GET .../agent-sessions/{id}/events/` | Its steps, newest first (**Manage project**). `thread` = `main`, `unassigned` or a subagent's session id; a subagent's events are its own. |
-| `GET .../agent-sessions/by-connection/{connection id}/` | `session_id` and `session_ids`: the sessions a connection belongs to (**Manage project**). |
-| `GET /api/v1/issues/{ref}/agent-sessions/` | The Agents tab's blocks (**Manage project**; `offset`, `limit` up to 50, `sub=true` to include sub-issues). |
+| `GET .../agent-sessions/{id}/` | One session, parent or subagent (**Manage project settings**). |
+| `GET .../agent-sessions/{id}/events/` | Its steps, newest first (**Manage project settings**). `thread` = `main`, `unassigned` or a subagent's session id; a subagent's events are its own. |
+| `GET .../agent-sessions/by-connection/{connection id}/` | `session_id` and `session_ids`: the sessions a connection belongs to (**Manage project settings**). |
+| `GET /api/v1/issues/{ref}/agent-sessions/` | The Agents tab's blocks (**Manage project settings**; `offset`, `limit` up to 50, `sub=true` to include sub-issues). |
 
 Each session in the list has:
 
@@ -877,7 +920,7 @@ Over MCP, project managers read the same with `specivo_agent_session`:
   With reporter 0.10.0 a subagent shows its own agent time and `N tokens X USD (share of the
   session)`, and `(under #id)` for a subagent of a subagent.
 - `limit` (1 to 25, default 10) and `offset` page both. Passing both `issue_ref` and `project_key` is
-  refused. Without **Manage project** the call returns a permission error. A session you see only as the
+  refused. Without **Manage project settings** the call returns a permission error. A session you see only as the
   parent of visible work is shown as `parent session (outline only)`.
 
 ### How this was written: the evidence trail
@@ -887,7 +930,7 @@ records a decision, Specivo notes the agent session the write came through. **Ho
 under the entry (in the issue's history, on a wiki version in the page history, and on a decision's
 page) opens what that session searched and read in Specivo before the write, newest first:
 
-- **Search**: the search text, the number of results and, when the search's results were stored
+- **Search**: the search text (for the person and administrators only), the number of results and, when the search's results were stored
   ([search impressions](../install/configuration.md)), the issues among them that the agent read
   afterwards;
 - **Read**: an issue, a wiki page, a list, a context pack;
@@ -901,9 +944,13 @@ cut it.
 Who sees it: the person the agent worked for (for a person's own key, that person), project managers
 and administrators, and only on a write they may read. A project manager sees only the steps in
 that project (as on the agent session page), and a key limited to some projects sees no step that
-names no project. Each step is checked again when the trail
-opens: a step naming an issue, a wiki page or a project you cannot see now is left out, and so is a
-meeting or transcript step for anyone but the person and administrators. The trail then says "Some
+names no project. The search text is shown only to the
+person the agent worked for when it searched and to administrators, here, among the steps of the
+agent session page and on an issue's **Agents** tab: a project manager sees that there was a search,
+and so does a person who was given the agent only later. (A search stored before the upgrade to
+0.23.0 does not name its person: its text shows to the person of the write.) Each step is checked again when the trail
+opens: a step naming an issue, a wiki page, a project, a chat or a meeting you cannot see now is left
+out, and so is any meeting or transcript step for anyone but the person and administrators. The trail then says "Some
 steps are not visible to you", never how many.
 
 The trail lists only what the agent did **in Specivo**: files, web pages and other tools are not in

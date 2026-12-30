@@ -12,7 +12,19 @@
  * current settings and the new `issue_mirror` block, which replaces the stored
  * one as a whole. Field errors from the server (`settings.issue_mirror.*`) are
  * shown on their fields until that field changes; nothing typed is lost.
+ *
+ * The PATCH names the settings the form was filled from (`settings_version`).
+ * When someone saved others meanwhile the server refuses it (409): the form
+ * stays as it is, and the person chooses between the saved settings and their own.
+ *
+ * The rules with their filters, and "Try with an issue", are parts of their own
+ * (issue-mirror-rules.js, issue-mirror-trial.js), mixed in below; so is the key for issues
+ * that are already open (issue-mirror-replay.js).
  */
+import { fill, ruleBlock, ruleClientErrors, ruleRows, ruleServerErrors } from '../lib/issue-mirror-rules.js';
+import { issueMirrorReplayPart } from './issue-mirror-replay.js';
+import { issueMirrorRulesPart } from './issue-mirror-rules.js';
+import { issueMirrorTrialPart } from './issue-mirror-trial.js';
 
 var NOTIFY_MAX = 20;
 
@@ -22,7 +34,9 @@ var SERVER_FIELDS = {
     tracker_id: 'tracker_id',
     assignee_id: 'assignee',
     private: 'private',
-    notify_user_ids: 'notify'
+    notify_user_ids: 'notify',
+    'filters.with_labels': 'with_labels',
+    'filters.without_labels': 'without_labels'
 };
 
 // The id of each field's control, focused when it holds the first error.
@@ -31,15 +45,18 @@ var FIELD_IDS = {
     tracker_id: 'sp-mirror-tracker',
     assignee: 'sp-mirror-assignee',
     private: 'sp-mirror-private',
-    notify: 'sp-mirror-notify'
+    notify: 'sp-mirror-notify',
+    with_labels: 'sp-mirror-with_labels',
+    without_labels: 'sp-mirror-without_labels'
 };
 
 /** The panel field a server error path names, or '' for one the panel does not show. */
 export function mirrorErrorField(path) {
-    var prefix = 'settings.issue_mirror.';
-    if (typeof path !== 'string' || path.indexOf(prefix) !== 0) return '';
-    var name = path.slice(prefix.length).split('.')[0];
-    return SERVER_FIELDS[name] || '';
+    // A save names the block by its place in the settings, a trial sends it alone.
+    var found = /^(?:settings\.)?issue_mirror\.(.+)$/.exec(typeof path === 'string' ? path : '');
+    if (!found) return '';
+    var parts = found[1].split('.');
+    return SERVER_FIELDS[parts[0]] || SERVER_FIELDS[parts.slice(0, 2).join('.')] || '';
 }
 
 // Why a person on the notify list was refused (details.reason of a notify_user_ids.<n> error),
@@ -122,22 +139,56 @@ export function mirrorPerson(id, people, unknown) {
     };
 }
 
-/** The `issue_mirror` block saved for *form*. */
-export function mirrorBlock(form) {
+/** A tag that a rule adds, from the page's tag map; *unknown* names one deleted since. */
+export function mirrorTag(id, tags, unknown) {
+    var tag = (tags && tags[String(id)]) || null;
+    return { id: id, label: tag ? tag.name : unknown || '?', unknown: !tag };
+}
+
+/** The `issue_mirror` block saved for *form*. It replaces the *stored* one as a whole. */
+export function mirrorBlock(form, stored) {
     var tracker = parseInt(form.tracker_id, 10);
-    return {
+    return Object.assign({}, stored || {}, {
         version: 1,
         enabled: !!form.enabled,
         tracker_id: tracker > 0 ? tracker : null,
         assignee_id: form.assignee ? form.assignee.id : null,
         private: !!form.private,
-        notify_user_ids: form.notify.map(function (p) { return p.id; })
-    };
+        comments: form.comments !== false,
+        notify_user_ids: form.notify.map(function (p) { return p.id; }),
+        rules: ruleBlock(form.rules),
+        milestones: !!form.milestones,
+        filters: {
+            with_labels: form.filters.with_labels.slice(),
+            without_labels: form.filters.without_labels.slice(),
+            skip_bots: !!form.filters.skip_bots
+        }
+    });
+}
+
+/* JSON with sorted keys: the page's own data and the API's answers order them differently. */
+function canonical(value) {
+    return JSON.stringify(value || null, function (_key, part) {
+        if (!part || typeof part !== 'object' || Array.isArray(part)) return part;
+        return Object.keys(part).sort().reduce(function (out, key) { out[key] = part[key]; return out; }, {});
+    });
+}
+
+/**
+ * The settings and their version that a save starts from. *row* is the repository as the page
+ * has it now; it counts while its mirror block is still the one the form was filled from
+ * (*loaded*), so an edit of its other settings on this page does not stand in the way.
+ */
+export function savedFrom(row, loaded) {
+    var current = (row.settings && row.settings.issue_mirror) || null;
+    return canonical(current) === canonical(loaded.block) ? { settings: row.settings, version: row.settings_version, block: loaded.block } : loaded;
 }
 
 // The people this page knows by id: the page data, plus everyone picked since. A panel is
 // rebuilt each time it opens, so a person saved a moment ago must not come back "unknown".
 var knownPeople = null;
+// The same for the tags that rules add.
+var knownTags = null;
 
 /** Remember *person* ({id, label, secondary}) for the panels opened later on this page. */
 export function rememberPerson(people, person) {
@@ -155,18 +206,35 @@ function readConfig() {
     }
 }
 
-function fill(template, values) {
-    return String(template || '').replace(/\{(\w+)\}/g, function (all, key) {
-        return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : all;
-    });
+function formOf(block, person, tag) {
+    var s = block || {};
+    var filters = s.filters || {};
+    return {
+        enabled: !!s.enabled,
+        tracker_id: s.tracker_id ? String(s.tracker_id) : '',
+        assignee: s.assignee_id ? person(s.assignee_id) : null,
+        private: !!s.private,
+        comments: s.comments !== false,
+        notify: (s.notify_user_ids || []).map(function (id) { return person(id); }),
+        rules: ruleRows(s.rules, function (target, id) { return target === 'tag' ? tag(id) : person(id); }),
+        milestones: !!s.milestones,
+        filters: {
+            with_labels: (filters.with_labels || []).slice(),
+            without_labels: (filters.without_labels || []).slice(),
+            skip_bots: !!filters.skip_bots
+        }
+    };
 }
 
 export function projectIssueMirror() {
-    return {
+    return Object.assign(issueMirrorRulesPart(), issueMirrorTrialPart(), issueMirrorReplayPart(), {
         cfg: {},
         msg: {},
-        form: { enabled: false, tracker_id: '', assignee: null, private: false, notify: [] },
-        stored: null,
+        form: formOf(null),
+        // The settings the form was filled from: {settings, version, block}.
+        loaded: { settings: {}, version: null, block: null },
+        // The server refused the save, because someone saved other settings meanwhile.
+        conflict: false,
         errors: {},
         // The people on the notify list the server refused, marked on their chips.
         notifyUserIds: [],
@@ -179,7 +247,11 @@ export function projectIssueMirror() {
             this.cfg = readConfig();
             this.msg = this.cfg.i18n || {};
             if (knownPeople === null) knownPeople = Object.assign({}, this.cfg.people || {});
-            this._load();
+            if (knownTags === null) knownTags = Object.assign({}, this.cfg.tags || {});
+            this._load(this.r);
+            // A result is about the form it was asked for.
+            var self = this;
+            this.$watch('form', function () { self.forgetTrial(); });
         },
 
         /* A picked person, remembered for this page. */
@@ -189,29 +261,49 @@ export function projectIssueMirror() {
             return person;
         },
 
-        /* The form from the row's stored block. */
-        _load() {
-            var people = knownPeople || this.cfg.people || {};
-            var unknown = this.msg.unknownPerson;
-            var s = (this.r.settings && this.r.settings.issue_mirror) || null;
-            this.stored = s;
-            this.form = {
-                enabled: !!(s && s.enabled),
-                tracker_id: s && s.tracker_id ? String(s.tracker_id) : '',
-                assignee: s && s.assignee_id ? mirrorPerson(s.assignee_id, people, unknown) : null,
-                private: !!(s && s.private),
-                notify: (s && s.notify_user_ids ? s.notify_user_ids : []).map(function (id) { return mirrorPerson(id, people, unknown); })
-            };
+        /* A picked tag, remembered for this page. */
+        _pickedTag(detail, id) {
+            if (detail.label) (knownTags || {})[String(id)] = { name: detail.label };
+            return this._tagName(id);
+        },
+
+        _personName(id) {
+            return mirrorPerson(id, knownPeople || this.cfg.people, this.msg.unknownPerson);
+        },
+
+        _tagName(id) {
+            return mirrorTag(id, knownTags || this.cfg.tags, this.msg.unknownTag);
+        },
+
+        /* The form from the stored block of *row*. */
+        _load(row) {
+            this._loadedFrom(row);
+            this.form = formOf(this.loaded.block, this._personName.bind(this), this._tagName.bind(this));
+            this._forgetErrors();
+            this.submitted = false;
+            this.rulesChecked = false;
+            this.labelDraft = { with_labels: '', without_labels: '' };
+            this.forgetTrial();
+            this._forgetTryError();
+        },
+
+        _loadedFrom(row) {
+            var settings = row.settings || {};
+            this.loaded = { settings: settings, version: row.settings_version || null, block: settings.issue_mirror || null };
+            this.conflict = false;
+        },
+
+        _forgetErrors() {
             this.errors = {};
             this.notifyUserIds = [];
-            this.submitted = false;
+            this.ruleErrors = {};
         },
 
         /* Turning mirroring on for the first time suggests the current user as the person to tell. */
         onEnabled() {
             this._clear('enabled');
             var me = this.cfg.me;
-            if (this.form.enabled && !this.stored && this.form.notify.length === 0 && me && me.id) {
+            if (this.form.enabled && !this.loaded.block && this.form.notify.length === 0 && me && me.id) {
                 var person = mirrorPerson(me.id, { [String(me.id)]: me }, this.msg.unknownPerson);
                 rememberPerson(knownPeople || {}, person);
                 this.form.notify = [person];
@@ -242,7 +334,8 @@ export function projectIssueMirror() {
 
         /* The fields stay shown while one holds an error: the notify list is checked even with mirroring off. */
         showFields() {
-            return this.form.enabled || Object.keys(this.errors).some(function (f) { return f !== 'enabled'; });
+            return this.form.enabled || this._firstRuleError() !== ''
+                || Object.keys(this.errors).some(function (f) { return f !== 'enabled'; });
         },
 
         notifyFull() {
@@ -283,6 +376,10 @@ export function projectIssueMirror() {
 
         /* ---- Errors ---- */
 
+        _hasClientErrors() {
+            return Object.keys(this._clientErrors()).length > 0 || Object.keys(ruleClientErrors(this.form.rules)).length > 0;
+        },
+
         _clientErrors() {
             var out = {};
             if (this.form.enabled && !(parseInt(this.form.tracker_id, 10) > 0)) out.tracker_id = this.msg.errTracker;
@@ -320,25 +417,33 @@ export function projectIssueMirror() {
             });
         },
 
-        _focusFirstError() {
+        /* The id of the control that fixes the first error shown, or ''. */
+        _firstErrorId() {
             var self = this;
             var first = Object.keys(FIELD_IDS).find(function (f) { return self.errorFor(f); });
             // A refused person: their remove button, the one thing that fixes it.
-            if (first === 'notify' && this.notifyUserIds.length) {
-                this._focusLater('sp-mirror-notify-remove-' + this.notifyUserIds[0]);
-            } else if (first === 'assignee' && this.form.assignee) {
-                this._focusLater('sp-mirror-assignee-clear');
-            } else if (first) {
-                this._focusLater(FIELD_IDS[first]);
-            }
+            if (first === 'notify' && this.notifyUserIds.length) return 'sp-mirror-notify-remove-' + this.notifyUserIds[0];
+            if (first === 'assignee' && this.form.assignee) return 'sp-mirror-assignee-clear';
+            return first ? FIELD_IDS[first] : this._firstRuleError();
+        },
+
+        _focusFirstError() {
+            var id = this._firstErrorId();
+            if (id) this._focusLater(id);
+        },
+
+        /* The rows and people as they are sent: the server's errors count in these lists. */
+        _sent() {
+            return { rules: this._sentRules(), notify: this.form.notify.slice() };
         },
 
         /** Put the field errors of an error body on their fields; true when at least one landed. */
-        _serverErrors(body) {
-            var found = mirrorServerErrors(body, this.form.notify, this.msg);
+        _serverErrors(body, sent) {
+            var found = mirrorServerErrors(body, sent.notify, this.msg);
             this.errors = found.errors;
             this.notifyUserIds = found.notifyUserIds;
-            return Object.keys(found.errors).length > 0;
+            this.ruleErrors = ruleServerErrors(body, sent.rules, this.msg);
+            return Object.keys(found.errors).length + Object.keys(this.ruleErrors).length > 0;
         },
 
         async _say(text, failed) {
@@ -350,42 +455,99 @@ export function projectIssueMirror() {
 
         /* ---- Saving ---- */
 
+        _block() {
+            return mirrorBlock(this.form, this.loaded.block);
+        },
+
+        /* A request about this repository; *path* is below its own address. */
+        _request(method, path, payload) {
+            var url = spUrl('/api/v1/projects/' + encodeURIComponent(this.projectKey) + '/repositories/' + this.r.id + '/' + path);
+            var options = { method: method };
+            if (payload !== undefined) {
+                options.headers = { 'Content-Type': 'application/json' };
+                options.body = JSON.stringify(payload);
+            }
+            return spFetch(url, options);
+        },
+
         async save() {
             if (this.saving) return;
+            this._addTypedLabels();
             this.submitted = true;
-            this.errors = {};
-            this.notifyUserIds = [];
+            this._forgetErrors();
             this.message = '';
-            if (Object.keys(this._clientErrors()).length > 0) {
+            if (this._hasClientErrors()) {
+                await this._say(this.msg.fixFields, true);
                 this._focusFirstError();
                 return;
             }
             this.saving = true;
-            var settings = Object.assign({}, this.r.settings || {}, { issue_mirror: mirrorBlock(this.form) });
-            var url = spUrl('/api/v1/projects/' + encodeURIComponent(this.projectKey) + '/repositories/' + this.r.id + '/');
             try {
-                var res = await spFetch(url, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ settings: settings })
-                });
-                var body = await res.json().catch(function () { return {}; });
-                if (res.ok) {
-                    this.stored = body.settings ? body.settings.issue_mirror : null;
-                    this.submitted = false;
-                    this._store(body);
-                    await this._say(this.form.enabled ? this.msg.savedOn : this.msg.savedOff, false);
-                } else if (this._serverErrors(body)) {
-                    await this._say(this.msg.fixFields, true);
-                    this._focusFirstError();
-                } else {
-                    var text = (body.errors && body.errors[0] && body.errors[0].message) || this.msg.saveFailed;
-                    await this._say(text, true);
-                }
+                await this._send();
             } catch (_e) {
                 await this._say(this.msg.connectFailed, true);
             }
             this.saving = false;
+        },
+
+        async _send() {
+            var from = savedFrom(this.r, this.loaded);
+            var settings = Object.assign({}, from.settings || {}, { issue_mirror: this._block() });
+            var sent = this._sent();
+            var res = await this._request('PATCH', '', { settings: settings, settings_version: from.version });
+            var body = await res.json().catch(function () { return {}; });
+            var first = (body.errors && body.errors[0]) || {};
+            if (res.ok) {
+                this._loadedFrom(body);
+                this.submitted = false;
+                this.rulesChecked = false;
+                this._store(body);
+                await this._say(this.form.enabled ? this.msg.savedOn : this.msg.savedOff, false);
+            } else if (first.code === 'repository_settings_changed') {
+                this.conflict = true;
+                this._focusLater('sp-mirror-conflict');
+            } else if (this._serverErrors(body, sent)) {
+                await this._say(this.msg.fixFields, true);
+                this._focusFirstError();
+            } else {
+                await this._say(first.message || this.msg.saveFailed, true);
+            }
+        },
+
+        /* After a conflict. The saved settings take the place of what is in the form... */
+        async useSaved() {
+            var row = await this._fetchRow();
+            if (!row) return;
+            this._load(row);
+            this._store(row);
+            await this._say(this.msg.loadedSaved, false);
+            this._focusLater('sp-mirror-title');
+        },
+
+        /* ... or the form is saved in place of them, by a person who was told. */
+        async useMine() {
+            var row = await this._fetchRow();
+            if (!row) return;
+            this._loadedFrom(row);
+            this._store(row);
+            await this.save();
+            if (!this.conflict && !this._firstErrorId()) this._focusLater('sp-mirror-save');
+        },
+
+        /* The repository as it is saved now; null, with a message, when it cannot be read. */
+        async _fetchRow() {
+            if (this.saving) return null;
+            this.saving = true;
+            var row = null;
+            try {
+                var res = await this._request('GET', '');
+                if (res.ok) row = await res.json();
+                else await this._say(this.msg.loadFailed, true);
+            } catch (_e) {
+                await this._say(this.msg.connectFailed, true);
+            }
+            this.saving = false;
+            return row;
         },
 
         /* ---- Status of the row ---- */
@@ -414,5 +576,5 @@ export function projectIssueMirror() {
         when(iso) {
             return iso ? spFormatDate(iso, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
         }
-    };
+    });
 }

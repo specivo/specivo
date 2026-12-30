@@ -1,0 +1,7 @@
+{# Under a repository row (`r` of projectRepositories): the forge calls the repository by a name nobody confirmed. #}
+<template x-if="r.reported_repo_name">
+  <div class="sp-repo-warning sp-repo-rename" role="note" data-testid="repository-rename">
+    <span :id="'sp-repo-rename-' + r.id" x-text="renameText(r)"></span>
+    <button type="button" class="sp-btn sp-btn-ghost" @click="confirmRename(r)" :aria-disabled="busy ? 'true' : 'false'" :aria-describedby="'sp-repo-rename-' + r.id" data-testid="repository-rename-confirm">{% trans %}Use the new name{% endtrans %}</button>
+  </div>
+</template>

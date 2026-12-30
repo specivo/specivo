@@ -77,6 +77,9 @@ _READ_ONLY = (
     "specivo_list_meetings",
     "specivo_show_meeting",
     "specivo_read_transcript",
+    "specivo_list_conversations",
+    "specivo_read_conversation",
+    "specivo_conversation_report",
 )
 
 # Deletes, and changes that cannot be undone through the tools. Repeating one has no
@@ -99,6 +102,8 @@ _DESTRUCTIVE = (
     # Ops list, forget: forget deletes a remembered speaker label (a later hand mapping remembers it anew);
     # forgetting it again finds nothing.
     "specivo_series_speakers",
+    # A delete event removes a message's text for good; the same events again are duplicates.
+    "specivo_ingest_messages",
 )
 
 # Writes that leave the same state when repeated with the same arguments.
@@ -129,6 +134,8 @@ _IDEMPOTENT = (
     "specivo_update_meeting",
     # Ops list, map: mapping a label to the same person again changes nothing.
     "specivo_meeting_speakers",
+    # Ops list, map: as above.
+    "specivo_conversation_people",
     # Dismissing the same finding again stores the same fingerprint (only the time moves).
     "specivo_dismiss_finding",
 )
@@ -149,6 +156,9 @@ _ADDITIVE = (
     # Ops link, unlink, create_issue, decision, action_item: a repeated link answers "already
     # linked", but create_issue adds an issue every time. An unlinked link can be made again.
     "specivo_link_passage",
+    # Ops list, mark, link, create_issue, assign, dismiss, reopen: create_issue adds an issue every time;
+    # a dismissed request can be reopened. suggest adds suggestions, accept_suggestion marks or dismisses.
+    "specivo_conversation_requests",
     # Ops list, propose, accept, reject: propose adds proposals every time; accept creates an object
     # once (a repeat is already_decided); nothing is deleted.
     "specivo_meeting_proposals",

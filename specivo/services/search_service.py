@@ -742,7 +742,7 @@ class SearchService:
     def _rank_pinned_first(pinned: list[SearchResult], ranked: list[SearchResult]) -> list[SearchResult]:
         """Put *pinned* ahead of *ranked*, raising their score to keep scores non-increasing."""
         top = max([1.0, *(r.score for r in ranked)])
-        return [r.model_copy(update={"score": top}) for r in pinned] + ranked
+        return [r.model_copy(update={"score": top, "pinned": True}) for r in pinned] + ranked
 
     # ------------------------------------------------------------------
     # Full-text search
@@ -1203,6 +1203,8 @@ class SearchService:
         # The default model, unless an offline replay ranks with a candidate (search_trace).
         model = search_trace.model_override() or await emb_service.get_default_model(session)
         vec_literal = await _query_vector_literal(emb_service, query, model, session) if model is not None else None
+        if model is not None:
+            search_trace.note_query_vector(query, model, vec_literal)
         if model is None or vec_literal is None:
             return SemanticPage(pinned[pinned_slice], len(pinned))
 

@@ -122,18 +122,23 @@ def _day_start(day: date, zone: str) -> datetime:
     return datetime.combine(day, time.min, tzinfo=recipient_timezone(zone)).astimezone(UTC)
 
 
-def _bounds(filters: MeetingFilters, reader: User) -> tuple[datetime | None, datetime | None]:
-    """``[start, end)`` of the filter: a day counts from its local midnight to the next one (inclusive day)."""
+def date_bounds(
+    date_from: datetime | date | None, date_to: datetime | date | None, reader: User
+) -> tuple[datetime | None, datetime | None]:
+    """``[start, end)`` of a date filter (:func:`parse_when`) in *reader*'s time zone.
+
+    A day counts from its local midnight to the next one (inclusive day).
+    """
     zone = reader.timezone or "UTC"
     start = end = None
-    if isinstance(filters.date_from, datetime):
-        start = to_utc(filters.date_from, zone)
-    elif isinstance(filters.date_from, date):
-        start = _day_start(filters.date_from, zone)
-    if isinstance(filters.date_to, datetime):
-        end = to_utc(filters.date_to, zone) + timedelta(microseconds=1)
-    elif isinstance(filters.date_to, date):
-        end = _day_start(filters.date_to + timedelta(days=1), zone)
+    if isinstance(date_from, datetime):
+        start = to_utc(date_from, zone)
+    elif isinstance(date_from, date):
+        start = _day_start(date_from, zone)
+    if isinstance(date_to, datetime):
+        end = to_utc(date_to, zone) + timedelta(microseconds=1)
+    elif isinstance(date_to, date):
+        end = _day_start(date_to + timedelta(days=1), zone)
     return start, end
 
 
@@ -154,7 +159,7 @@ def parse_when(value: str | None, field: str) -> datetime | date | None:
 
 def _filter_clauses(filters: MeetingFilters, reader: User) -> list[ColumnElement[bool]]:
     """The WHERE clauses of *filters* other than the participant one (dates in the reader's zone)."""
-    start, end = _bounds(filters, reader)
+    start, end = date_bounds(filters.date_from, filters.date_to, reader)
     clauses: list[ColumnElement[bool]] = []
     if start is not None:
         clauses.append(Meeting.starts_at >= start)
@@ -543,6 +548,7 @@ class MeetingService:
         """
         await guard(session, actor, Permission.DELETE_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.DELETE_MEETINGS, meeting)
+        await conversations.retention.refuse_held(session, meeting.conversation_id, meeting.project_id, actor)
         restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
         externals = await meeting_participants.external_ids_of(session, meeting.id) if restricted else []
         readers = await reader_ids(session, meeting)

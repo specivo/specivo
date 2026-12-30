@@ -102,10 +102,8 @@
 
       <div x-show="!editing" class="description-card" style="position:relative;">
         <div class="description-actions">
-          {% set desc_edits = [] %}
-          {% for j in journals if journals is defined %}{% for d in j.details if d.prop_key == 'description' %}{% if desc_edits.append(j) %}{% endif %}{% endfor %}{% endfor %}
-          {% if desc_edits %}
-          <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ desc_edits[-1].id }}/" class="sp-btn sp-btn-sm sp-btn-ghost" style="font-size:var(--sp-font-size-xs);">{% trans count=desc_edits | length %}History (%(count)s){% endtrans %}</a>
+          {% if description_versions %}
+          <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ latest_description_id }}/" class="sp-btn sp-btn-sm sp-btn-ghost" style="font-size:var(--sp-font-size-xs);">{% trans count=description_versions %}History (%(count)s){% endtrans %}</a>
           {% endif %}
           {% if can_record_decision %}<a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}/projects/{{ project.key }}/decisions/new/?source={{ issue.display_key | urlencode }}" data-testid="issue-record-decision">{% trans %}Record decision{% endtrans %}</a>{% endif %}
           <button class="sp-btn sp-btn-sm sp-btn-primary" @click="startEdit()">{% trans %}Edit{% endtrans %}</button>
@@ -312,11 +310,11 @@
     </div>
     {% endif %}
 
-    {# Meetings: quotes of the meeting passages linked to this issue, loaded after the page
-       (web/partials/meeting_quotes.py). The answer is empty when the reader may open none of those
-       meetings, and the placeholder is then swapped for nothing: no Meetings block at all. #}
+    {# Conversations: quotes of the meetings and chats linked to this issue, loaded after the page
+       (web/partials/conversation_quotes.py). The answer is empty when the reader may open none of those
+       conversations, and the placeholder is then swapped for nothing: no block at all. #}
     {% if not anonymous %}
-    <div hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
+    <div hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/conversation-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="conversation-quotes-slot"></div>
     {% endif %}
 
     {# Activity tabs. Development is there only for a signed-in reader and
@@ -744,7 +742,8 @@
     {# Comment form #}
     {% if not anonymous %}
     {% from "components/attachments.html" import comment_composer %}
-    {{ comment_composer(issue, comment_limits, mode='create', user=user) }}
+    {% if mirror_link %}{% set composer_hint %}{% trans forge=mirror_link.provider_label %}Your comment stays in Specivo. Nobody on %(forge)s sees it.{% endtrans %}{% endset %}{% endif %}
+    {{ comment_composer(issue, comment_limits, mode='create', user=user, hint=composer_hint | default('')) }}
     {% endif %}
 
     {# Plugin slot for the issue detail page #}

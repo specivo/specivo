@@ -1,0 +1,34 @@
+{% from "components/filter_combobox.html" import pick_combobox %}
+{# A single-value field searched as the user types (meetingFormChoice around a pick_combobox): the
+   hidden input `name` holds the chosen id, the chip shows the choice and clears it. `choice` is the
+   chosen Choice (id, name, note) or none; `words` holds (read as words["key"]: a dict key such as "clear" is also a dict method) the field's strings; "hint" is optional.
+   `kind` is the row shape of the endpoint's answers (see pick_combobox); `error_id` the id of the error line. #}
+{% macro choice_field(name, field_id, endpoint, event, choice, words, testid, error="", error_id="", error_testid="", kind="choice") %}
+<div class="form-group sp-meeting-pick"
+     x-data="meetingFormChoice"
+     @{{ event }}="choose($event.detail)"
+     data-value="{{ choice.id if choice else '' }}"
+     data-label="{{ choice.name if choice else '' }}"
+     data-note="{{ choice.note if choice else '' }}"
+     data-label-chosen="{{ words["chosen"] }}"
+     data-label-cleared="{{ words["cleared"] }}"
+     data-label-current="{{ _("Chosen:") }}"
+     data-label-none="{{ _("Nothing chosen") }}"
+     data-testid="{{ testid }}">
+  <label class="form-label" for="{{ field_id }}">{{ words["label"] }}</label>
+  <input type="hidden" name="{{ name }}" value="{{ choice.id if choice else '' }}" :value="value" data-testid="{{ testid }}-value">
+  <p class="sp-meeting-pick-chosen"{% if not choice %} hidden{% endif %} :hidden="isEmpty()">
+    <span class="sp-meeting-person" data-testid="{{ testid }}-chosen">
+      <span class="sp-meeting-person-name"><span x-text="label">{{ choice.name if choice else '' }}</span> <span class="sp-meeting-pick-note"{% if not (choice and choice.note) %} hidden{% endif %} :hidden="noteHidden()" x-text="note">{{ choice.note if choice else '' }}</span></span>
+      <button type="button" class="sp-meeting-person-remove" @click="clear()" aria-label="{{ words["clear"] }}" title="{{ words["clear"] }}" data-testid="{{ testid }}-clear"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </span>
+  </p>
+  {# One text, rebuilt on every change: hidden alternatives would still be in its text content. #}
+  <span class="sp-visually-hidden" id="{{ field_id }}-current" x-text="description()">{% if choice %}{{ _("Chosen:") }} {{ choice.name }}{% if choice.note %}, {{ choice.note }}{% endif %}{% else %}{{ _("Nothing chosen") }}{% endif %}</span>
+  {{ pick_combobox(field_id, words["list"], words["placeholder"], endpoint, kind, event, testid=testid ~ "-search",
+                   described_by=field_id ~ "-current" ~ (" " ~ error_id if error else "") ~ (" " ~ field_id ~ "-hint" if words["hint"] else ""), invalid=error) }}
+  <p class="sp-visually-hidden" role="status" aria-live="polite" x-text="announcement"></p>
+  {% if error %}<p class="form-error" id="{{ error_id }}" data-testid="{{ error_testid or testid ~ '-error' }}">{{ error }}</p>{% endif %}
+  {% if words["hint"] %}<p class="form-hint" id="{{ field_id }}-hint">{{ words["hint"] }}</p>{% endif %}
+</div>
+{% endmacro %}

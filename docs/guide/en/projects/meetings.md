@@ -231,7 +231,9 @@ spoken in the transcript, such as `ACME-14`, are linked to their issues of the s
 
 When the meeting already has a transcript, the preview asks what to do with it:
 
-- **Replace it**: the new passages take the place of the old ones.
+- **Replace it**: the new passages take the place of the old ones. The old edit history's text is
+  permanently deleted. Import dates and authors, and the fact that text was redacted, stay.
+  A legal hold keeps the transcript and its history; old history it kept goes when the hold is cleared.
 - **Add these passages after it**: the new passages are numbered after the old ones, which stay as
   they are. Use **Shift times by** so their times continue those of the first file.
 
@@ -256,9 +258,10 @@ Ticking one never confirms the other. Through the REST API or an agent the two a
 names the flag it needs (both when both apply). A flag is a confirmation, not a right: an import
 into a meeting with redactions through an API key, an agent or a login token is refused with `403`
 (`transcript_redactions_forbidden`) whatever the flags say, and the refused attempt is recorded in the
-security audit log (`meeting_transcript_import_refused`). A meeting keeps counting as redacted after a
-replace and after a purge, until each redaction is undone, so every later import into it stays with the
-administrator. Once a redaction was purged, every import is refused with `403`
+security audit log (`meeting_transcript_import_refused`). Replacing a transcript purges the redactions
+of its old passages. The meeting still counts as redacted, so the recording keeps its access restrictions
+and an administrator can import again with the same confirmation.
+Once a redaction was purged by hand, or a person was erased, every import is refused with `403`
 (`transcript_purged_redactions`), from anyone, administrators in a browser included, in either mode
 and whatever the flags, and an agent's dry run gets the same answer. Refused imports are audited as
 above. A speech service transcript that comes back for such a meeting, or was waiting for an import
@@ -321,7 +324,8 @@ uploaded and never transcribes it on its own. An upload that turns out not to be
 unreadable file, or a video without audio) is deleted at once, and the meeting says the recording was
 deleted. A project setting can delete recordings a set number of days after the meeting
 (`meeting_media_retention_days` in the project REST API; 0, the default, keeps them); the transcript
-always stays.
+always stays. While a meeting is on [legal hold](../install/configuration.md#legal-hold), its recording
+cannot be deleted or replaced.
 
 ![The Recording section of a meeting](../../assets/img/meeting-recording.webp)
 
@@ -360,7 +364,9 @@ says "The recording could not be checked safely, so it can only be downloaded." 
 the API); the details panel then shows **Open recording**.
 
 Everyone who may open the meeting can play the recording, except while its transcript has
-[redacted text](meeting-review.md#redacted-text): then only administrators can.
+[redacted text](meeting-review.md#redacted-text) or after a person who spoke or took part in it was
+[erased](../install/configuration.md#erasure-requests): then only administrators and people who may manage the
+project can, signed in with a browser.
 
 ### Transcribe or convert with the speech service
 
@@ -375,7 +381,8 @@ opted in, people who manage meetings can send a meeting's recording to the servi
   new passages after it. A waiting transcript is dropped after seven days.
 - **convert** makes a playback copy (WAV) that every browser plays. The copy becomes the meeting's
   recording and the original is kept; with the project's setting `replace_original` the original is
-  deleted once the copy has been checked. Deleting the recording deletes both. A recording that
+  deleted once the copy has been checked, unless the meeting is on legal hold then. Deleting the
+  recording deletes both. A recording that
   already is a copy is not converted again (`already_converted`).
 
 On the meeting page the details panel has a **Speech service** part. Everyone who may open the

@@ -15,6 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.hooks.providers import provider_label
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredIssue
+from specivo.models.project import Project
+from specivo.models.repository import RepositoryIntegration
+from specivo.services.issue_mirror.applied import differing_fields, kept_out
+from specivo.services.issue_mirror.interim import forced_private
 from specivo.services.issue_mirror.text import issue_url, profile_url
 
 
@@ -27,7 +31,9 @@ class MirrorLink:
     url: str  # https://<host>/<repo>/issues/<number>, built, never from the payload
     reporter_login: str | None
     reporter_url: str | None  # https://<host>/<login>, built
-    state: str  # "linked" | "issue_deleted" | later "transferred", "deleted_on_forge"
+    state: str  # "linked" | "transferred" | "deleted_on_forge" | "issue_deleted"
+    #: The fields whose newest forge value is not the issue's; only filled by :func:`mirror_link_for_issue`.
+    differs: tuple[str, ...] = ()
 
     @property
     def ref(self) -> str:
@@ -39,7 +45,7 @@ class MirrorLink:
         return provider_label(self.provider)
 
 
-def _link(row: MirroredIssue) -> MirrorLink:
+def _link(row: MirroredIssue, differs: Iterable[str] = ()) -> MirrorLink:
     return MirrorLink(
         provider=row.provider,
         host=row.host,
@@ -49,6 +55,7 @@ def _link(row: MirroredIssue) -> MirrorLink:
         reporter_login=row.reporter_login,
         reporter_url=profile_url(row.host, row.reporter_login),
         state=row.link_state,
+        differs=tuple(differs),
     )
 
 
@@ -56,8 +63,28 @@ async def mirror_link_for_issue(session: AsyncSession, issue: Issue) -> MirrorLi
     """The link of *issue* (one the viewer may already see; no further check), or None when it has none."""
     if issue.id is None:
         return None
-    row = await session.scalar(select(MirroredIssue).where(MirroredIssue.issue_id == issue.id))
-    return _link(row) if row is not None else None
+    found = (
+        await session.execute(
+            select(MirroredIssue, RepositoryIntegration.external_repo_private, Project.is_public)
+            .select_from(MirroredIssue)
+            .join(Project, Project.id == issue.project_id)
+            .outerjoin(RepositoryIntegration, RepositoryIntegration.id == MirroredIssue.integration_id)
+            .where(MirroredIssue.issue_id == issue.id)
+        )
+    ).one_or_none()
+    if found is None:
+        return None
+    row, repository_private, project_public = found
+    differs = differing_fields(row.applied, issue)
+    if not issue.is_private and forced_private(
+        # Not known counts as private: disconnected, or connected under another address since.
+        repository_private=repository_private is not False,
+        project_public=project_public,
+    ):
+        # Everybody reads this issue: that a private repository's text changed is not for them.
+        hidden = kept_out(set(differs), held_back=True, made_private=False)
+        differs = [name for name in differs if name not in hidden]
+    return _link(row, differs)
 
 
 async def mirror_links_for_issues(session: AsyncSession, issue_ids: Iterable[int]) -> dict[int, MirrorLink]:

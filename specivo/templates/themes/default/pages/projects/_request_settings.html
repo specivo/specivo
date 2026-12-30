@@ -1,0 +1,104 @@
+{# Project settings → Client requests, only with the conversations module on (project-request-settings.js).
+   Saved with PATCH /api/v1/projects/{key}/; the texts and the state come from data attributes. #}
+{% set rs = request_settings %}
+{# What is wrong with the field `name`; empty otherwise, because a hidden description is read too. #}
+{% macro wrong(name, id) %}<p class="form-error" id="{{ id }}-error" x-show="bad === '{{ name }}'" x-cloak x-text="bad === '{{ name }}' ? badText : ''" data-testid="{{ id }}-error"></p>{% endmacro %}
+<div class="sp-request-settings" x-show="tab === 'requests'" x-cloak x-data="projectRequestSettings" data-testid="request-settings"
+     data-project-key="{{ project.key }}" data-values='{{ rs["values"] | tojson }}'
+     data-i18n='{{ {
+       "saved": _("Saved. Times of the open requests follow the new rules."),
+       "failed": _("Not saved: %(message)s"),
+       "unknown": _("Not saved. Try again."),
+       "connect": _("Unable to connect."),
+       "needDay": _("Choose at least one working day."),
+       "needTime": _("Enter a start and an end."),
+       "endFirst": _("The working day has to end at least an hour after it starts."),
+       "badGap": _("Enter hours from %(min)s to %(max)s.") % {"min": rs.min_gap, "max": rs.max_gap},
+       "needHoliday": _("Choose a date first."),
+       "removed": _("%(day)s removed. Save to keep the change."),
+       "added": _("%(day)s added. Save to keep the change."),
+       "remove": _("Remove %(day)s")
+     } | tojson }}'>
+  <section class="card sp-card-pad" aria-labelledby="request-settings-title">
+    <h3 class="sp-card-h3" id="request-settings-title">{% trans %}Client requests{% endtrans %}</h3>
+    <p class="sp-text-muted sp-mb-md">{% trans %}Which messages of clients wait for a reply in this project, and how long they may.{% endtrans %}</p>
+
+    <fieldset class="sp-mail-reply-choices">
+      <legend>{% trans %}What becomes a request{% endtrans %}</legend>
+      <label class="sp-im-check"><input type="radio" name="request_rule" value="every_client_message" x-model="rule" class="sp-checkbox-accent-pointer" data-testid="request-rule-every"> {% trans %}Every message of a client{% endtrans %}</label>
+      <label class="sp-im-check"><input type="radio" name="request_rule" value="marked_only" x-model="rule" class="sp-checkbox-accent-pointer" data-testid="request-rule-marked"> {% trans %}Only messages somebody marks as a request{% endtrans %}</label>
+    </fieldset>
+
+    <div class="sp-request-settings-row sp-request-settings-row-one">
+      <div class="form-group">
+        <label class="form-label" for="request-gap">{% trans %}Reply within (working hours){% endtrans %}</label>
+        <input type="number" class="form-input" id="request-gap" min="{{ rs.min_gap }}" max="{{ rs.max_gap }}" step="0.25" inputmode="decimal" x-model="gap" :aria-invalid="bad === 'gap'" aria-describedby="request-gap-error" data-testid="request-gap">
+        {{ wrong("gap", "request-gap") }}
+      </div>
+    </div>
+
+    <label class="sp-im-check"><input type="checkbox" x-model="reactions" class="sp-checkbox-accent-pointer" data-testid="request-reactions"> {% trans %}A reaction of the team to the message counts as a reply{% endtrans %}</label>
+    <label class="sp-im-check"><input type="checkbox" x-model="requiresIssue" class="sp-checkbox-accent-pointer" data-testid="request-requires-issue"> {% trans %}An answered request still needs an issue{% endtrans %}</label>
+    <div class="form-group sp-request-settings-nested" x-show="requiresIssue">
+      <label class="form-label" for="request-issue-gap">{% trans %}Issue within (working hours){% endtrans %}</label>
+      <input type="number" class="form-input" id="request-issue-gap" min="{{ rs.min_gap }}" max="{{ rs.max_gap }}" step="0.25" inputmode="decimal" x-model="issueGap" :aria-invalid="bad === 'issueGap'" aria-describedby="request-issue-gap-error" data-testid="request-issue-gap">
+      {{ wrong("issueGap", "request-issue-gap") }}
+    </div>
+    <label class="sp-im-check"><input type="checkbox" x-model="onCalendar" class="sp-checkbox-accent-pointer" data-testid="request-on-calendar"> {% trans %}Show when requests are due on calendars{% endtrans %}</label>
+  </section>
+
+  <section class="card sp-card-pad sp-mt-lg" aria-labelledby="working-hours-title">
+    <h3 class="sp-card-h3" id="working-hours-title">{% trans %}Working hours{% endtrans %}</h3>
+    <p class="sp-text-muted sp-mb-md">{% trans %}Time outside these hours does not count while a request waits.{% endtrans %}</p>
+
+    <fieldset class="sp-request-days" aria-describedby="working-days-error">
+      <legend>{% trans %}Working days{% endtrans %}</legend>
+      {% for number, name in [(1, _("Monday")), (2, _("Tuesday")), (3, _("Wednesday")), (4, _("Thursday")), (5, _("Friday")), (6, _("Saturday")), (7, _("Sunday"))] %}
+      <label class="sp-im-check"><input type="checkbox" value="{{ number }}" x-model="weekdays" class="sp-checkbox-accent-pointer" :aria-invalid="bad === 'weekdays'"{% if loop.first %} aria-describedby="working-days-error"{% endif %} data-testid="working-day-{{ number }}"> {{ name }}</label>
+      {% endfor %}
+      {{ wrong("weekdays", "working-days") }}
+    </fieldset>
+
+    <div class="sp-request-settings-row">
+      <div class="form-group">
+        <label class="form-label" for="working-start">{% trans %}From{% endtrans %}</label>
+        <input type="time" class="form-input" id="working-start" x-model="start" :aria-invalid="bad === 'start'" aria-describedby="working-start-error" data-testid="working-start">
+        {{ wrong("start", "working-start") }}
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="working-end">{% trans %}To{% endtrans %}</label>
+        <input type="time" class="form-input" id="working-end" x-model="end" :aria-invalid="bad === 'end'" aria-describedby="working-end-hint working-end-error" data-testid="working-end">
+        <p class="form-hint" id="working-end-hint">{% trans %}00:00 is midnight at the end of the day.{% endtrans %}</p>
+        {{ wrong("end", "working-end") }}
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="working-timezone">{% trans %}Time zone (optional){% endtrans %}</label>
+        <input type="text" class="form-input" id="working-timezone" list="working-timezones" autocomplete="off" spellcheck="false" maxlength="64" x-model="timezone" placeholder="{{ rs.instance_timezone }}" :aria-invalid="bad === 'timezone'" aria-describedby="working-timezone-hint working-timezone-error" data-testid="working-timezone">
+        <datalist id="working-timezones">{% for zone in rs.timezones %}<option value="{{ zone }}">{% endfor %}</datalist>
+        <p class="form-hint" id="working-timezone-hint">{% trans zone=rs.instance_timezone %}Empty: the time zone of the instance, %(zone)s.{% endtrans %}</p>
+        {{ wrong("timezone", "working-timezone") }}
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="working-holiday">{% trans %}Holidays{% endtrans %}</label>
+      <div class="sp-request-holiday-add">
+        <input type="date" class="form-input" id="working-holiday" x-model="holiday" @keydown.enter.prevent="addHoliday" :aria-invalid="bad === 'holiday'" aria-describedby="working-holiday-hint working-holiday-error" data-testid="working-holiday">
+        <button type="button" class="sp-btn sp-btn-ghost" @click="addHoliday" data-testid="working-holiday-add">{% trans %}Add{% endtrans %}</button>
+      </div>
+      {{ wrong("holiday", "working-holiday") }}
+      <p class="form-hint" id="working-holiday-hint">{% trans %}Days without working hours, in addition to the days above.{% endtrans %}</p>
+      <ul class="sp-request-holidays" x-show="holidayRows.length" data-testid="working-holidays">
+        <template x-for="row in holidayRows" :key="row.day">
+          <li><span x-text="row.label"></span>
+            <button type="button" class="sp-btn sp-btn-ghost" @click="removeHoliday(row)" :aria-label="row.removeLabel">{% trans %}Remove{% endtrans %}</button></li>
+        </template>
+      </ul>
+    </div>
+  </section>
+
+  <div class="sp-request-settings-save">
+    <div role="status" aria-atomic="true" id="request-settings-message" data-testid="request-settings-message"><div x-show="message" x-cloak class="flash" :class="failed ? 'flash-error' : 'flash-success'" x-text="message"></div></div>
+    <button type="button" class="sp-btn sp-btn-primary sp-btn-auto" @click="save" :aria-disabled="saving ? 'true' : 'false'" data-testid="request-settings-save">{% trans %}Save{% endtrans %}</button>
+  </div>
+</div>

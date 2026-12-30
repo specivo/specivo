@@ -39,7 +39,7 @@ class TestRestApi:
 
 class TestWebPage:
     async def test_deep_page_renders_clamped(self, auth_client: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
-        from specivo.web.pages import search as search_page
+        from specivo.services import search_unified
 
         seen: dict[str, Any] = {}
 
@@ -47,7 +47,7 @@ class TestWebPage:
             seen.update(kwargs)
             return [], 0, {}
 
-        monkeypatch.setattr(search_page._search_svc, "search", _spy)
+        monkeypatch.setattr(search_unified._core, "search", _spy)
         resp = await auth_client.get(
             "/search/",
             params={"q": "budget", "mode": "keyword", "page": 99_999},
@@ -62,6 +62,7 @@ class TestMcpTool:
         self, db_session: AsyncSession, admin_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from specivo.mcp import tools
+        from specivo.services import search_unified
 
         seen: dict[str, Any] = {}
 
@@ -69,7 +70,7 @@ class TestMcpTool:
             seen.update(kwargs)
             return [], 0, {}
 
-        monkeypatch.setattr(tools._search_svc, "search", _spy)
+        monkeypatch.setattr(search_unified._core, "search", _spy)
         user: User = admin_client.state.user
         await tools._search(db_session, user, "budget", limit=10_000_000, mode="keyword")
         assert seen["limit"] == MCP_SEARCH_MAX_LIMIT

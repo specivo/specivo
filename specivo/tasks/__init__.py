@@ -11,6 +11,7 @@ from celery.schedules import crontab
 from celery.signals import after_setup_logger, after_setup_task_logger, worker_init, worker_process_init
 
 from specivo.core.celery_beat import default_schedule_file
+from specivo.core.constants import CONVERSATION_RETENTION_AT
 from specivo.core.task_limits import FamilyTimeLimits
 
 # Use REDIS_URL env var directly for the broker — avoids triggering
@@ -37,7 +38,7 @@ _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 #: it only keeps the delta log (which every report also reads) short.
 _AI_USAGE_COMPACT_INTERVAL_SECONDS = 60
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
-_REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
+_REPOSITORY_SWEEP_INTERVAL_SECONDS = 60
 # Mirrors specivo.services.audit_throttle.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS = 120
 # Mirrors specivo.tasks.valkey_memory.CHECK_INTERVAL_SECONDS; a literal for the same reason.
@@ -85,6 +86,8 @@ celery_app.config_from_object(
         "task_routes": {
             "specivo.tasks.embeddings.embed_search_sources": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.embeddings.backfill_model_embeddings": {"queue": EMBEDDING_QUEUE},
+            "specivo.tasks.embeddings.embed_conversation_chunks": {"queue": EMBEDDING_QUEUE},
+            "specivo.tasks.embeddings.embed_missing_conversation_chunks": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.media.probe_media_file": {"queue": MEDIA_QUEUE},
             "specivo.tasks.media.refresh_media_tools_report": {"queue": MEDIA_QUEUE},
         },
@@ -110,6 +113,34 @@ celery_app.config_from_object(
             "ensure-conversation-partitions": {
                 "task": "specivo.tasks.conversations.ensure_conversation_partitions",
                 "schedule": 86400,  # daily
+            },
+            "dispatch-project-purges": {
+                "task": "specivo.tasks.project_purge.dispatch_project_purges",
+                "schedule": 60,
+                "options": {"expires": 55},
+            },
+            # The search index of meetings and chats, then the embeddings a lost task left out
+            # (also queued at worker start).
+            "index-conversations": {
+                "task": "specivo.tasks.conversations.index_conversations",
+                "schedule": crontab(minute=50, hour=2),
+            },
+            # Conversations past CONVERSATION_RETENTION_*_MONTHS, or the days a project or a chat asks for.
+            "apply-conversation-retention": {
+                "task": "specivo.tasks.conversations.apply_conversation_retention",
+                "schedule": crontab(minute=CONVERSATION_RETENTION_AT.minute, hour=CONVERSATION_RETENTION_AT.hour),
+            },
+            # Confirmed requests to erase a person (also queued by the confirmation).
+            "run-conversation-erasures": {
+                "task": "specivo.tasks.conversations.run_conversation_erasures",
+                "schedule": 600.0,
+                "options": {"expires": 590},
+            },
+            # Imports of chats' older history from export files (also queued when one starts).
+            "run-chat-history-imports": {
+                "task": "specivo.tasks.conversations.run_chat_history_imports",
+                "schedule": 600.0,
+                "options": {"expires": 590},
             },
             "purge-wiki-trash": {
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",
@@ -167,6 +198,11 @@ celery_app.config_from_object(
             "sweep-conversation-orphans": {
                 "task": "specivo.tasks.conversations.sweep_conversation_orphans",
                 "schedule": crontab(minute=50, hour=2),
+            },
+            # Client requests of chats that wait too long: who is responsible is told, then the managers.
+            "sweep-request-gaps": {
+                "task": "specivo.tasks.conversations.sweep_request_gaps",
+                "schedule": 300.0,
             },
             # The media worker says again what it found (the report expires without it), so the
             # admin dashboard and the probe sweep know a media worker is there.
@@ -259,6 +295,7 @@ celery_app.config_from_object(
             "sweep-repository-deliveries": {
                 "task": "specivo.tasks.repositories.sweep_repository_deliveries",
                 "schedule": _REPOSITORY_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _REPOSITORY_SWEEP_INTERVAL_SECONDS - 5},
             },
             # Suggested links from the embeddings: recomputed per project once a day, on top of the
             # incremental updates queued whenever an issue or page is embedded again.
@@ -427,6 +464,7 @@ from specivo.tasks import (  # noqa: E402, F401
     media,
     meetings,
     notifications,
+    project_purge,
     recurring,
     repositories,
     search,

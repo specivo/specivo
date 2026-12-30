@@ -1,0 +1,93 @@
+{# The one menu of every message, which conversation.js puts under the message whose button was pressed, and its
+   dialogs. Only the actions the reader may do are here; the REST routes check each again. An action about a client
+   request belongs next to "Mark as a request". #}
+{% from "components/filter_combobox.html" import issue_combobox, pick_combobox %}
+{% from "pages/conversations/_macros.html" import dialog_head, dialog_foot, field_error, chosen_person %}
+{% macro quoted(id) %}
+<div class="sp-select-source">
+  <p class="form-label" id="{{ id }}-quoted">{% trans %}Message{% endtrans %} <span class="sp-select-parts" data-sp-chat-number></span></p>
+  <blockquote class="sp-select-quote" aria-labelledby="{{ id }}-quoted" data-sp-chat-quote data-testid="{{ id }}-quote"></blockquote>
+  <p class="form-hint" hidden data-sp-chat-quote-file data-testid="{{ id }}-from-file">{{ _('From an imported file') }}</p>
+</div>
+{% endmacro %}
+
+<div data-sp-chat-menu-home>
+<div class="sp-passage-menu" id="sp-chat-menu" role="group" aria-label="{{ _('Message actions') }}" hidden data-sp-chat-menu data-testid="message-menu-items">
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-chat-do="copy" data-testid="menu-copy">{% trans %}Copy link{% endtrans %}</button>
+  <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ chat_url | prefixed }}?tab=history" data-sp-chat-do="history" data-testid="menu-history">{% trans %}History{% endtrans %}</a>
+  {% if rights.manage %}
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-chat-do="link" data-sp-chat-live data-testid="menu-link">{% trans %}Link to an issue or page…{% endtrans %}</button>
+  {% if rights.issue %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-chat-do="issue" data-sp-chat-live data-testid="menu-issue">{% trans %}Create issue…{% endtrans %}</button>{% endif %}
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-chat-do="request" data-sp-chat-live data-testid="menu-request">{% trans %}Mark as a request{% endtrans %}</button>
+  {% if rights.redact %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-chat-do="redact" data-sp-chat-live data-testid="menu-redact">{% trans %}Hide text…{% endtrans %}</button>{% endif %}
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-review-delete" data-sp-chat-do="delete" data-sp-chat-undeleted data-testid="menu-delete">{% trans %}Delete message…{% endtrans %}</button>
+  {% endif %}
+</div>
+</div>
+
+{% if rights.manage %}
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-chat-link" aria-labelledby="sp-chat-link-title" data-sp-chat-dialog="link" data-testid="link-dialog">
+  <form class="sp-import-form" novalidate>
+    {{ dialog_head("sp-chat-link", _("Link to an issue or page")) }}
+    <div class="sp-import-body">
+      {{ quoted("sp-chat-link") }}
+      <div class="form-group">
+        <label class="form-label" for="sp-chat-link-target">{% trans %}Issue or page{% endtrans %}</label>
+        {{ issue_combobox("target", "sp-chat-link-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="link-target", maxlength=300, input_class="form-input", required=true, min_chars=2, hint_id="sp-chat-link-target-hint") }}
+        {{ field_error("sp-chat-link-target") }}
+        <p class="form-hint" id="sp-chat-link-target-hint">{% trans %}Type an issue key or a few words of its subject; a page as wiki:KEY/page-name.{% endtrans %}</p>
+      </div>
+    </div>
+    {{ dialog_foot("sp-chat-link", _("Link")) }}
+  </form>
+</dialog>
+
+{% if rights.issue %}
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-chat-issue" aria-labelledby="sp-chat-issue-title" data-sp-chat-dialog="issue" data-testid="issue-dialog">
+  <form class="sp-import-form" novalidate>
+    {{ dialog_head("sp-chat-issue", _("Create an issue from the message")) }}
+    <div class="sp-import-body">
+      {{ quoted("sp-chat-issue") }}
+      <p class="form-hint">{% trans %}The message is marked as a request, and the issue answers it.{% endtrans %}</p>
+      {% with field_id="sp-chat-issue", testid="issue" %}{% include "pages/conversations/_issue_fields.html" %}{% endwith %}
+    </div>
+    {{ dialog_foot("sp-chat-issue", _("Create issue")) }}
+  </form>
+</dialog>
+{% endif %}
+
+{% if rights.redact %}
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-chat-redact" aria-labelledby="sp-chat-redact-title" data-sp-chat-dialog="redact" data-testid="redact-dialog">
+  <form class="sp-import-form" novalidate>
+    {{ dialog_head("sp-chat-redact", _("Hide text of the message")) }}
+    <div class="sp-import-body">
+      <p>{% trans %}Hidden words read [redacted] for everyone, also in search and in the history. Only administrators of the project or the instance see them in the history. Nothing changes in the chat app.{% endtrans %}</p>
+      <fieldset class="sp-chat-choices">
+        <legend class="form-label">{% trans %}What to hide{% endtrans %} <span class="sp-select-parts" data-sp-chat-number></span></legend>
+        <label class="sp-meeting-choice"><input type="radio" name="what" value="all" checked data-testid="redact-all"> <span>{% trans %}The whole message{% endtrans %}</span></label>
+        <label class="sp-meeting-choice"><input type="radio" name="what" value="part" data-testid="redact-part"> <span>{% trans %}Only the words selected below{% endtrans %}</span></label>
+      </fieldset>
+      <div class="form-group">
+        <label class="form-label" for="sp-chat-redact-text">{% trans %}Text of the message{% endtrans %}</label>
+        <textarea id="sp-chat-redact-text" name="text" class="form-input" rows="5" readonly aria-describedby="sp-chat-redact-hint" data-testid="redact-text"></textarea>
+        {{ field_error("sp-chat-redact-text") }}
+        <p class="form-hint" hidden data-sp-chat-quote-file data-testid="sp-chat-redact-from-file">{{ _('From an imported file') }}</p>
+        <p class="form-hint" id="sp-chat-redact-hint" data-sp-chat-picked data-label="{{ _('Selected: %(words)s') }}">{% trans %}Select words with the mouse, by a long press, or with Shift and the arrow keys.{% endtrans %}</p>
+      </div>
+    </div>
+    {{ dialog_foot("sp-chat-redact", _("Hide text"), "danger") }}
+  </form>
+</dialog>
+{% endif %}
+
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-chat-delete" role="alertdialog" aria-labelledby="sp-chat-delete-title" aria-describedby="sp-chat-delete-what" data-sp-chat-dialog="delete" data-testid="delete-dialog">
+  <form class="sp-import-form" novalidate>
+    {{ dialog_head("sp-chat-delete", _("Delete the message?")) }}
+    <div class="sp-import-body">
+      {{ quoted("sp-chat-delete") }}
+      <p class="sp-purge-warning" id="sp-chat-delete-what"><strong>{% trans %}This cannot be undone.{% endtrans %}</strong> {% trans %}Its text, its earlier versions and what is known of its files are deleted for everyone. The chat shows [deleted] in its place. Nothing changes in the chat app.{% endtrans %}</p>
+    </div>
+    {{ dialog_foot("sp-chat-delete", _("Delete message"), "danger") }}
+  </form>
+</dialog>
+{% endif %}

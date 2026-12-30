@@ -21,7 +21,7 @@ that channel on for that category.
 
 | Category | What it covers |
 |---|---|
-| **Mentions and assignments** | You were mentioned or assigned, and replies to your comments. **In-app** is always on and cannot be changed. |
+| **Mentions and assignments** | You were mentioned or assigned, replies to your comments, and [client requests](../integrations/client-requests.md#reminders) in chats that are overdue or assigned to you. **In-app** is always on and cannot be changed. |
 | **Comments** | New comments on issues you follow |
 | **Status and field changes** | Status changes and other field changes on issues you follow |
 
@@ -42,8 +42,8 @@ notification goes straight to **Done**.
 
 **Delay before e-mail for comments (minutes)** is the time Specivo waits before mailing a comment or
 other event, from 0 to 60. The default is 10. During the wait, more events on the same issue join the
-same mail, and reading the notification in the app cancels the mail. Mentions and assignments are always
-sent at once.
+same mail, and reading the notification in the app cancels the mail. Mentions, assignments and
+client requests are always sent at once.
 
 ## Announcements
 

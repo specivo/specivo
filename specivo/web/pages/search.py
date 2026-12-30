@@ -22,10 +22,12 @@ from specivo.core.sql_ids import id_in
 from specivo.models.project import Project
 from specivo.models.search_impression import CHANNEL_WEB
 from specivo.schemas.search import SearchFilters, count_label
-from specivo.services import search_impressions, search_projects, search_trace
+from specivo.services import search_impressions, search_projects, search_trace, search_unified
 from specivo.services.audit_best_effort import best_effort_audit
+from specivo.services.conversation_urls import chat_url_of_ref
 from specivo.services.project_service import ProjectService
 from specivo.services.search_keyword import SearchTimeoutError
+from specivo.services.search_passages import KINDS_OF_SCOPE
 from specivo.services.search_service import SearchService
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import get_templates, get_web_reader, refuse_anonymous_web
@@ -107,19 +109,14 @@ async def search_page(  # noqa: PLR0913
 
     tag_clean = _clean_tag_names(tag)
     if tag_clean:
-        # Tags only attach to issues and wiki pages, so coerce non-taggable
-        # scopes to "all" (which the service narrows to issues + wiki).
-        if scope not in ("issues", "wiki"):
-            scope = "all"
         if active_filters is None:
             active_filters = SearchFilters(tag_names=tag_clean)
         else:
             active_filters = active_filters.model_copy(update={"tag_names": tag_clean})
 
-    if not q.strip() and active_filters is not None and not tag_clean:
-        scope = "issues"  # only issues carry metadata
+    scope = _scope_with(active_filters, scope, q)
     criteria = _SearchPageQuery(q, mode, scope, project_ids, paging, active_filters)
-    results, total, type_counts, lower_bound, trace = await _results(db, user, criteria)
+    found, trace = await _results(db, user, criteria)
 
     # Audit log the search/filter query. Never for an anonymous visitor: the
     # log exists to attribute a search to somebody, a crawler would add a row
@@ -132,7 +129,7 @@ async def search_page(  # noqa: PLR0913
             db,
             request,
             user,
-            _WebSearch(q, mode, scope, project_ids, paging.offset, active_filters, results, total, type_counts, trace),
+            _WebSearch(q, mode, scope, project_ids, paging.offset, active_filters, found, trace),
         )
 
     templates = get_templates()
@@ -143,6 +140,7 @@ async def search_page(  # noqa: PLR0913
             "user": user,
             "anonymous": anonymous,
             "active_page": "search",
+            "chat_url_of_ref": chat_url_of_ref,
             "query": q,
             "mode": mode,
             "scope": scope,
@@ -153,11 +151,13 @@ async def search_page(  # noqa: PLR0913
             "mv_label": mv_label,
             "ma": ma,
             "tags": [{"name": n} for n in tag_clean],
-            "results": results,
-            "total": total,
-            **_count_labels(q, mode, total, type_counts, lower_bound=lower_bound),
+            "results": found.results,
+            "total": found.total,
+            **_count_labels(q, mode, found),
             "paging": paging,
-            "type_counts": type_counts,
+            "type_counts": found.type_counts,
+            # Set when meetings and chats were searched, and only for the last 12 months.
+            "window": found.window,
             # Result links carry it with their rank, so the item view can record the open.
             "search_id": search_id,
         },
@@ -174,9 +174,7 @@ class _WebSearch:
     project_ids: list[int] | None
     offset: int
     filters: SearchFilters | None
-    results: list
-    total: int
-    type_counts: dict[str, int]
+    found: search_unified.SearchPage
     trace: search_trace.SearchTrace
 
 
@@ -195,8 +193,8 @@ async def _log_search(db: AsyncSession, request: Request, user: User, search: _W
             channel=CHANNEL_WEB,
             mode="hybrid" if search.mode == "hybrid" else "keyword",
             scope=search.scope,
-            results=search.results,
-            total=search.total,
+            results=search.found.results,
+            total=search.found.total,
             offset=search.offset,
             project_id=search.project_ids[0] if search.project_ids and len(search.project_ids) == 1 else None,
             filters=search_impressions.filter_names(search.filters)
@@ -208,23 +206,24 @@ async def _log_search(db: AsyncSession, request: Request, user: User, search: _W
     return str(search_id) if search_id is not None else ""
 
 
-def _count_labels(
-    q: str, mode: str, total: int, type_counts: dict[str, int], *, lower_bound: bool = False
-) -> dict[str, Any]:
+def _count_labels(q: str, mode: str, found: search_unified.SearchPage) -> dict[str, Any]:
     """The total and per-type counts as shown: ``1000+`` once keyword search stopped counting.
 
     Only keyword search caps its counts: a query *q* in any *mode* but hybrid
     (see :func:`_keyword_or_hybrid`). When hybrid search's total is a
-    *lower_bound* (see ``SearchService.hybrid_page``), it and every per-type
+    lower bound (see ``SearchService.hybrid_page``), it and every per-type
     count read ``N+``: they count the same fused lists. Filter and tag
     listings count exactly.
     """
     capped = bool(q.strip()) and mode != "hybrid"
 
     def label(n: int) -> str:
-        return f"{n}+" if lower_bound else count_label(n, capped=capped)
+        return f"{n}+" if found.total_is_lower_bound else count_label(n, capped=capped)
 
-    return {"total_label": label(total), "count_labels": {name: label(n) for name, n in type_counts.items()}}
+    return {
+        "total_label": label(found.total),
+        "count_labels": {name: label(n) for name, n in found.type_counts.items()},
+    }
 
 
 async def _metadata_filter_labels(
@@ -274,6 +273,18 @@ def _metadata_filter(mf: str, mv: str, ma: int) -> tuple[SearchFilters | None, s
     return None, "", ""
 
 
+def _scope_with(filters: SearchFilters | None, scope: str, q: str) -> str:
+    """*scope*, or the one that fits *filters*: a tab that can hold no match is left."""
+    if filters is None:
+        return scope
+    if filters.tag_names:
+        # Tags only attach to issues and wiki pages ("all" is narrowed to them by the service).
+        return scope if scope in ("issues", "wiki") else "all"
+    if not q.strip():
+        return "issues"  # only issues carry metadata
+    return "all" if scope in KINDS_OF_SCOPE else scope
+
+
 def _clean_tag_names(tag: list[str]) -> list[str]:
     """The real-tag filter from repeated ``tag=`` params (a comma-separated value is split too).
 
@@ -294,10 +305,7 @@ def _clean_tag_names(tag: list[str]) -> list[str]:
     return tag_clean
 
 
-_SearchOutcome = tuple[list, int, dict[str, int]]
-
-
-async def _guarded(run: Awaitable[_SearchOutcome], message: str, *args: object) -> _SearchOutcome:
+async def _guarded(run: Awaitable[search_unified.SearchPage], message: str, *args: object) -> search_unified.SearchPage:
     """Await a search; a failure is logged with *message* and shows as no results."""
     try:
         return await run
@@ -307,7 +315,7 @@ async def _guarded(run: Awaitable[_SearchOutcome], message: str, *args: object) 
     except Exception:
         logging.getLogger(__name__).exception(message, *args)
     search_trace.note_failure()
-    return [], 0, {}
+    return search_unified.SearchPage([], 0, {})
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,7 +330,18 @@ class _SearchPageQuery:
 
 async def _results(
     db: AsyncSession, user: User, criteria: _SearchPageQuery
-) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
+) -> tuple[search_unified.SearchPage, search_trace.SearchTrace]:
+    """The page of results, and the model a hybrid search ranked them with."""
+    if criteria.query.strip():
+        return await _keyword_or_hybrid(db, user, criteria)
+    if criteria.filters is None:
+        return search_unified.SearchPage([], 0, {}), search_trace.SearchTrace()
+    message = "Tag filter search failed" if criteria.filters.tag_names else "Metadata filter search failed"
+    return await _guarded(_listing(db, user, criteria), message), search_trace.SearchTrace()
+
+
+async def _listing(db: AsyncSession, user: User, criteria: _SearchPageQuery) -> search_unified.SearchPage:
+    """What the filters alone match, without a query."""
     kwargs: dict[str, Any] = {
         "user": user,
         "project_ids": criteria.project_ids,
@@ -330,42 +349,32 @@ async def _results(
         "limit": criteria.paging.limit,
         "filters": criteria.filters,
     }
-    if criteria.query.strip():
-        return await _keyword_or_hybrid(db, criteria, kwargs)
-    if criteria.filters is None:
-        return [], 0, {}, False, search_trace.SearchTrace()
-    if criteria.filters.tag_names:
-        result = await _guarded(
-            _search_svc.filter_tagged(db, scope=criteria.scope, **kwargs),
-            "Tag filter search failed",
-        )
-    else:
-        result = await _guarded(_search_svc.filter_issues(db, **kwargs), "Metadata filter search failed")
-    return *result, False, search_trace.SearchTrace()
+    if criteria.filters is not None and criteria.filters.tag_names:
+        return search_unified.SearchPage(*await _search_svc.filter_tagged(db, scope=criteria.scope, **kwargs))
+    return search_unified.SearchPage(*await _search_svc.filter_issues(db, **kwargs))
 
 
 async def _keyword_or_hybrid(
-    db: AsyncSession, criteria: _SearchPageQuery, kwargs: dict[str, Any]
-) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
-    """Then whether hybrid search has only a lower bound for the total, and the model it ranked with."""
-    lower_bound = False
-
-    async def hybrid() -> _SearchOutcome:
-        nonlocal lower_bound
-        page = await _search_svc.hybrid_page(db, criteria.query, scope=criteria.scope, **kwargs)
-        lower_bound = page.total_is_lower_bound
-        return page.results, page.total, page.type_counts
-
-    run = (
-        hybrid()
-        if criteria.mode == "hybrid"
-        else _search_svc.search(db, criteria.query, scope=criteria.scope, **kwargs)
+    db: AsyncSession, user: User, criteria: _SearchPageQuery
+) -> tuple[search_unified.SearchPage, search_trace.SearchTrace]:
+    wanted = search_unified.SearchRequest(
+        query=criteria.query,
+        mode="hybrid" if criteria.mode == "hybrid" else "keyword",
+        scope=criteria.scope,
+        project_ids=criteria.project_ids,
+        offset=criteria.paging.offset,
+        limit=criteria.paging.limit,
+        filters=criteria.filters,
     )
     with search_trace.tracing() as trace:
-        outcome = await _guarded(
-            run, "Search failed for q=%r scope=%s mode=%s", criteria.query, criteria.scope, criteria.mode
+        found = await _guarded(
+            search_unified.search(db, user, wanted),
+            "Search failed for q=%r scope=%s mode=%s",
+            criteria.query,
+            criteria.scope,
+            criteria.mode,
         )
-    return *outcome, lower_bound, trace
+    return found, trace
 
 
 async def _audit_search(
@@ -379,8 +388,8 @@ async def _audit_search(
             query=search.q,
             mode=search.mode,
             scope=search.scope,
-            result_count=search.total,
-            type_counts=search.type_counts or None,
+            result_count=search.found.total,
+            type_counts=search.found.type_counts or None,
             request=request,
             event_id=search_id,
         )

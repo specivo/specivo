@@ -40,7 +40,8 @@ and the main side's own check of the file's first bytes (``main_side``:
 overrule the verdict. Nothing else deletes: no ffprobe or no worker
 (``unavailable``), a timeout, a kill or crash, an unreadable file
 (permissions) or any other failure keep the file, and those that may pass
-are retried.
+are retried. While a legal hold keeps the meeting, a rejected recording
+stays too, only to be downloaded (:func:`_kept_by_hold`).
 
 The verdict comes from the media worker, which is not trusted: a worker
 taken over through a decoder bug could get the recordings it is given
@@ -351,9 +352,10 @@ async def apply_result(
         return None
     attempts, kept = row
     result = _validated(raw)
-    discard = rejected(result)
+    on_hold = rejected(result) and await _kept_by_hold(session, meeting_id)
+    discard = rejected(result) and not on_hold
     # A discarded upload leaves no file to keep download only.
-    values = _stored_values(result, int(attempts), now, bool(kept) and not discard)
+    values = _stored_values(result, int(attempts), now, on_hold or (bool(kept) and not discard))
     if discard:
         values.update(
             media_attachment_id=None,
@@ -384,6 +386,26 @@ async def apply_result(
             await playback_copy.drop_replaced_original(session, meeting)
         await domain_events.meeting_media_changed(session, meeting, None)
     return result
+
+
+async def _kept_by_hold(session: AsyncSession, meeting_id: int) -> bool:
+    """Whether a legal hold keeps the recording although it was rejected: it is then only downloaded.
+
+    A rejected playback copy may go, since the original takes its place. The
+    meeting's row lock comes first: setting a hold waits for it.
+    """
+    from specivo.conversations import api as conversations
+
+    row = (
+        await session.execute(
+            select(Meeting.conversation_id, Meeting.media_original_attachment_id)
+            .where(Meeting.id == meeting_id)
+            .with_for_update()
+        )
+    ).first()
+    if row is None or row[1] is not None:
+        return False
+    return bool(await conversations.retention.held_among(session, [row[0]]))
 
 
 async def _audit_download_only_lifted(session: AsyncSession, meeting: Meeting, attachment_id: int) -> None:

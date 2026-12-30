@@ -10,24 +10,17 @@ Serial: the tools run on the process-global engine and MCP session state.
 
 from __future__ import annotations
 
-import dataclasses
-import re
-from collections.abc import Awaitable, Callable
-from typing import Any
-
 import pytest
-from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import server
 from specivo.mcp.auth import mcp_raw_key_var
-from tests.integration.leak_harness import wanted
-from tests.integration.leak_mcp import MCP_READS, MCP_RESOURCES, MCP_WRITES, McpRead, McpResource, McpWrite
+from tests.integration.leak_mcp import MCP_READS, MCP_RESOURCES, MCP_WRITES, McpResource, McpWrite
+from tests.integration.leak_mcp_harness import answer, keyed, read_problems, tool
 from tests.integration.leak_world import (
     READERS,
     REDACTED,
     CanaryWorld,
-    Reader,
 )
 from tests.integration.leak_writes import fingerprint
 from tests.integration.mcp_meeting_world import call, use_test_session  # noqa: F401
@@ -40,75 +33,13 @@ pytestmark = [
 ]
 
 #: Readers that can call a tool: they hold an API key (anonymous visitors have none).
-KEYED = tuple(r for r in READERS if r.who is not None and r.api)
-ToolFn = Callable[..., Awaitable[str]]
-
-
-def tool(name: str) -> ToolFn:
-    return server.mcp._tool_manager.get_tool(name).fn  # type: ignore[no-any-return]
-
-
-async def _answer(
-    cw: CanaryWorld, db: AsyncSession, reader: Reader, fn: ToolFn, kwargs: dict[str, Any]
-) -> tuple[str, bool]:
-    """What *reader* gets from the tool (an error counts as the answer) and whether the call failed.
-
-    A failed call rolls the shared session back, which expires the world's rows: they are read again.
-    """
-    assert reader.who is not None
-    try:
-        return await call(cw.world, reader.who, fn, **kwargs), False
-    except ToolError as exc:
-        for row in (cw.world.project, cw.world.other, *cw.world.users.values(), *cw.world.issues.values()):
-            await db.refresh(row)
-        return str(exc), True
-
-
-MISSING_NUMBER = 999_999
-
-
-def _norm(text: str, number: int) -> str:
-    """The text with the meeting number made neutral, so two refusals compare equal."""
-    return re.sub(rf"/{number}(?![0-9])", "/N", text)
-
-
-async def _read_problems(cw: CanaryWorld, entry: McpRead, db: AsyncSession) -> list[str]:
-    problems: list[str] = []
-    fn = tool(entry.tool)
-    forbidden = (*(f for f in cw.forbidden if not (entry.echoes_ref and f == cw.meeting_ref)), REDACTED)
-    gone = dataclasses.replace(cw, number=MISSING_NUMBER)
-    for reader in KEYED:
-        if reader.named(entry.skip_readers):
-            continue
-        text, failed = await _answer(cw, db, reader, fn, entry.args(cw))
-        where = f"[{entry.id}] {reader.name}"
-        if entry.echoes_ref and not reader.may_open:
-            missing, _ = await _answer(cw, db, reader, fn, entry.args(gone))
-            if _norm(text, cw.number) != _norm(missing, MISSING_NUMBER):
-                problems.append(
-                    f"{where}: differs from a missing meeting's answer: {text[:160]!r} vs {missing[:160]!r}"
-                )
-        if REDACTED in text:
-            problems.append(f"{where}: redacted words in the answer")
-        if not reader.controls:
-            continue
-        if entry.absent_for_all or not reader.may_open:
-            problems += [f"{where}: {s!r} in the answer" for s in forbidden if s in text]
-        else:
-            if failed:
-                problems.append(f"{where}: refused: {text[:200]}")
-            problems += [
-                f"{where}: {wanted(t, cw)!r} missing from the answer (positive control)"
-                for t in entry.shows
-                if wanted(t, cw) not in text
-            ]
-    return problems
+KEYED = keyed(READERS)
 
 
 async def test_no_mcp_read_tool_leaks_the_restricted_meeting(db_session: AsyncSession, canary: CanaryWorld) -> None:
     problems: list[str] = []
     for entry in MCP_READS:
-        problems += await _read_problems(canary, entry, db_session)
+        problems += await read_problems(canary, entry, db_session, KEYED, (REDACTED,))
     assert not problems, f"{len(problems)} problems:\n" + "\n".join(problems)
 
 
@@ -162,7 +93,7 @@ async def _write_problems(cw: CanaryWorld, db: AsyncSession, who: str, entries: 
     problems: list[str] = []
     for entry in entries:
         before = await fingerprint(db, cw)
-        text, failed = await _answer(cw, db, next(r for r in READERS if r.who == who), tool(entry.tool), entry.args(cw))
+        text, failed = await answer(cw, db, next(r for r in READERS if r.who == who), tool(entry.tool), entry.args(cw))
         after = await fingerprint(db, cw)
         where = f"[{entry.id}] {who}"
         if who == "agent":

@@ -13031,6 +13031,11 @@ msgstr "Enviado"
 msgid "Recording"
 msgstr "Grabación"
 
+#: specivo/templates/themes/default/pages/conversations/_settings.html:36
+msgctxt "chat"
+msgid "Recording"
+msgstr "Grabación"
+
 #: specivo/templates/themes/default/pages/admin/speech.html:198
 #: specivo/templates/themes/default/pages/admin/speech.html:217
 #: specivo/templates/themes/default/pages/meetings/_speech_panel.html:55
@@ -14929,6 +14934,11 @@ msgstr "Pasos por hilo"
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:15
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:60
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:46
+msgid "Thread"
+msgstr "Hilo"
+
+#: specivo/templates/themes/default/pages/conversations/_chat.html:53
+msgctxt "chat"
 msgid "Thread"
 msgstr "Hilo"
 
@@ -19099,6 +19109,10 @@ msgstr[1] "%(count)s activas"
 
 #: specivo/templates/themes/default/pages/dashboard/_sessions.html:22
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:62
+msgctxt "agent session"
+msgid "Unknown client"
+msgstr "Cliente desconocido"
+
 msgid "Unknown client"
 msgstr "Cliente desconocido"
 
@@ -25188,6 +25202,12 @@ msgstr "Crear feed"
 msgid "Home"
 msgstr "Inicio"
 
+#: specivo/templates/themes/default/pages/clients/_form.html:30
+#: specivo/templates/themes/default/pages/clients/client.html:50
+msgctxt "client project"
+msgid "Home"
+msgstr "Inicio"
+
 #: specivo/templates/themes/default/pages/notifications.html:40
 msgid "Notification settings"
 msgstr "Ajustes de notificaciones"
@@ -26078,9 +26098,13 @@ msgstr "Subagente de"
 msgid "Session #%(id)s"
 msgstr "Sesión #%(id)s"
 
+msgid "Client"
+msgstr "Cliente"
+
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
+msgctxt "agent session"
 msgid "Client"
 msgstr "Cliente"
 

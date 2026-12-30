@@ -733,6 +733,15 @@ async def test_private_content_is_absent_from_the_search_page(client: AsyncClien
     assert "must never be served" not in resp.text
 
 
+async def test_the_search_page_offers_no_meetings_or_chats(client: AsyncClient, live: World) -> None:
+    for scope in ("all", "meetings"):
+        resp = await client.get(f"/search/?q={TERM}&scope={scope}")
+        assert resp.status_code == 200
+        assert 'data-value="issues"' in resp.text
+        for absent in ('data-value="meetings"', 'data-value="chats"', "search-window", "result-type-passage"):
+            assert absent not in resp.text, (scope, absent)
+
+
 async def test_the_search_page_refuses_a_project_filter_it_may_not_read(client: AsyncClient, live: World) -> None:
     """A real-but-unreadable key and a key naming nothing are refused alike."""
     unreadable = f"/search/?q={TERM}&project_key={live.private.key}"

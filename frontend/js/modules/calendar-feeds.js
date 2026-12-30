@@ -106,6 +106,15 @@ export function initCalendarFeeds() {
         const field = target.closest(URL_FIELD);
         if (field) selectAll(field);
     });
+    const form = page.querySelector('.sp-calfeed-form');
+    if (form) {
+        const requests = form.querySelector('input[name="kinds"][value="requests"]');
+        form.addEventListener('change', (event) => {
+            if (requests && event.target.matches('input[name="scope"]')) {
+                requests.checked = event.target.value === 'me';
+            }
+        });
+    }
     page.addEventListener('submit', (event) => {
         const form = event.target;
         if (!form || !form.matches || !form.matches('.sp-calfeed-form')) return;

@@ -75,6 +75,8 @@ PERMISSION_KINDS: Mapping[Permission, PermissionKind] = MappingProxyType(
         P.SET_ISSUES_PRIVATE: W,
         P.VIEW_PRIVATE_ISSUES: R,
         P.MANAGE_DECISIONS: W,
+        # A client's notes (client_access.manageable).
+        P.MANAGE_CLIENTS: WR,
         # --- Project management ---
         P.MANAGE_MEMBERS: W,
         P.MANAGE_VERSIONS: W,
@@ -94,6 +96,11 @@ PERMISSION_KINDS: Mapping[Permission, PermissionKind] = MappingProxyType(
         # and the MCP tool (speech.job_status.sees_service_details).
         P.MANAGE_MEETINGS: WR,
         P.DELETE_MEETINGS: W,
+        # --- Conversations ---
+        P.VIEW_CONVERSATIONS: R,
+        P.MANAGE_CONVERSATIONS: W,
+        P.INGEST_CONVERSATIONS: W,
+        P.DELETE_CONVERSATIONS: W,
         # --- Time tracking ---
         P.VIEW_TIME_ENTRIES: R,
         P.LOG_TIME: W,

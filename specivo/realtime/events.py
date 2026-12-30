@@ -203,7 +203,13 @@ class LiveEvent:
         )
 
     def entity_id(self) -> Any:
-        """The id the hub's duplicate check uses next to type and topic."""
+        """What the hub's duplicate check uses next to type and topic.
+
+        One commit can change a conversation in several ways, each with its own event, and a page listens for
+        the kind it shows: only an event that names the same fields says the same.
+        """
+        if "conversation_id" in self.payload:
+            return self.payload["conversation_id"], tuple(self.payload.get("changed", ()))
         for key in ("issue_id", "meeting_id", "project_id", "notification_id"):
             if key in self.payload:
                 return self.payload[key]

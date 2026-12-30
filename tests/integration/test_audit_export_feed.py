@@ -142,7 +142,8 @@ async def test_security_profile_leaves_text_out_and_full_keeps_it(
 ) -> None:
     base = _base_time()
     row = SecurityAuditLog(
-        event_type=AuditEvent.SEARCH_QUERY.value, details={"query": "salary review", "results": 3, "title": "Plan"}
+        event_type=AuditEvent.SEARCH_QUERY.value,
+        details={"query": "salary review", "on_behalf_of": 7, "results": 3, "title": "Plan"},
     )
     row.created_at = base
     db_session.add(row)
@@ -153,8 +154,8 @@ async def test_security_profile_leaves_text_out_and_full_keeps_it(
 
     [secure], _ = _lines(default.text)
     [everything], _ = _lines(full.text)
-    assert secure["details"] == {"results": 3}
-    assert everything["details"] == {"query": "salary review", "results": 3, "title": "Plan"}
+    assert secure["details"] == {"on_behalf_of": 7, "results": 3}
+    assert everything["details"] == {"query": "salary review", "on_behalf_of": 7, "results": 3, "title": "Plan"}
 
 
 async def test_empty_page_returns_the_same_cursor(admin_client: AsyncClient) -> None:

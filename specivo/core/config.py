@@ -7,7 +7,7 @@ from functools import lru_cache
 from importlib.metadata import version as _pkg_version
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from specivo.core.constants import MEETING_MEDIA_MAX_SIZE_MB_CEILING
@@ -219,7 +219,7 @@ class DatabaseUrlError(ValueError):
     """A DATABASE_URL Specivo refuses. The message never holds the URL (it has the password)."""
 
 
-def normalize_database_url(url: str) -> str:
+def normalize_database_url(url: str, *, setting: str = "DATABASE_URL") -> str:
     """``url`` as Specivo connects with it: through asyncpg, with libpq's TLS mode spelled the asyncpg way.
 
     - Any PostgreSQL URL (``postgresql://``, ``postgres://``, ``postgresql+psycopg://``)
@@ -247,21 +247,21 @@ def normalize_database_url(url: str) -> str:
     for option, variable in _LIBPQ_SSL_FILE_OPTIONS.items():
         if option in query:
             raise DatabaseUrlError(
-                f"DATABASE_URL holds {option}=, which the database driver does not read from the URL. "
+                f"{setting} holds {option}=, which the database driver does not read from the URL. "
                 f"Remove it and set {variable} to the file's path in the containers' environment (.env) "
                 f"instead. See {GUIDE_DATABASE_TLS_URL}"
             )
     unsupported = [option for option in _LIBPQ_ONLY_OPTIONS if option in query]
     if unsupported:
         raise DatabaseUrlError(
-            f"DATABASE_URL holds {', '.join(unsupported)}, which the database driver (asyncpg) does not support. "
+            f"{setting} holds {', '.join(unsupported)}, which the database driver (asyncpg) does not support. "
             f"Remove it; for TLS, sslmode= (or ssl=) and the PGSSL* variables are what it reads. "
             f"See {GUIDE_DATABASE_TLS_URL}"
         )
     if "sslmode" in query:
         mode = query.pop("sslmode")
         if isinstance(mode, tuple) or ("ssl" in query and query["ssl"] != mode):
-            raise DatabaseUrlError("DATABASE_URL sets the TLS mode more than once (sslmode= and ssl=). Keep one.")
+            raise DatabaseUrlError(f"{setting} sets the TLS mode more than once (sslmode= and ssl=). Keep one.")
         query["ssl"] = mode
         changed = True
     if not changed:
@@ -286,6 +286,7 @@ class Settings(BaseSettings):
 
     # Database — no defaults, MUST be set via .env or the environment
     database_url: str = Field(repr=False)
+    database_replica_url: str = Field(default="", repr=False)
 
     # Redis — no default, MUST be set via .env or the environment
     redis_url: str = Field(repr=False)
@@ -518,6 +519,14 @@ class Settings(BaseSettings):
     # 1, still keeps the current month and the whole month before it.
     credential_audit_retention_months: int = Field(default=24, ge=0)
 
+    # Conversations: whole months kept per kind (UTC, besides the current one), 0 keeps everything.
+    # Older months are deleted daily (``apply_conversation_retention``) with their history, hidden
+    # text and search index. Environment settings for the same reason as the audit log's: a lower
+    # value deletes for good. A project or a chat may ask for less, never for more.
+    conversation_retention_chat_months: int = Field(default=24, ge=0, le=1200)
+    conversation_retention_email_months: int = Field(default=36, ge=0, le=1200)
+    conversation_retention_meeting_months: int = Field(default=0, ge=0, le=1200)
+
     # Wiki trash: days a deleted page stays restorable before the daily purge
     # deletes it for good, with its history, comments and attachments. 0 keeps
     # the trash forever.
@@ -615,6 +624,10 @@ class Settings(BaseSettings):
     # meanwhile (specivo.services.embedding_model_lifecycle). 0 never drops one
     # on its own; an administrator drops it.
     embedding_retired_drop_after_days: int = Field(default=7, ge=0)
+    # Which text of meetings and chats is embedded for semantic search:
+    # "recent" (said in the last 12 months, what a search covers unless it
+    # names dates), "all", or "off". Full-text search covers all of it always.
+    conversation_embeddings: Literal["recent", "all", "off"] = "recent"
     # AI usage charts and spend reports per minute one user may load (the My
     # AI usage page, the report pages, the report API and CSV, the MCP report
     # tool; specivo.core.ai_report_limits). Each one groups and converts a
@@ -684,9 +697,14 @@ class Settings(BaseSettings):
     # beyond wait for the next window. Kept in Valkey, so it applies only with
     # RATE_LIMIT_ENABLED on.
     issue_mirror_issues_per_hour: int = Field(default=60, ge=1)
+    # The same for new comments on mirrored issues.
+    issue_mirror_comments_per_hour: int = Field(default=300, ge=1)
 
     # AI usage ingest (``/api/v1/ai-usage/ingest``): batches per minute per account.
     ai_usage_ingest_rate_limit_per_minute: int = Field(default=60, ge=1)
+
+    # Chat ingest (``/api/v1/conversation-sources/{id}/``): calls per minute per source.
+    conversation_ingest_rate_limit_per_minute: int = Field(default=600, ge=1)
 
     # Hermes event receiver (``/api/v1/hermes/events/{token}/``): the largest
     # body accepted (a ``post_tool_call`` carries the tool's raw input and
@@ -749,10 +767,10 @@ class Settings(BaseSettings):
             return self.sso_idp_recheck_minutes
         return self.access_token_expire_minutes
 
-    @field_validator("database_url")
+    @field_validator("database_url", "database_replica_url")
     @classmethod
-    def database_url_for_asyncpg(cls, v: str) -> str:
-        return normalize_database_url(v)
+    def database_url_for_asyncpg(cls, v: str, info: ValidationInfo) -> str:
+        return normalize_database_url(v, setting=(info.field_name or "database_url").upper())
 
     @field_validator("smtp_message_id_domain")
     @classmethod

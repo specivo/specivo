@@ -22,10 +22,13 @@ selection of the meeting's passages: ``excerpt_id`` or ``parts``
   false for a meeting of its participants only, and is ignored in a meeting
   with redactions (only the link and anchor; ``quote_not_copied_reason``).
 
-Quotes for the Meetings block of an issue or page (``passage_link_reads``):
+Quotes of an issue or page (``conversation_quotes``), of meetings and chats:
+``GET /issues/{ref}/conversation-quotes/`` and
+``GET /projects/{key}/wiki/{slug}/conversation-quotes/``; of meetings alone, for the
+Meetings block (``passage_link_reads``):
 ``GET /issues/{ref}/meeting-quotes/`` and
 ``GET /projects/{key}/wiki/{slug}/meeting-quotes/``. 404 for an item the
-caller may not see; otherwise only the quotes of meetings the caller may
+caller may not see; otherwise only the quotes of what the caller may
 open, and nothing (no row, no count) of any other.
 
 See ``specivo.services.passage_link_service`` and ``passage_link_rules``.
@@ -37,7 +40,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.security import get_current_user
@@ -46,13 +49,14 @@ from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.passage_link import (
+    ConversationQuoteOut,
     MeetingQuoteOut,
     PassageIssueCreate,
     PassageIssueOut,
     PassageLinkCreate,
     PassageLinkOut,
 )
-from specivo.services import passage_link_reads
+from specivo.services import conversation_quotes, passage_link_reads
 from specivo.services.entity_link_types import wiki_ref
 from specivo.services.meeting_link_service import resolve_target
 from specivo.services.meeting_lookup import find_meeting
@@ -90,7 +94,7 @@ async def list_passage_links(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[PassageLinkOut]:
     """A page of the meeting's passage links in reading order; links to items the caller may not see do not count."""
     meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
@@ -199,7 +203,7 @@ async def issue_meeting_quotes(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[MeetingQuoteOut]:
     """The quotes of meetings linked to the issue, only of meetings the caller may open; 404 for a hidden issue."""
     return await _quotes(db, issue_ref, current_user, offset, limit)
@@ -212,7 +216,43 @@ async def page_meeting_quotes(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[MeetingQuoteOut]:
     """The quotes of meetings linked to the page, only of meetings the caller may open; 404 for a hidden page."""
     return await _quotes(db, wiki_ref(project_key.upper(), slug), current_user, offset, limit)
+
+
+async def _conversation_quotes(
+    db: AsyncSession, ref: str, user: User, offset: int, limit: int
+) -> PaginatedResponse[ConversationQuoteOut]:
+    item = await resolve_target(db, user, ref)
+    items, total = await conversation_quotes.quotes_for_item(db, item, user, offset=offset, limit=limit)
+    return PaginatedResponse[ConversationQuoteOut](total_count=total, offset=offset, limit=limit, items=items)
+
+
+@router.get("/issues/{issue_ref}/conversation-quotes/", response_model=PaginatedResponse[ConversationQuoteOut])
+async def issue_conversation_quotes(
+    issue_ref: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = READ_DB_SESSION,
+) -> PaginatedResponse[ConversationQuoteOut]:
+    """The quotes of meetings and chats linked to the issue, only of those the caller may open; 404 if hidden."""
+    return await _conversation_quotes(db, issue_ref, current_user, offset, limit)
+
+
+@router.get(
+    "/projects/{project_key}/wiki/{slug}/conversation-quotes/",
+    response_model=PaginatedResponse[ConversationQuoteOut],
+)
+async def page_conversation_quotes(
+    project_key: str,
+    slug: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = READ_DB_SESSION,
+) -> PaginatedResponse[ConversationQuoteOut]:
+    """The quotes of meetings and chats linked to the page, only of those the caller may open; 404 if hidden."""
+    return await _conversation_quotes(db, wiki_ref(project_key.upper(), slug), current_user, offset, limit)

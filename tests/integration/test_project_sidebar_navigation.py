@@ -250,6 +250,6 @@ async def test_working_it_out_costs_the_page_no_query(
     grew = {
         page: (len(with_nav[page]), len(without[page]))
         for page in with_nav
-        if len(with_nav[page]) != len(without[page])
+        if len(with_nav[page]) > len(without[page])  # fewer is fine: the page reuses what the navigation read
     }
     assert grew == {}, grew

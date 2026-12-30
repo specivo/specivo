@@ -12601,6 +12601,11 @@ msgstr "ส่งเมื่อ"
 msgid "Recording"
 msgstr "ไฟล์บันทึก"
 
+#: specivo/templates/themes/default/pages/conversations/_settings.html:36
+msgctxt "chat"
+msgid "Recording"
+msgstr "ไฟล์บันทึก"
+
 #: specivo/templates/themes/default/pages/admin/speech.html:198
 #: specivo/templates/themes/default/pages/admin/speech.html:217
 #: specivo/templates/themes/default/pages/meetings/_speech_panel.html:55
@@ -14422,6 +14427,11 @@ msgstr "ขั้นตอนตามเธรด"
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:15
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:60
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:46
+msgid "Thread"
+msgstr "เธรด"
+
+#: specivo/templates/themes/default/pages/conversations/_chat.html:53
+msgctxt "chat"
 msgid "Thread"
 msgstr "เธรด"
 
@@ -18481,6 +18491,10 @@ msgstr[0] "ใช้งานอยู่ %(count)s"
 
 #: specivo/templates/themes/default/pages/dashboard/_sessions.html:22
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:62
+msgctxt "agent session"
+msgid "Unknown client"
+msgstr "ไม่ทราบไคลเอนต์"
+
 msgid "Unknown client"
 msgstr "ไม่ทราบไคลเอนต์"
 
@@ -24389,6 +24403,12 @@ msgstr "สร้างฟีด"
 msgid "Home"
 msgstr "หน้าแรก"
 
+#: specivo/templates/themes/default/pages/clients/_form.html:30
+#: specivo/templates/themes/default/pages/clients/client.html:50
+msgctxt "client project"
+msgid "Home"
+msgstr "หน้าแรก"
+
 #: specivo/templates/themes/default/pages/notifications.html:40
 msgid "Notification settings"
 msgstr "การตั้งค่าการแจ้งเตือน"
@@ -25249,9 +25269,13 @@ msgstr "เอเจนต์ย่อยของ"
 msgid "Session #%(id)s"
 msgstr "เซสชัน #%(id)s"
 
+msgid "Client"
+msgstr "ไคลเอนต์"
+
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:41
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:162
 #: specivo/templates/themes/default/pages/projects/agent_sessions.html:65
+msgctxt "agent session"
 msgid "Client"
 msgstr "ไคลเอนต์"
 

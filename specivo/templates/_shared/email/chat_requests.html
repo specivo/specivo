@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block content %}
+<p><strong>{{ lead }}</strong></p>
+<p>{{ chat_title }}<br><span style="color: #666; font-size: 13px;">{{ project_name }} · {{ chat_ref }}</span></p>
+{% if url %}
+<p><a href="{{ url }}" style="display: inline-block; padding: 8px 16px; background-color: #2563EB; color: #ffffff; text-decoration: none; border-radius: 4px;">{{ link_label }}</a></p>
+{% endif %}
+{% endblock %}

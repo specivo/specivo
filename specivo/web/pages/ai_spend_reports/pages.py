@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.ai_report_limits import enforce_ai_report_rate_limit
-from specivo.core.database import DB_SESSION
+from specivo.core.database import READ_DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -198,7 +198,7 @@ async def project_spend_report(
     response: Response,
     user: Annotated[User, Depends(require_user)],
     form: Annotated[ReportForm, Depends(_form_params)],
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> Response:
     """The project's AI spend report: rows from the entries the reader may see."""
     project = await _projects.get_by_key(db, project_key.upper())
@@ -212,7 +212,7 @@ async def admin_spend_report(
     response: Response,
     user: Annotated[User, Depends(require_admin)],
     form: Annotated[ReportForm, Depends(_form_params)],
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> Response:
     """The instance's AI spend report, unallocated seat cost included."""
     return await _page(request, response, db, user, None, form)
@@ -222,7 +222,6 @@ async def admin_spend_report(
 async def admin_spend_entries(  # noqa: PLR0913
     request: Request,
     user: Annotated[User, Depends(require_admin)],
-    db: AsyncSession = DB_SESSION,
     user_id: str = Query(""),
     project: str = Query(""),
     issue: str = Query(""),
@@ -243,6 +242,7 @@ async def admin_spend_entries(  # noqa: PLR0913
     to_date: str = Query(""),
     status: str = Query(""),
     paging: Paging = Depends(LIST_PAGING),
+    db: AsyncSession = READ_DB_SESSION,
 ) -> Response:
     """The entries behind a cell of the admin report, across projects (``project=-``: unassigned)."""
     filters = _filters(

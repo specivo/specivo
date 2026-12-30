@@ -15,7 +15,8 @@ import logging
 import math
 import re
 from collections.abc import Iterable
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, func, or_, select, update
@@ -50,18 +51,29 @@ _UNSTORABLE_ESCAPE = re.compile(r"\\u(?:0000|[dD][89a-fA-F])")
 _PRUNED_COMMIT_KEYS = ("added", "removed", "modified")
 
 
-def prune_payload(payload: dict[str, Any], *, issue_text: bool = True) -> dict[str, Any]:
+def prune_payload(payload: dict[str, Any], *, issue_text: bool = True, comment_text: bool = False) -> dict[str, Any]:
     """The payload as stored on the delivery: no per-commit file lists, no NUL characters.
 
     PostgreSQL refuses ``\\u0000`` and lone surrogates in ``jsonb``, and a
     signed body may hold them, so they are dropped from every string and key. Without *issue_text* the
     ``issue`` object goes too: an event of another kind never reads it, and a
     captured ``issues`` body sent under another event name must not keep
-    someone else's text.
+    someone else's text. The same goes for ``comment`` without *comment_text*;
+    a comment's delivery needs the issue only to tell which one it is, so its
+    title and body go, and so does the text of a deleted issue or comment.
     """
     pruned = without_unstorable_text(payload)
     if not issue_text:
+        # "changes" holds the text before an edit, and the other issue of a transfer.
         pruned.pop("issue", None)
+        pruned.pop("changes", None)
+    if not comment_text:
+        pruned.pop("comment", None)
+    deleted = pruned.get("action") == "deleted"
+    if (comment_text or deleted) and isinstance(pruned.get("issue"), dict):
+        pruned["issue"] = {key: value for key, value in pruned["issue"].items() if key not in ("title", "body")}
+    if deleted and isinstance(pruned.get("comment"), dict):
+        pruned["comment"].pop("body", None)
     for key in ("commits",):
         if isinstance(pruned.get(key), list):
             pruned[key] = [_prune_commit(c) for c in pruned[key]]
@@ -147,18 +159,22 @@ def _prune_commit(commit: Any) -> Any:
 def other_repository(provider: ForgeProvider, integration: RepositoryIntegration, payload: dict) -> str | None:
     """Why *payload* is not about the integration's repository as it is now, or None when it is.
 
-    A missing or different repository name (case ignored) is another
-    repository; so is a repository id that differs from the verified one
-    when both are known. The endpoint asks it of a new delivery, and issue
+    When the forge's repository id is known on both sides, it decides: the same
+    id under another name is the repository renamed (``issue_mirror.rename``
+    follows it). Else a missing name, or one that is neither the configured nor
+    the reported one (case ignored), is another repository. The endpoint asks it of a new delivery, and issue
     processing asks it again, since the address may change while a delivery waits.
     """
     from specivo.hooks.providers.base import repository_id
 
     repo = provider.repo_full_name(payload)
-    if repo is None or repo.lower() != integration.repo_full_name.lower():
-        return f"The payload names repository {repo or '(none)'}, not {integration.repo_full_name}."
     repo_id = repository_id(payload)
-    if integration.external_repo_id is not None and repo_id is not None and repo_id != integration.external_repo_id:
+    ids_known = integration.external_repo_id is not None and repo_id is not None
+    same_id = ids_known and repo_id == integration.external_repo_id
+    names = (integration.repo_full_name.lower(), integration.current_repo_name.lower())
+    if repo is None or (repo.lower() not in names and not same_id):
+        return f"The payload names repository {repo or '(none)'}, not {integration.repo_full_name}."
+    if ids_known and not same_id:
         return (
             f"The payload names repository id {repo_id}, not the connected repository's {integration.external_repo_id}."
         )
@@ -175,12 +191,43 @@ async def find_integration(session: AsyncSession, provider: str, public_id: Any)
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
-def _reads_issue(integration: RepositoryIntegration, event: str) -> bool:
-    """Whether processing a delivery of *event* reads the payload's ``issue`` object (issue events only)."""
-    from specivo.hooks.development import KIND_ISSUE
+def _kept_text(integration: RepositoryIntegration, event: str) -> dict[str, bool]:
+    """Which outsider's text of a payload processing a delivery of *event* reads (:func:`prune_payload`)."""
+    from specivo.hooks.development import KIND_ISSUE_COMMENT, MIRROR_KINDS
     from specivo.hooks.providers import get_provider
 
-    return get_provider(integration.provider).event_kind(event) == KIND_ISSUE
+    kind = get_provider(integration.provider).event_kind(event)
+    return {"issue_text": kind in MIRROR_KINDS, "comment_text": kind == KIND_ISSUE_COMMENT}
+
+
+@dataclass(frozen=True, slots=True)
+class RepositoryFacts:
+    """What a verified delivery says about the connected repository, None for what it does not say.
+
+    ``external_id`` (from a ping or an issues delivery) is kept if none is
+    stored yet (only the sender's word: two connections may hold the same one,
+    and it gives no rights, see ``issue_mirror.work``); ``private`` (any delivery's ``repository.private``) replaces
+    the stored value; ``named_at`` (when the forge last changed a repository
+    named as the integration names it) moves ``external_repo_named_at`` forward.
+    """
+
+    external_id: str | None = None
+    private: bool | None = None
+    named_at: datetime | None = None
+
+    def values(self) -> dict[str, Any]:
+        """The columns of the integration to update."""
+        values: dict[str, Any] = {}
+        if self.external_id is not None:
+            values["external_repo_id"] = func.coalesce(RepositoryIntegration.external_repo_id, self.external_id)
+        if self.private is not None:
+            values["external_repo_private"] = self.private
+        if self.named_at is not None:
+            # GREATEST leaves NULLs out.
+            values["external_repo_named_at"] = func.greatest(
+                RepositoryIntegration.external_repo_named_at, self.named_at
+            )
+        return values
 
 
 async def record_delivery(
@@ -193,8 +240,7 @@ async def record_delivery(
     payload: dict[str, Any] | None,
     detail: str | None = None,
     reason: str | None = None,
-    repo_id: str | None = None,
-    repo_private: bool | None = None,
+    repository: RepositoryFacts | None = None,
 ) -> int | None:
     """Insert the delivery; returns its row id, or None when the delivery id was seen before.
 
@@ -202,14 +248,12 @@ async def record_delivery(
     unjudged while it waited (the backlog was full, mirroring was off), is
     accepted again, with its payload and its retry counters started over.
 
-    Also marks the integration as having received a delivery now, in the same
-    ``UPDATE``: *repo_id* (the forge's repository id of a verified ping or
-    issues delivery) is kept if none is stored yet, and *repo_private* (any
-    verified delivery's ``repository.private``) replaces the stored value.
+    Also marks the integration as having received a delivery now, and stores
+    the *repository* facts of a verified delivery, in the same ``UPDATE``.
     """
     now = utcnow()
     accepted = status == DELIVERY_ACCEPTED
-    stored_payload = None if payload is None else prune_payload(payload, issue_text=_reads_issue(integration, event))
+    stored_payload = None if payload is None else prune_payload(payload, **_kept_text(integration, event))
     first_due = now + timedelta(seconds=REPOSITORY_SWEEP_AGE_SECONDS) if accepted else None
     stmt = (
         pg_insert(RepositoryDelivery)
@@ -265,10 +309,8 @@ async def record_delivery(
         ).scalar_one_or_none()
     if row_id is not None:
         values: dict[str, Any] = {"last_delivery_at": now}
-        if repo_id is not None:
-            values["external_repo_id"] = func.coalesce(RepositoryIntegration.external_repo_id, repo_id)
-        if repo_private is not None:
-            values["external_repo_private"] = repo_private
+        if repository is not None:
+            values |= repository.values()
         await session.execute(
             update(RepositoryIntegration)
             .where(RepositoryIntegration.id == integration.id)

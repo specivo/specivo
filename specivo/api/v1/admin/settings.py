@@ -25,6 +25,7 @@ from specivo.services.anonymous_access_service import (
 )
 from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY as CALENDAR_FEEDS_SETTING_KEY
 from specivo.services.calendar_feed_service import feeds_enabled, set_feeds_enabled
+from specivo.services.conversation_notice import SETTING_KEYS as NOTICE_SETTING_KEYS
 from specivo.services.cross_project_suggestions import SETTING as CROSS_PROJECT_SUGGESTIONS
 from specivo.services.cross_project_suggestions import instance_enabled, set_instance_opt_in
 from specivo.services.currency_service import REPORTING_CURRENCY_SETTING_KEY, CurrencyService
@@ -49,6 +50,7 @@ _MANAGED_SETTINGS = {
     AI_SUBSCRIPTIONS_SELF_SERVICE_KEY: "/api/v1/admin/ai-subscriptions/settings/",
     EMPLOYER_TAX_DEFAULT_KEY: "/api/v1/admin/ai-billing-accounts/tax-default/",
     **dict.fromkeys(sorted(EXCHANGE_RATE_SETTING_KEYS), "/api/v1/admin/exchange-rates/settings/"),
+    **dict.fromkeys(sorted(NOTICE_SETTING_KEYS.values()), "/api/v1/admin/conversations/notice-settings/"),
     **dict.fromkeys(sorted(AUTH_SETTING_KEYS), "/api/v1/admin/settings/authentication/"),
     **dict.fromkeys(sorted(MAIL_IN_SETTING_KEYS), "/api/v1/admin/inbound-mail/settings/"),
 }
@@ -74,7 +76,7 @@ async def update_settings(
     Keys not in the request body are left unchanged.
     Pass ``null`` as a value to clear a setting. Settings that have their own
     endpoint (the anonymous access and calendar feeds switches, the reporting currency, the
-    exchange rate settings, the ``sso.*`` authentication settings, the
+    exchange rate settings, the recording notice's organisation and contact, the ``sso.*`` authentication settings, the
     ``mail_in.*`` incoming mail settings) are refused with 422.
     """
     for key in sorted(updates):

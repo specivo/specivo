@@ -16,7 +16,10 @@ first failure, with the field path of the error envelope
   issues in the project, and private ones when the mirror creates private
   issues (``settings_checks.can_see_private``) (``notify_user_ids.<n>``);
 - a privacy other than the tracker's default needs the saver's
-  ``set_issues_private`` (``private``).
+  ``set_issues_private`` (``private``), for the tracker of every rule too
+  (``rules.<n>.target_id``);
+- what each rule sets exists and can be used (``settings_checks.check_rules``,
+  ``rules.<n>.target_id``), for rules the enabled block did not have before.
 
 The checks run while the block is enabled. A disabled block is stored as
 sent and checked again when it is turned on.
@@ -30,16 +33,20 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.utils import utcnow
+from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.lookups import Tracker
 from specivo.models.project import Project
-from specivo.models.repository import ISSUES_EVENT, RepositoryIntegration
+from specivo.models.repository import MIRROR_EVENTS, RepositoryIntegration
 from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings, RepositorySettings
 from specivo.services import repository_delivery_retry as retry
+from specivo.services.issue_mirror import applied as mirror_applied
 from specivo.services.issue_mirror import interim
 
 #: Providers whose ``parse_issue`` is implemented: the only ones that can mirror issues.
@@ -51,6 +58,8 @@ _FIELD = "settings.issue_mirror"
 #: ``details.reason`` of a tracker refused because its metadata schema requires keys; a delivery
 #: that fails for the same cause later keeps the same code as its reason.
 REASON_TRACKER_REQUIRES_METADATA = retry.REASON_TRACKER_REQUIRES_METADATA
+
+REASON_PRIVACY_NEEDS_PERMISSION = "privacy_needs_permission"
 
 
 def mirror_settings(integration: RepositoryIntegration) -> IssueMirrorSettings | None:
@@ -68,6 +77,12 @@ def mirroring_enabled(integration: RepositoryIntegration) -> bool:
     """Whether the integration mirrors issues now: active, a provider that can, and switched on."""
     block = mirror_settings(integration)
     return integration.is_active and integration.provider in MIRROR_PROVIDERS and block is not None and block.enabled
+
+
+def comments_enabled(integration: RepositoryIntegration) -> bool:
+    """Whether new comments are copied; only asked of an integration that mirrors issues."""
+    block = mirror_settings(integration)
+    return block is not None and block.comments
 
 
 def supports_mirroring(provider: str) -> bool:
@@ -112,21 +127,64 @@ def provider_check(provider: str, settings: RepositorySettings) -> None:
         raise ValidationError(_("Issues of this provider cannot be mirrored yet."), field=f"{_FIELD}.enabled")
 
 
+def mark_turned_on(
+    integration: RepositoryIntegration, old: IssueMirrorSettings | None, new: IssueMirrorSettings | None
+) -> None:
+    """Remember when a save turned mirroring on (``issue_mirror_since``); nothing while it is off."""
+    is_on = new is not None and new.enabled
+    if not is_on:
+        integration.issue_mirror_since = None
+    elif old is None or not old.enabled or integration.issue_mirror_since is None:
+        integration.issue_mirror_since = utcnow()
+
+
+async def restart(session: AsyncSession, integration: RepositoryIntegration) -> None:
+    """Another repository is connected now: what was opened there before is not new, and the old links are let go.
+
+    The old repository can be connected again and follow them (``work.may_change``).
+    Marks it left (``work.mark``) are about the old repository and go.
+    """
+    if integration.issue_mirror_since is not None:
+        integration.issue_mirror_since = utcnow()
+        await session.flush()
+    await session.execute(
+        update(MirroredIssue)
+        .where(MirroredIssue.integration_id == integration.id)
+        .values(integration_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    marks = MirroredIssue.applied[mirror_applied.MARKS]
+    await session.execute(
+        update(MirroredIssue)
+        .where(
+            MirroredIssue.project_id == integration.project_id,
+            MirroredIssue.issue_id.is_(None),
+            marks.op("?")(str(integration.id)),
+        )
+        .values(applied=func.jsonb_build_object(mirror_applied.MARKS, marks.op("-")(str(integration.id))))
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def check_on_save(
     session: AsyncSession,
     integration: RepositoryIntegration,
     project: Project,
     block: IssueMirrorSettings,
     *,
+    before: IssueMirrorSettings | None,
     actor: User,
     git: User,
 ) -> None:
     """The database checks of an enabled block (module docstring); the first failure raises ``ValidationError``.
 
+    *before* is the block stored until now.
+
     Call it once ``$git`` holds its role in the project (the assignee check is
     ``$git``'s), inside the transaction of the save.
     """
     from specivo.services import issue_read_rule
+    from specivo.services.issue_mirror.settings_checks import check_rules
 
     if not block.enabled:
         return
@@ -141,7 +199,10 @@ async def check_on_save(
             field=f"{_FIELD}.tracker_id",
         )
     await _check_tracker_metadata(session, project, tracker)
-    await _check_privacy(session, project, tracker, block, actor)
+    await _check_privacy(session, project, tracker, block, actor, field="private")
+    checked = before if before is not None and before.enabled else None
+    await check_rules(session, project, block, git, before=checked)
+    await _check_privacy_of_rules(session, project, block, actor, before=checked)
     if block.assignee_id is not None:
         from specivo.services.issue_assignees import check_assignee
 
@@ -149,14 +210,40 @@ async def check_on_save(
     await _check_people(session, integration, project, block, git)
 
 
+async def _check_privacy_of_rules(
+    session: AsyncSession,
+    project: Project,
+    block: IssueMirrorSettings,
+    actor: User,
+    *,
+    before: IssueMirrorSettings | None,
+) -> None:
+    """:func:`_check_privacy` for the tracker of every rule: a rule is no way around it.
+
+    Rules of the block *before* passed it, for the privacy it had.
+    """
+    from specivo.services.issue_mirror.settings_checks import rules_to_check
+
+    first: dict[int, int] = {}
+    passed = before if before is not None and before.private == block.private else None
+    for index, rule in rules_to_check(block, passed).items():
+        if rule.target == "tracker":
+            first.setdefault(rule.target_id, index)
+    if not first:
+        return
+    rows = await session.scalars(select(Tracker).where(Tracker.id.in_(first)))
+    for tracker in sorted(rows, key=lambda row: first[row.id]):
+        await _check_privacy(session, project, tracker, block, actor, field=f"rules.{first[tracker.id]}.target_id")
+
+
 async def _check_privacy(
-    session: AsyncSession, project: Project, tracker: Tracker, block: IssueMirrorSettings, actor: User
+    session: AsyncSession, project: Project, tracker: Tracker, block: IssueMirrorSettings, actor: User, *, field: str
 ) -> None:
     """A privacy other than the tracker's default needs ``set_issues_private``.
 
     The actor's own, and for an agent working for a person, the person's too
     (``agent_write_guard.issue_privacy``, which audits the refusal); either
-    refusal is a field error on ``private``.
+    refusal is a field error on *field*.
     """
     if block.private == tracker.private_by_default:
         return
@@ -165,12 +252,13 @@ async def _check_privacy(
     from specivo.services.permission_service import Permission, check_permission
 
     message = _("Choosing a privacy other than the tracker's default needs the permission to set issue privacy.")
+    details = {"reason": REASON_PRIVACY_NEEDS_PERMISSION}
     if not await check_permission(actor, project.id, Permission.SET_ISSUES_PRIVATE, session):
-        raise ValidationError(message, field=f"{_FIELD}.private")
+        raise ValidationError(message, field=f"{_FIELD}.{field}", details=details)
     try:
         await agent_write_guard.issue_privacy(session, actor, project.id)
     except OnBehalfOfError as exc:
-        raise ValidationError(message, field=f"{_FIELD}.private") from exc
+        raise ValidationError(message, field=f"{_FIELD}.{field}", details=details) from exc
 
 
 async def _check_people(
@@ -217,7 +305,16 @@ def _audit_details(block: IssueMirrorSettings) -> dict[str, Any]:
         "tracker_id": block.tracker_id,
         "assignee_id": block.assignee_id,
         "private": block.private,
+        "comments": block.comments,
         "notify_user_ids": list(block.notify_user_ids),
+        "milestones": block.milestones,
+        # Names a manager typed are left out, like every name from the forge.
+        "rules": [[rule.source, rule.target, rule.target_id] for rule in block.rules],
+        "filters": {
+            "with_labels": len(block.filters.with_labels),
+            "without_labels": len(block.filters.without_labels),
+            "skip_bots": block.filters.skip_bots,
+        },
     }
 
 
@@ -247,7 +344,7 @@ async def audit_change(
         await audit_turned_off(session, integration, actor=actor, request=request)
         return
     event = AuditEvent.ISSUE_MIRROR_SETTINGS_CHANGED if was_on else AuditEvent.ISSUE_MIRROR_ENABLED
-    await _log(session, integration, event, _audit_details(new), actor=actor, request=request)
+    await log_mirror_event(session, integration, event, _audit_details(new), actor=actor, request=request)
 
 
 async def audit_turned_off(
@@ -260,7 +357,7 @@ async def audit_turned_off(
 ) -> None:
     """The ``issue_mirror_disabled`` row: mirroring turned off, or its integration *deleted* while on.
 
-    ``waiting_at_turn_off`` counts the issues deliveries still waiting then;
+    ``waiting_at_turn_off`` counts the deliveries still waiting then;
     each is dropped as it comes due (reason ``mirroring_off``), or with the
     integration.
     """
@@ -268,14 +365,17 @@ async def audit_turned_off(
     from specivo.services.repository_delivery_retry import waiting_count
     from specivo.services.security_audit_service import AuditEvent
 
-    waiting = await waiting_count(session, integration.id, ISSUES_EVENT, cap=ISSUE_MIRROR_BACKLOG_MAX + 1)
+    cap = ISSUE_MIRROR_BACKLOG_MAX + 1
+    waiting = sum([await waiting_count(session, integration.id, event, cap=cap) for event in MIRROR_EVENTS])
     details: dict[str, Any] = {"waiting_at_turn_off": waiting}
     if deleted:
         details["integration_deleted"] = True
-    await _log(session, integration, AuditEvent.ISSUE_MIRROR_DISABLED, details, actor=actor, request=request)
+    await log_mirror_event(
+        session, integration, AuditEvent.ISSUE_MIRROR_DISABLED, details, actor=actor, request=request
+    )
 
 
-async def _log(
+async def log_mirror_event(
     session: AsyncSession,
     integration: RepositoryIntegration,
     event: Any,
@@ -284,6 +384,7 @@ async def _log(
     actor: User,
     request: Any,
 ) -> None:
+    """An audit row about the mirror of *integration*."""
     from specivo.services.security_audit_service import SecurityAuditService
 
     try:

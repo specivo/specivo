@@ -9,7 +9,7 @@ answer says:
   else (issues: ``IssueService.visible_issues_clause``; wiki pages:
   ``view_wiki`` with the wiki module on; meetings:
   ``meeting_visibility.visible_meetings_clause``, which binds an agent to the
-  person it works for; a comment anchor also needs the note to be readable,
+  person it works for; chats: ``conversations.access``, likewise; a comment anchor also needs the note to be readable,
   a passage anchor the passage to exist; decisions: ``view_issues`` or
   ``view_wiki`` in their project, ``decision_access``; attachments, commits
   and pull requests through the item they belong to, see below);
@@ -90,6 +90,7 @@ from sqlalchemy import (
     values,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.constants import RESOLVE_REFS_MAX
 from specivo.core.exceptions import ValidationError
@@ -101,10 +102,12 @@ from specivo.models.meeting import Meeting
 from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage, WikiRedirect
+from specivo.services.conversation_urls import chat_url
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
+    CONVERSATION,
     DECISION,
     ISSUE,
     MEETING,
@@ -149,11 +152,12 @@ class _Found:
     """A visible item: its ref now, its page, when it last changed, and what its anchors are read by."""
 
     ref: ItemRef
-    url: str
+    # None for an item without a page.
+    url: str | None
     # None for an item with no change time of its own (a commit SHA known only from issue metadata).
     updated_at: datetime | None
     id: int
-    # Issues and pages: the project (private notes); meetings: the conversation (passages).
+    # Issues and pages: the project (private notes); meetings and chats: the conversation (passages).
     home: int
 
 
@@ -628,11 +632,12 @@ async def _comments(
         return {}
     # Decided for every project of the anchored items, private notes found or not: a hidden note costs
     # what a missing one does.
-    allowed = await _private_note_projects(session, reader, {items[r.item].home for r in refs})
+    from specivo.services.private_note_access import grants_for_projects
+
+    grants = await grants_for_projects(session, reader, {items[r.item].home for r in refs})
     entries = await _readable_entries(
         session,
-        reader,
-        allowed,
+        grants.clause(),
         on_issue={(items[r.item].id, _anchor(r)[1]) for r in refs if r.type == ISSUE},
         on_page={(items[r.item].id, _anchor(r)[1]) for r in refs if r.type == WIKI_PAGE},
     )
@@ -650,17 +655,12 @@ async def _comments(
 
 async def _readable_entries(
     session: AsyncSession,
-    reader: User,
-    allowed: set[int],
+    readable: ColumnElement[bool],
     *,
     on_issue: set[tuple[int, int]],
     on_page: set[tuple[int, int]],
 ) -> _Entries:
-    """The journal entries of ``(issue id, sequence)`` and ``(page id, sequence)`` pairs that *reader* may read.
-
-    One statement for the entries; a private note needs *View private notes*
-    in its project (*allowed*) or to be the reader's own, as on the issue page.
-    """
+    """The readable journal entries keyed by the parent item and sequence, in one statement."""
     conditions = [
         tuple_(column, Journal.sequence).in_(sorted(pairs))
         for column, pairs in ((Journal.issue_id, on_issue), (Journal.wiki_page_id, on_page))
@@ -674,47 +674,61 @@ async def _readable_entries(
                 Journal.sequence,
                 Journal.id,
                 func.coalesce(Journal.edited_at, Journal.created_at).label("at"),
-                Journal.project_id,
-                (Journal.is_private & (Journal.user_id != reader.id)).label("others_private"),
-            ).where(or_(*conditions))
+            ).where(or_(*conditions), readable)
         )
     ).all()
     entries: _Entries = {}
     for row in rows:
-        if not row.others_private or row.project_id in allowed:
-            key = (ISSUE, row.issue_id) if row.issue_id is not None else (WIKI_PAGE, row.wiki_page_id)
-            entries[(*key, row.sequence)] = (row.id, row.at)
+        key = (ISSUE, row.issue_id) if row.issue_id is not None else (WIKI_PAGE, row.wiki_page_id)
+        entries[(*key, row.sequence)] = (row.id, row.at)
     return entries
 
 
-async def _private_note_projects(session: AsyncSession, reader: User, project_ids: set[int]) -> set[int]:
-    """The projects of *project_ids* in which *reader* may read every private note."""
-    from specivo.services.permission_service import Permission, projects_granting
-
-    if not project_ids:
-        return set()
-    projects = (await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars()
-    return await projects_granting(session, reader, list(projects), Permission.VIEW_PRIVATE_NOTES)
-
-
 async def _passages(session: AsyncSession, refs: list[ItemRef], items: dict[ItemRef, _Found]) -> dict[ItemRef, _Found]:
-    """Passage anchors (``meeting:ACME/12#p41``) of meetings the reader may open: the passage exists."""
+    """Passage anchors (``meeting:ACME/12#p41``, ``chat:ACME/7#p34``) of what the reader may open: it exists."""
     from specivo.conversations import api as conversations
 
     if not refs:
         return {}
-    times = await conversations.passage_times_by_number(
-        session,
-        conversations.KIND_MEETING,
-        [(items[r.item].home, _anchor(r)[1]) for r in refs],
-    )
+    times: dict[tuple[int, int], datetime] = {}
+    for node_type, kind in ((MEETING, conversations.KIND_MEETING), (CONVERSATION, conversations.KIND_CHAT)):
+        wanted = [(items[ref.item].home, _anchor(ref)[1]) for ref in refs if ref.type == node_type]
+        times |= await conversations.passage_times_by_number(session, kind, wanted)
     out: dict[ItemRef, _Found] = {}
     for ref in refs:
         item = items[ref.item]
         number = _anchor(ref)[1]
         if (item.home, number) in times:
             current = ItemRef(item.ref.type, item.ref.project_key, item.ref.key, ref.anchor)
-            out[ref] = _Found(current, f"{item.url}#p{number}", times[(item.home, number)], item.id, item.home)
+            url = f"{item.url}#p{number}" if item.url is not None else None
+            if ref.type == CONVERSATION:
+                url = chat_url(str(item.ref.project_key), int(item.ref.key), number)
+            out[ref] = _Found(current, url, times[(item.home, number)], item.id, item.home)
+    return out
+
+
+async def _conversations(
+    session: AsyncSession, reader: User, refs: list[ItemRef], keys: dict[str, KeyedProject]
+) -> dict[ItemRef, _Found]:
+    """Chats by project and number that the reader (and the person an agent works for) may open.
+
+    A chat changes with its messages: ``updated_at`` is its latest message, or the latest edit of one.
+    """
+    from specivo.conversations import api as conversations
+
+    asked = {ref: (keys.get(str(ref.project_key), _NO_PROJECT), ref.key) for ref in refs}
+    pairs = {(project.id, number) for project, number in asked.values()}
+    found = await conversations.chat_graph.visible_by_number(session, reader, pairs)
+    edits = await conversations.transcript_changed_at(
+        session, conversations.KIND_CHAT, {chat.id for chat in found.values()}
+    )
+    out: dict[ItemRef, _Found] = {}
+    for ref, (project, number) in asked.items():
+        if (chat := found.get((project.id, number))) is not None:
+            updated_at = max(chat.last_message_at or chat.created_at, edits.get(chat.id, chat.created_at))
+            out[ref] = _Found(
+                ItemRef(CONVERSATION, project.key, number), chat_url(project.key, number), updated_at, chat.id, chat.id
+            )
     return out
 
 
@@ -732,6 +746,7 @@ _RESOLVERS: dict[str, _Resolver] = {
     ISSUE: _issues,
     WIKI_PAGE: _wiki_pages,
     MEETING: _meetings,
+    CONVERSATION: _conversations,
     DECISION: _decisions,
     ATTACHMENT: _attachments,
     COMMIT: _commits,

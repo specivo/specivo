@@ -134,7 +134,7 @@ async def test_rest_and_web_show_names_only_to_the_meeting_audience(
     page = await client.get(f"/projects/{world.project.key}/meetings/{record.meeting.number}/", headers=headers)
     assert page.status_code == (200 if viewable else 404), page.text
     assert (author.display_name in page.text) == viewable
-    quote = await client.get(f"/partials/issues/{record.issue_ref}/meeting-quotes/", headers=headers)
+    quote = await client.get(f"/partials/issues/{record.issue_ref}/conversation-quotes/", headers=headers)
     assert quote.status_code == 200
     assert (author.display_name in quote.text) == viewable
 

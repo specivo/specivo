@@ -34,7 +34,7 @@ may not see them. Meetings is the first one (:data:`MEETINGS_SOURCE`).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,18 +42,23 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.dml import UpdateBase
 
 from specivo.conversations import api as conversations
 from specivo.conversations.api import TranscriptReviewService
+from specivo.conversations.models.conversation import Conversation, ConversationMember
+from specivo.conversations.models.request import Request
 from specivo.conversations.schemas.transcript_review import PassageRedactIn
 from specivo.models.attachment import Attachment
+from specivo.models.client import Client, ClientProject
 from specivo.models.meeting import Meeting
 from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
+from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
@@ -78,6 +83,7 @@ from tests.integration.passage_link_helpers import RuleRuns, link, vtt
 #: Every canary string planted in the restricted meeting; none may reach a reader who may not open it.
 CANARIES: dict[str, str] = {
     "title": "CANARY-TITLE-7f3a",
+    "request_client": "CANARY-REQUEST-CLIENT-7f3a",
     "location": "CANARY-LOCATION-7f3a",
     "agenda": "CANARY-AGENDA-7f3a",
     "notes": "CANARY-NOTES-7f3a",
@@ -209,6 +215,22 @@ class CanaryWorld:
         return f"meeting:{self.key}/{self.number}"
 
     @property
+    def markers(self) -> Mapping[str, str]:
+        return CANARIES
+
+    @property
+    def item_ref(self) -> str:
+        return self.meeting_ref
+
+    def removal(self) -> tuple[UpdateBase, ...]:
+        """What deletes the restricted meetings (the runner undoes it)."""
+        return (delete(Meeting).where(Meeting.id.in_(self.meeting_ids)),)
+
+    def opening(self) -> tuple[UpdateBase, ...]:
+        """What opens the restricted meetings to the project."""
+        return (update(Meeting).where(Meeting.id.in_(self.meeting_ids)).values(visibility="project"),)
+
+    @property
     def forbidden(self) -> tuple[str, ...]:
         """Strings no non-reader's response may contain."""
         return (*CANARIES.values(), self.meeting_ref, f"meeting:{self.key}/{self.media_number}")
@@ -330,6 +352,50 @@ async def _extra_readers(db: AsyncSession, w: World) -> None:
     clear_role_cache(db)
 
 
+async def _request_deadline(db: AsyncSession, w: World) -> None:
+    """A restricted chat the author can open and whose request would remind them."""
+    db.add(EnabledModule(project_id=w.project.id, name=conversations.MODULE))
+    roles = await db.scalars(
+        select(Role).where(Role.name.in_([f"{w.prefix} {name}" for name in ("Viewer", "Editor", "Deleter")]))
+    )
+    for role in roles:
+        role.permissions = [*role.permissions, "view_conversations"]
+    customer = Client(key=f"{w.prefix.lower()}-request", name=f"{CANARIES['request_client']} {w.prefix}")
+    db.add(customer)
+    await db.flush()
+    db.add(ClientProject(project_id=w.project.id, client_id=customer.id))
+    chat = Conversation(
+        project_id=w.project.id,
+        kind="chat",
+        number=1,
+        title="Client request review",
+        access="members",
+        author_id=w.user("author").id,
+        client_id=customer.id,
+    )
+    db.add(chat)
+    await db.flush()
+    db.add_all(
+        ConversationMember(conversation_id=chat.id, user_id=w.user(name).id, role="owner", origin="person")
+        for name in ("author", "participant", "agent")
+    )
+    opened = CALENDAR_NOW - timedelta(days=2)
+    db.add(
+        Request(
+            conversation_id=chat.id,
+            project_id=w.project.id,
+            first_number=1,
+            last_number=1,
+            opened_at=opened,
+            last_at=opened,
+            waiting_since=opened,
+            due_at=opened + timedelta(hours=4),
+        )
+    )
+    await db.commit()
+    clear_role_cache(db)
+
+
 async def build_canary_world(
     client: AsyncClient, db: AsyncSession, rules: RuleRuns, prefix: str = "LKS"
 ) -> CanaryWorld:
@@ -354,6 +420,7 @@ async def build_canary_world(
     await db.commit()
     clear_role_cache(db)
     await _extra_readers(db, w)
+    await _request_deadline(db, w)
     key = w.project.key
     c = CANARIES
 
@@ -525,7 +592,7 @@ async def build_canary_world(
     # A feed for every reader who is someone of their own (a limited key is a way in, not a reader of feeds).
     feeds = {}
     for name in sorted({r.who for r in READERS if r.who is not None} - {"participant_scoped", "admin_scoped"}):
-        _feed, token = await make_feed(db, w.user(name), kinds=["meetings"])
+        _feed, token = await make_feed(db, w.user(name), kinds=["meetings", "requests"])
         feeds[name] = token
     for name, account_status in SWITCHED_OFF.items():
         w.user(name).status = account_status

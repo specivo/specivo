@@ -57,6 +57,9 @@ Click into the **subject** or **description** to fix wording, add detail, or res
 description is [Markdown](../reference/markdown.md), so formatting, code blocks, and `@username`
 mentions all work.
 
+The description's **History** includes the original text. After an edit, choose **View changes**
+in **Activity** to compare the edited text with the previous version.
+
 ## Set % done and other fields
 
 - Nudge **% done** as work progresses (0–100). It moves to 100 when the issue is resolved or closed.

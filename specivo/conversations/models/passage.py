@@ -7,6 +7,15 @@ Tables
     (case-sensitive, ``SPEAKER_00``, "Alex Kim"), with the normalised form for
     matching. A speaker is mapped later to a user or an external participant
     (at most one; plain ids, no foreign key into core); ``mapped_by`` says how.
+    In a chat a speaker is one account of the platform (``external_user_id``,
+    unique in the conversation), and two of them may share a label;
+    ``joined_at`` and ``left_at`` are when it last joined and left the chat.
+    ``retired_at`` ends a row when the account's verified link changed: its
+    messages stay as they are mapped, and later ones of the account, which may
+    be somebody else's by then, get a new row. At most one row of an account
+    in a conversation is not retired. ``period_started_at`` is when the link
+    had last changed before (NULL: from the account's first message on), so a
+    late message finds the row of whoever had the account then.
 ``passages``
     One passage. ``number`` is stable within its conversation and never
     reused (``conversations.passage_sequence`` hands them out under the
@@ -16,6 +25,13 @@ Tables
     and replace. ``start_ms`` / ``end_ms`` are offsets into the media;
     ``occurred_at`` is the absolute time (a meeting's start plus
     ``start_ms``). ``text`` is plain text, never rendered as HTML.
+    An ingested message keeps its id and version at the source
+    (``external_id``, ``source_version``), the message it answers
+    (``reply_to_external_id`` as sent, ``reply_to_number`` once that message
+    is known), whether its text was cut (``truncated``) and the batch that
+    stored it (``ingest_batch_id``, an id of the monthly ``ingest_batches``).
+    ``state`` ``deleted``: a tombstone, whose text reads :data:`DELETED_PLACEHOLDER`.
+    Attachments and reactions: :mod:`specivo.conversations.models.message`.
 ``passage_revisions``
     Every change to a transcript, one row each, with who made it. ``seq``
     is the order of the history; ids are built from the passage's time and
@@ -61,7 +77,6 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint,
     func,
     text,
 )
@@ -94,10 +109,17 @@ REVISION_ACTIONS: tuple[str, ...] = (
 
 TEXT_ORIGINS: tuple[str, ...] = ("typed", "transcription", "caption", "system")
 STATE_LIVE = "live"
-PASSAGE_STATES: tuple[str, ...] = (STATE_LIVE, "deleted")
+STATE_DELETED = "deleted"
+PASSAGE_STATES: tuple[str, ...] = (STATE_LIVE, STATE_DELETED)
 
 #: What a reader sees in place of redacted text, in a passage and in its history. Stored, never translated.
 REDACTED_PLACEHOLDER = "[redacted]"
+#: What a deleted message, and the texts of its history, read. Stored, never translated.
+DELETED_PLACEHOLDER = "[deleted]"
+#: What the words of a person whose data was erased read, here and in the issues they were copied into.
+ERASED_PLACEHOLDER = "[erased]"
+#: The name of a person whose data was erased. Stored, never translated.
+ERASED_PERSON = "Erased person"
 #: Keys of ``passage_revisions.details`` that hold transcript text (split: the second part; merge: the second text).
 REVISION_TEXT_DETAIL_KEYS: tuple[str, ...] = ("second_text", "merged_text")
 
@@ -115,8 +137,8 @@ REDACTION_SPAN_CHECK_SQL = (
     '(purged_at IS NULL AND start IS NOT NULL AND "end" IS NOT NULL AND text IS NOT NULL '
     'AND start >= 0 AND "end" > start)'
 )
-#: A purge names who purged and when, both or neither.
-REDACTION_PURGED_CHECK_SQL = "(purged_at IS NULL) = (purged_by_id IS NULL)"
+#: Only a purge names who purged (until that account is deleted), and it leaves no attachment text.
+REDACTION_PURGED_CHECK_SQL = "CASE WHEN purged_at IS NULL THEN purged_by_id IS NULL ELSE attachments IS NULL END"
 
 #: Partitioning of the passage tables: by kind, then by month of the UUID v7 id.
 LIST_BY_KIND = "LIST (kind)"
@@ -145,7 +167,20 @@ class Speaker(Base, TimestampMixin):
 
     __tablename__ = "speakers"
     __table_args__ = (
-        UniqueConstraint("conversation_id", "label", name="uq_speakers_conversation_label"),
+        Index(
+            "uq_speakers_conversation_label",
+            "conversation_id",
+            "label",
+            unique=True,
+            postgresql_where=text("external_user_id IS NULL"),
+        ),
+        Index(
+            "uq_speakers_conversation_external_user",
+            "conversation_id",
+            "external_user_id",
+            unique=True,
+            postgresql_where=text("external_user_id IS NOT NULL AND retired_at IS NULL"),
+        ),
         Index("ix_speakers_conversation_normalized", "conversation_id", "label_normalized"),
         Index("ix_speakers_user_id", "user_id", postgresql_where=text("user_id IS NOT NULL")),
         Index(
@@ -184,6 +219,10 @@ class Speaker(Base, TimestampMixin):
     mapped_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     mapped_via_api_key_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     mapped_on_behalf_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    period_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Passage(Base, TimestampMixin, LockVersionMixin):
@@ -206,7 +245,17 @@ class Passage(Base, TimestampMixin, LockVersionMixin):
             "position",
             postgresql_where=text("position IS NOT NULL"),
         ),
+        # A chat is read in the order of its messages' times.
+        Index("ix_passages_conversation_occurred", "conversation_id", "occurred_at", "number"),
+        # Answers whose message has not arrived yet, found when it does.
+        Index(
+            "ix_passages_open_replies",
+            "conversation_id",
+            "reply_to_external_id",
+            postgresql_where=text("reply_to_external_id IS NOT NULL AND reply_to_number IS NULL"),
+        ),
         Index("ix_passages_speaker_id", "speaker_id", postgresql_where=text("speaker_id IS NOT NULL")),
+        Index("ix_passages_thread_id", "thread_id", postgresql_where=text("thread_id IS NOT NULL")),
         {"schema": SCHEMA, "postgresql_partition_by": LIST_BY_KIND},
     )
 
@@ -219,11 +268,21 @@ class Passage(Base, TimestampMixin, LockVersionMixin):
     speaker_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey(f"{SCHEMA}.speakers.id", ondelete="SET NULL"), nullable=True
     )
+    # The thread of a chat message; None in a meeting and outside any thread.
+    thread_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.threads.id", ondelete="SET NULL", name="fk_passages_thread"), nullable=True
+    )
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     start_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     text_origin: Mapped[str] = mapped_column(String(16), nullable=False)
     state: Mapped[str] = mapped_column(String(8), nullable=False, default=STATE_LIVE, server_default=text("'live'"))
+    external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    reply_to_external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    reply_to_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    ingest_batch_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     text: Mapped[str] = mapped_column(Text, nullable=False)
 
 
@@ -296,8 +355,10 @@ class PassageRedaction(Base):
     ``revision_id`` is the ``redact`` row of the history, whose time the id
     shares. ``start`` / ``end`` are code point offsets of the hidden span in
     the passage's text as it was, and ``text`` that span; all three are None
-    for a redaction of a passage's history only, and after a purge
-    (``purged_at``, ``purged_by_id``: a user id, no foreign key into core).
+    for a redaction of a passage's history only, of a message without text,
+    and after a purge (``purged_at``, ``purged_by_id``: a user id, no foreign
+    key into core). ``attachments``: the names and texts it hid of a message's
+    attachments, a list of ``position``, ``filename`` and ``text``.
     """
 
     __tablename__ = "passage_redactions"
@@ -326,6 +387,7 @@ class PassageRedaction(Base):
     start: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end: Mapped[int | None] = mapped_column(Integer, nullable=True)
     text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attachments: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     purged_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

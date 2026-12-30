@@ -20,6 +20,7 @@ from specivo.services.activity_lookups import activity_lookup_maps, metadata_val
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
 from specivo.services.entity_link_types import ISSUE
+from specivo.services.issue_description_history import read_description_change
 from specivo.services.issue_list_filters import (
     ISSUE_LIST_VIEW_PREFERENCE,
     ISSUE_LIST_VIEWS,
@@ -80,7 +81,6 @@ from specivo.web.thread_tree import build_thread_tree
 
 if TYPE_CHECKING:
     from specivo.models.issue import Issue
-    from specivo.models.journal import JournalDetail
     from specivo.models.project import Project
     from specivo.models.user import User
 
@@ -702,6 +702,7 @@ async def issue_detail(
         ai_usage=flags["show_ai_usage_tab"],
         agents=flags["show_agents_tab"],
         active_sprint=not anonymous,
+        description_history=not anonymous,
     )
 
     # NOTE: these awaits are sequential on purpose. They are logically
@@ -809,6 +810,8 @@ async def issue_detail(
             "watchers": sidebar["watchers"],
             "is_watching": any(w.id == user.id for w in sidebar["watchers"]),
             "last_activity_at": _last_activity_at(issue, window["newest_journal_at"]),
+            "description_versions": counts.description_versions,
+            "latest_description_id": counts.latest_description_id,
             **window,
             "active_sprint_id": counts.active_sprint_id,
             # What was typed into the Move card when it named no project (see move_issue_form).
@@ -896,28 +899,6 @@ async def issue_edit_form(
     )
 
 
-async def _description_change(db: AsyncSession, issue: Issue, journal_id: int, user: User) -> JournalDetail | None:
-    """The description change recorded in *journal_id*, if that journal belongs to *issue*.
-
-    The journal id comes from the URL, so it must be checked against the issue
-    whose access was verified; private journals need View private notes (or
-    to be the reader's own), as in the activity feed.
-    """
-    from specivo.models.journal import Journal, JournalDetail
-
-    stmt = (
-        select(JournalDetail)
-        .join(Journal, JournalDetail.journal_id == Journal.id)
-        .where(
-            JournalDetail.journal_id == journal_id,
-            JournalDetail.prop_key == "description",
-            Journal.issue_id == issue.id,
-        )
-    )
-    stmt = stmt.where(await _journal_svc.readable_clause(db, user, issue.project_id))
-    return (await db.execute(stmt)).scalars().first()
-
-
 @short_router.get("/issue/{issue_ref}/versions/{journal_id}/", response_class=HTMLResponse)
 async def issue_description_diff(
     issue_ref: str,
@@ -932,7 +913,7 @@ async def issue_description_diff(
 
     project, issue = reader_issue
 
-    detail = await _description_change(db, issue, journal_id, user)
+    detail = await read_description_change(db, issue, journal_id, user)
     if detail is None:
         raise HTTPException(status_code=404, detail="Description change not found")
 
@@ -1078,7 +1059,7 @@ async def restore_description_version(
     if not await check_permission(user, issue.project_id, "edit_issues", db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    detail = await _description_change(db, issue, journal_id, user)
+    detail = await read_description_change(db, issue, journal_id, user)
     if detail is None:
         raise HTTPException(status_code=404, detail="Description version not found")
 

@@ -12,6 +12,9 @@ from fastapi import APIRouter
 
 from specivo.api.v1.admin.agent_issues import router as admin_agent_issues_router
 from specivo.api.v1.admin.audit import router as admin_audit_router
+from specivo.api.v1.admin.conversation_erasure import router as admin_conversation_erasure_router
+from specivo.api.v1.admin.conversation_notices import router as admin_conversation_notices_router
+from specivo.api.v1.admin.conversation_retention import router as admin_conversation_retention_router
 from specivo.api.v1.admin.email import router as admin_email_router
 from specivo.api.v1.admin.embedding_models import router as admin_embedding_models_router
 from specivo.api.v1.admin.inbound_mail import router as admin_inbound_mail_router
@@ -45,8 +48,16 @@ from specivo.api.v1.api_keys import router as api_keys_router
 from specivo.api.v1.attachments import router as attachments_router
 from specivo.api.v1.auth import router as auth_router
 from specivo.api.v1.calendar_feeds import router as calendar_feeds_router
+from specivo.api.v1.chat_accounts import router as chat_accounts_router
+from specivo.api.v1.chat_history import router as chat_history_router
+from specivo.api.v1.clients import router as clients_router
 from specivo.api.v1.concepts import router as concepts_router
 from specivo.api.v1.context_pack import router as context_pack_router
+from specivo.api.v1.conversation_reports import router as conversation_reports_router
+from specivo.api.v1.conversation_requests import router as conversation_requests_router
+from specivo.api.v1.conversation_sources import router as conversation_sources_router
+from specivo.api.v1.conversation_suggestions import router as conversation_suggestions_router
+from specivo.api.v1.conversations import router as conversations_router
 from specivo.api.v1.currencies import router as currencies_router
 from specivo.api.v1.decisions import router as decisions_router
 from specivo.api.v1.evidence_trail import router as evidence_trail_router
@@ -64,6 +75,7 @@ from specivo.api.v1.link_graph_admin import router as link_graph_admin_router
 from specivo.api.v1.link_suggestions import router as link_suggestions_router
 from specivo.api.v1.links import router as links_router
 from specivo.api.v1.markdown import router as markdown_router
+from specivo.api.v1.meeting_legal_hold import router as meeting_legal_hold_router
 from specivo.api.v1.meeting_media import router as meeting_media_router
 from specivo.api.v1.meeting_outcomes import router as meeting_outcomes_router
 from specivo.api.v1.meeting_proposals import router as meeting_proposals_router
@@ -117,12 +129,21 @@ api_router.include_router(versions_router)
 api_router.include_router(recurring_patterns_router)
 api_router.include_router(sprints_router)
 api_router.include_router(meetings_router)
+api_router.include_router(conversations_router)
+api_router.include_router(chat_history_router)
+api_router.include_router(conversation_requests_router)
+api_router.include_router(conversation_suggestions_router)
+api_router.include_router(conversation_reports_router)
+api_router.include_router(clients_router)
+api_router.include_router(conversation_sources_router)
+api_router.include_router(chat_accounts_router)
 api_router.include_router(decisions_router)
 api_router.include_router(knowledge_health_router)
 api_router.include_router(glossary_router)
 api_router.include_router(passage_links_router)
 api_router.include_router(excerpts_router)
 api_router.include_router(meeting_outcomes_router)
+api_router.include_router(meeting_legal_hold_router)
 api_router.include_router(meeting_proposals_router)
 api_router.include_router(meeting_media_router)
 api_router.include_router(meeting_speech_router)
@@ -167,6 +188,9 @@ api_router.include_router(hermes_events_router)
 api_router.include_router(speech_webhook_router)
 api_router.include_router(inbound_mail_router)
 api_router.include_router(admin_mail_sources_router)
+api_router.include_router(admin_conversation_notices_router)
+api_router.include_router(admin_conversation_retention_router)
+api_router.include_router(admin_conversation_erasure_router)
 api_router.include_router(admin_inbound_mail_router)
 api_router.include_router(admin_user_mail_router)
 api_router.include_router(journal_mail_router)

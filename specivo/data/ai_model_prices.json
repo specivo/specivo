@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "as_of": "2026-12-24T08:18:36Z",
+  "as_of": "2026-12-30T10:07:34Z",
   "currency": "USD",
   "unit": "per 1M tokens",
-  "source": {"name": "LiteLLM model_prices_and_context_window.json", "url": "https://github.com/BerriAI/litellm/blob/46170febe746f64059367ce3eaba8c4260647f92/model_prices_and_context_window.json", "commit": "46170febe746f64059367ce3eaba8c4260647f92", "license": "MIT", "copyright": "Copyright (c) 2023 Berri AI"},
+  "source": {"name": "LiteLLM model_prices_and_context_window.json", "url": "https://github.com/BerriAI/litellm/blob/ae198c606131265fc7d40ed2b3eaa0269a6933dc/model_prices_and_context_window.json", "commit": "ae198c606131265fc7d40ed2b3eaa0269a6933dc", "license": "MIT", "copyright": "Copyright (c) 2023 Berri AI"},
   "models": [
     {"provider": "anthropic", "model": "claude-fable-5", "input": "10", "output": "50", "cache_write_5m": "12.5", "cache_write_1h": "20", "cache_read": "1"},
     {"provider": "anthropic", "model": "claude-fable-5-1", "input": "10", "output": "50", "cache_write_5m": "12.5", "cache_write_1h": "20", "cache_read": "0.25"},
@@ -130,7 +130,6 @@
     {"provider": "mistral", "model": "codestral-latest", "input": "0.3", "output": "0.9", "cache_read": "0.03"},
     {"provider": "mistral", "model": "codestral-mamba-latest", "input": "0.25", "output": "0.25", "cache_read": "0.025"},
     {"provider": "mistral", "model": "deepseek-v4-1-flash-1017", "input": "0.3", "output": "1.2", "cache_read": "0.007"},
-    {"provider": "mistral", "model": "deepseek-v4-1-flash-1214", "input": "0.3", "output": "1.2", "cache_read": "0.007"},
     {"provider": "mistral", "model": "devstral-latest", "input": "0.4", "output": "2", "cache_read": "0.04"},
     {"provider": "mistral", "model": "devstral-medium-latest", "input": "0.4", "output": "2", "cache_read": "0.04"},
     {"provider": "mistral", "model": "devstral-small-latest", "input": "0.1", "output": "0.3", "cache_read": "0.01"},

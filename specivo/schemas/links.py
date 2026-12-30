@@ -58,7 +58,7 @@ class LinkNodeOut(BaseModel):
     status_as_of: datetime | None = Field(
         default=None, description="With as_of, on issues: status is the status the issue had at this time"
     )
-    date: datetime | None = _omitted("For a meeting: when it starts")
+    date: datetime | None = _omitted("For a meeting: when it starts; for a chat: its latest message")
     transcript: str | None = _omitted("For a meeting: its transcript's state (none, imported, verified)")
 
 
@@ -133,6 +133,8 @@ class LinkEdgeOut(BaseModel):
             "Concepts (extracted by the project's AI provider): mentions. "
             "Meetings: discussed_in (an item discussed in a meeting), held_for (a meeting's version or sprint), "
             "spoke_in (a meeting's speakers, when the project shows them). "
+            "Chats: discussed_in and requested_in (an item asked for in a chat), with_client (a chat's client), "
+            "wrote_in (who wrote, when the project shows them); client_of (an issue's client). "
             "Suggested links: similar (only when asked for)."
         )
     )
@@ -144,7 +146,7 @@ class LinkEdgeOut(BaseModel):
         description=(
             "The link text as written, when it differs from the target; for typed_link its type (documents, "
             "implements, decided_in, supersedes, see_also); for similar the similarity score, e.g. 0.874; for mentions "
-            "the model's confidence, e.g. 0.85"
+            "the model's confidence, e.g. 0.85; for requested_in the state of the request"
         ),
     )
     method: Literal["embedding", "keyword"] | None = Field(default=None, description="Method for similar edges")
@@ -162,11 +164,15 @@ class LinkEdgeOut(BaseModel):
         default=None, description="For mentions: the passage of the issue or page that mentions the concept"
     )
     anchor: str | None = _omitted(
-        "For an edge citing a meeting's excerpt (discussed_in from a passage link, decided_in): its first passage, "
-        "meeting:ACME/12#p34"
+        "For an edge citing an excerpt of a meeting or a chat (a passage link, decided_in): its first passage, "
+        "meeting:ACME/12#p34 or chat:ACME/7#p34"
     )
     excerpt: str | None = _omitted("The excerpt's passages, in time order, e.g. p34-p36, p40")
     quote: str | None = _omitted("The excerpt's words: every part, with ' … ' between parts, cut to 300 characters")
+    imported: bool | None = _omitted(
+        "true when a quoted message is known only from an export file somebody imported: the chat itself has not "
+        "confirmed it"
+    )
     at: datetime | None = Field(
         default=None,
         description=(

@@ -416,11 +416,51 @@ async def test_delete_in_use_is_409(admin_client: AsyncClient, db_session: Async
     assert error["details"]["projects"] == [{"id": project.id, "key": "RAPIUSE", "name": project.name}]
 
 
-@pytest.mark.parametrize(("where", "reason"), [("builtin", "builtin"), ("system", "automation")])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"permissions": ["ingest_conversations", "view_conversations"]},
+        {"permissions": ["*"]},
+        {"permissions": []},
+        {"name": "Helper"},
+        {"assignable": True},
+        {"users_visibility": "all"},
+    ],
+)
+async def test_nobody_changes_the_role_of_the_chat_bots(
+    admin_client: AsyncClient, db_session: AsyncSession, change: dict
+) -> None:
+    role = (await db_session.scalars(select(Role).where(Role.system_key == "conversation_bot"))).one()
+    before = (role.name, role.permissions, role.assignable, role.users_visibility, role.lock_version)
+    for resp in (
+        await admin_client.patch(f"{URL}{role.id}/", json={"lock_version": role.lock_version, **change}),
+        await admin_client.delete(f"{URL}{role.id}/"),
+    ):
+        assert resp.status_code == 409, resp.text
+        error = _error(resp)
+        assert (error["code"], error["details"]) == ("role_protected", {"reason": "conversation_bot"})
+    await db_session.refresh(role)
+    assert (role.name, role.permissions, role.assignable, role.users_visibility, role.lock_version) == before
+
+
+async def test_a_copy_of_the_role_of_the_chat_bots_can_be_changed(
+    admin_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    source = (await db_session.scalars(select(Role).where(Role.system_key == "conversation_bot"))).one()
+    copy = (await admin_client.post(URL, json={"name": _name("bot"), "copy_from_role_id": source.id})).json()
+    assert (copy["system_key"], copy["permissions"]) == (None, ["ingest_conversations"])
+    body = {"lock_version": copy["lock_version"], "assignable": True, "permissions": ["view_conversations"]}
+    assert (await admin_client.patch(f"{URL}{copy['id']}/", json=body)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("where", "reason"),
+    [("builtin", "builtin"), ("automation", "automation"), ("conversation_bot", "conversation_bot")],
+)
 async def test_delete_protected_is_409(
     admin_client: AsyncClient, db_session: AsyncSession, where: str, reason: str
 ) -> None:
-    clause = Role.builtin == RoleBuiltin.NON_MEMBER if where == "builtin" else Role.system_key == "automation"
+    clause = Role.builtin == RoleBuiltin.NON_MEMBER if where == "builtin" else Role.system_key == where
     role = (await db_session.execute(select(Role).where(clause))).scalar_one()
     resp = await admin_client.delete(f"{URL}{role.id}/")
     assert resp.status_code == 409

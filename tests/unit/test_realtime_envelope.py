@@ -186,6 +186,14 @@ class TestLiveEvent:
         assert LiveEvent("notification.changed", payload={"notification_id": 9}).entity_id() == 9
         assert LiveEvent("notification.changed", payload={"reason": "bulk"}).entity_id() is None
 
+    def test_two_changes_of_a_conversation_are_two_events(self):
+        def key(number: int, *changed: str) -> object:
+            payload = {"conversation_id": number, "project_id": 1, "changed": list(changed)}
+            return LiveEvent("conversation.updated", payload=payload).entity_id()
+
+        assert key(4, "requests") == key(4, "requests")
+        assert len({key(4, "requests"), key(4, "speakers"), key(5, "requests")}) == 3
+
 
 def test_lacks_audience():
     from specivo.realtime.events import lacks_audience

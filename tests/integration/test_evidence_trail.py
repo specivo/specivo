@@ -19,6 +19,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError
 from specivo.core.utils import utcnow
@@ -27,12 +28,16 @@ from specivo.models.agent_session import AgentSession
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
+from specivo.models.project import EnabledModule
+from specivo.models.role import Role
 from specivo.models.search_impression import SearchImpression
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.wiki import WikiContent
 from specivo.services import evidence_trail
 from specivo.services.evidence_trail_writes import resolve
 from specivo.services.journal_service import JournalService
+from specivo.services.permission_service import clear_role_cache
+from specivo.testing.factories.meeting import MeetingFactory
 from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.decision_world import World, build_world, call
 from tests.integration.leak_world import cookies_of
@@ -345,9 +350,26 @@ async def test_steps_naming_what_the_reader_cannot_see_collapse_without_a_count(
     assert manager.hidden
 
 
+async def _meeting_of_recorder(db: AsyncSession, world: World, number: int) -> None:
+    """Meeting *number* of the project, written by Recorder, who may read meetings."""
+    db.add(EnabledModule(project_id=world.project.id, name="meetings"))
+    role = await db.scalar(select(Role).where(Role.name == "EVTR Recorder"))
+    role.permissions = [*role.permissions, "view_meetings"]
+    author_id = world.user("recorder").id
+    talk = await conversations.create(
+        db, kind=conversations.KIND_MEETING, project_id=world.project.id, number=number, author_id=author_id
+    )
+    db.add(
+        MeetingFactory.build(project_id=world.project.id, number=number, author_id=author_id, conversation_id=talk.id)
+    )
+    await db.flush()
+    clear_role_cache(db)
+
+
 async def test_meeting_steps_show_only_to_the_person_and_admins(
     db_session: AsyncSession, world: World, steps: Steps
 ) -> None:
+    await _meeting_of_recorder(db_session, world, 4)
     steps.add(
         2,
         "resource_access",
@@ -372,15 +394,64 @@ async def test_steps_outside_the_project_show_only_to_the_person_and_admins(
         {"tool": "search", "query": "database", "mode": "keyword", "result_count": 1},
         project_id=world.project.id,
     )
+    await _meeting_of_recorder(db_session, world, 5)
     # A meeting ref in a key other than ``ref`` is still a meeting step.
     steps.add(1, "tag_added", {"tool": "tag", "target_ref": "meeting:EVTR/5"}, project_id=world.project.id)
     await steps.comment()
     manager = await _trail(db_session, world, "manager")
-    assert [(e.action, e.query) for e in manager.entries] == [("search", "database"), ("whoami", None)]
+    assert [(e.action, e.query) for e in manager.entries] == [("search", None), ("whoami", None)]
     assert manager.hidden
     own = await _trail(db_session, world, "recorder")
     assert [e.query for e in own.entries] == [None, "database", "salary bands", None]
     assert not own.hidden
+
+
+async def test_a_query_typed_for_another_person_is_left_out_of_the_trail(
+    db_session: AsyncSession, world: World, steps: Steps
+) -> None:
+    """The agent changed hands while its session went on: the write is the recorder's, one search was not."""
+    for minutes, query, person in ((3, "asked for them", "manager"), (2, "asked for me", "recorder")):
+        steps.add(
+            minutes,
+            "search_query",
+            {"tool": "who_knows", "query": query, "on_behalf_of": world.user(person).id},
+            project_id=world.project.id,
+        )
+    await steps.comment()
+    for who, queries in (("recorder", ["asked for me", None]), ("admin", ["asked for me", "asked for them"])):
+        assert [e.query for e in (await _trail(db_session, world, who)).entries] == queries, who
+
+
+async def test_a_search_stays_with_the_person_the_agent_worked_for_when_it_searched(
+    db_session: AsyncSession, world: World, steps: Steps
+) -> None:
+    """The agent changes person between its searches and the write; the searches write their rows themselves."""
+    from specivo.mcp.client_context import agent_session_id_var
+    from specivo.mcp.tools.search import _search
+    from specivo.services import acting_principal
+    from specivo.services.security_audit_service import SecurityAuditService
+
+    agent, former = world.user("agent_for_recorder"), world.user("manager")
+    token = agent_session_id_var.set(SESSION)
+    try:
+        with acting_principal.bound(
+            acting_principal.ActingPrincipal(actor_id=agent.id, agent_session_id=SESSION, on_behalf_of_id=former.id)
+        ):
+            await _search(db_session, agent, "asked for the former person", mode="keyword")
+            over_rest = await SecurityAuditService().log_search_query(db_session, agent.id, "over REST", "keyword")
+    finally:
+        agent_session_id_var.reset(token)
+    # REST and web search write through this method.
+    assert (over_rest.details["query"], over_rest.details["on_behalf_of"]) == ("over REST", former.id)
+    steps.written_at = utcnow() + timedelta(seconds=1)
+    await steps.comment()
+
+    async def _searches(who: str) -> set[tuple[str, str | None]]:
+        trail = await _trail(db_session, world, who)
+        return {(entry.kind, entry.query) for entry in trail.entries}
+
+    assert await _searches("recorder") == {("search", None)}
+    assert ("search", "asked for the former person") in await _searches("admin")
 
 
 async def test_a_project_limited_key_sees_no_step_that_names_no_project(

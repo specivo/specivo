@@ -36,6 +36,13 @@ What a redaction does (:func:`apply`)
       the secret spelled differently (a mis-transcription corrected later),
       which a search for the span would miss. Actions, numbers, times,
       speakers and who made each change stay readable.
+    - **The attachments** of a chat message: the names and texts of all of
+      them, also when only a span is hidden
+      (:mod:`~specivo.conversations.services.message_attachments`); what they
+      were is kept in ``passage_redactions.attachments``. A message without
+      text (a voice message nobody transcribed) has no span to keep.
+    - **A message its source deleted** is hidden whole when the source says
+      so (``details.reason`` ``source_deleted``).
     - **A history-only redaction.** A deleted passage's number can still be
       redacted: only its lineage's history is hidden, and the redaction has
       no span. A number merged into a passage that is still there is
@@ -88,6 +95,10 @@ import is taken at all, from anyone, administrators included, in either mode
 and whatever the flags (403 ``transcript_purged_redactions``, audited): the
 purge made the words unrecoverable and the undo refuses it, so an import,
 which would bring them back from the original file, must refuse it too.
+A replacing import empties the redactions of the old passages itself
+(``purge.forget_replaced``) and marks their rows (:data:`REPLACED_KEY`): those
+refuse nothing, but count as redactions, so the flag and the undo right are
+still needed.
 
 Span offsets go stale when the passage changes, so a span needs the
 passage's ``lock_version`` (409 when it changed); a whole passage does not.
@@ -118,6 +129,10 @@ versions until PostgreSQL vacuums them, the WAL and backups (the operator
 guide says how to age them out), the meeting's recording (the audio still holds the words), and an
 issue made with "Copy the quote".
 
+A deleted chat message (``purge.forget_history``) loses all of it: the texts of
+its history read ``[deleted]``, the originals go, and its redactions are
+purged by whoever deleted the message.
+
 Undo (:mod:`specivo.conversations.services.redaction_undo`): an instance
 administrator in a browser session may undo a redaction that was not purged:
 the rows it hid, and that no other redaction still covers, and the span in
@@ -142,20 +157,22 @@ points at such a row yet: only a redaction's originals do, and it has none.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
 from specivo.conversations.ids import month_of, timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.erasure import ErasureConversation
 from specivo.conversations.models.passage import (
     REDACTED_PLACEHOLDER,
     REVISION_TEXT_DETAIL_KEYS,
+    STATE_DELETED,
     Passage,
     PassageRedaction,
     PassageRevision,
@@ -167,8 +184,8 @@ from specivo.conversations.policy import (
     TranscriptOwner,
     policy_for,
 )
-from specivo.conversations.schemas.transcript_review import PassageRedactionOut
-from specivo.conversations.services import passage_hooks, passage_revisions
+from specivo.conversations.schemas.transcript_review import HiddenAttachment, PassageRedactionOut
+from specivo.conversations.services import file_messages, message_attachments, passage_hooks, passage_revisions
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 
@@ -177,6 +194,8 @@ if TYPE_CHECKING:
 
 #: Revision actions whose rows hold transcript text (an ``unredact`` row only when its words could not be placed).
 TEXT_ACTIONS: tuple[str, ...] = ("edit_text", "split", "merge", "delete", "unredact")
+#: Marks, next to ``purged``, the ``redact`` row of a redaction that a replacing import emptied.
+REPLACED_KEY = "replaced"
 #: Keys of a hidden row's ``details`` that are offsets into the hidden text (they would give its length away).
 OFFSET_DETAIL_KEYS: tuple[str, ...] = ("at", "requested_at")
 #: Revision actions that join passage numbers into one lineage.
@@ -234,21 +253,39 @@ async def revision_texts(
 
 
 async def has_redactions(session: AsyncSession, conversation_id: int) -> bool:
-    """Whether the conversation has any redaction (a meeting's recording is then for privileged readers only)."""
+    """Whether the conversation has any redaction."""
     found = await session.scalar(
         select(PassageRedaction.id).where(PassageRedaction.conversation_id == conversation_id).limit(1)
     )
     return found is not None
 
 
+async def withholds_recording(session: AsyncSession, conversation_id: int) -> bool:
+    """Whether the recording says what the transcript does not any more: something is hidden, or a person was erased.
+
+    It is then for those who may see hidden text only, and is not sent anywhere.
+    """
+    hidden = exists().where(PassageRedaction.conversation_id == conversation_id)
+    erased = exists().where(ErasureConversation.conversation_id == conversation_id, ErasureConversation.withholds)
+    return bool(await session.scalar(select(or_(hidden, erased))))
+
+
 async def has_purged_redactions(session: AsyncSession, conversation_id: int) -> bool:
-    """Whether a redaction of the conversation was purged: its words are gone, so no import may bring them back."""
-    found = await session.scalar(
-        select(PassageRedaction.id)
-        .where(PassageRedaction.conversation_id == conversation_id, PassageRedaction.purged_at.is_not(None))
-        .limit(1)
+    """Whether words of the conversation are gone for good, so that no import may bring them back.
+
+    A redaction of it was purged, or a person was erased from it (also while that still runs). One that
+    only a replacing import emptied (:data:`REPLACED_KEY`) does not count.
+    """
+    by_import = exists().where(
+        PassageRevision.kind == PassageRedaction.kind,
+        PassageRevision.id == PassageRedaction.revision_id,
+        PassageRevision.details[REPLACED_KEY].astext == "true",
     )
-    return found is not None
+    purged = exists().where(
+        PassageRedaction.conversation_id == conversation_id, PassageRedaction.purged_at.is_not(None), ~by_import
+    )
+    erased = exists().where(ErasureConversation.conversation_id == conversation_id, ErasureConversation.withholds)
+    return bool(await session.scalar(select(or_(purged, erased))))
 
 
 async def redacted_numbers(session: AsyncSession, conversation: Conversation) -> set[int]:
@@ -259,6 +296,37 @@ async def redacted_numbers(session: AsyncSession, conversation: Conversation) ->
         .distinct()
     )
     return set(rows)
+
+
+async def redacted_among(
+    session: AsyncSession, conversation: Conversation, numbers: Collection[int], *, kept: bool = False
+) -> set[int]:
+    """Those of the passage *numbers* that a redaction names; *kept*: only one that was not purged yet."""
+    if not numbers:
+        return set()
+    found = await session.scalars(
+        select(PassageRedaction.passage_number).where(
+            PassageRedaction.kind == conversation.kind,
+            PassageRedaction.conversation_id == conversation.id,
+            PassageRedaction.passage_number.in_(numbers),
+            PassageRedaction.purged_at.is_(None) if kept else true(),
+        )
+    )
+    return {number for number in found if number is not None}
+
+
+async def keeps_hidden_text(session: AsyncSession, conversation: Conversation) -> bool:
+    """Whether the conversation has a redaction that was not purged yet."""
+    found = await session.scalar(
+        select(PassageRedaction.id)
+        .where(
+            PassageRedaction.kind == conversation.kind,
+            PassageRedaction.conversation_id == conversation.id,
+            PassageRedaction.purged_at.is_(None),
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 async def number_in_history(session: AsyncSession, conversation: Conversation, number: int) -> bool:
@@ -274,7 +342,7 @@ async def number_in_history(session: AsyncSession, conversation: Conversation, n
     return found is not None
 
 
-def _history(conversation: Conversation) -> tuple[Any, Any]:
+def _history(conversation: Conversation) -> tuple[Any, ...]:
     """The revision rows of *conversation* (the kind prunes to its partitions)."""
     return PassageRevision.kind == conversation.kind, PassageRevision.conversation_id == conversation.id
 
@@ -345,7 +413,12 @@ def _hide(row: PassageRevision) -> None:
 
 async def _to_hide(session: AsyncSession, conversation: Conversation, number: int) -> list[PassageRevision]:
     """The revision rows of *number*'s lineage that hold text and are not hidden yet, oldest first."""
-    lineage = await _lineage(session, conversation, number)
+    where = _history(conversation)
+    if policy_for(conversation.kind).reviewable:
+        lineage = await _lineage(session, conversation, number)
+    else:  # nothing is split or merged, and the history may be long: only the message's own rows
+        lineage = {number}
+        where = (*where, PassageRevision.passage_number == number)
     rows = await session.scalars(
         select(PassageRevision)
         .outerjoin(
@@ -354,7 +427,7 @@ async def _to_hide(session: AsyncSession, conversation: Conversation, number: in
             & (PassageRevisionOriginal.revision_id == PassageRevision.id),
         )
         .where(
-            *_history(conversation),
+            *where,
             PassageRevision.action.in_(TEXT_ACTIONS),
             (PassageRevision.action != "unredact") | PassageRevision.new_text.is_not(None),
             PassageRevisionOriginal.revision_id.is_(None),
@@ -469,6 +542,20 @@ class Span:
     end: int
 
 
+#: ``details.reason`` of the redaction of a message its source deleted.
+REASON_SOURCE_DELETED = "source_deleted"
+
+
+@dataclass(frozen=True, slots=True)
+class Hide:
+    """What to hide: *span* of *passage* (all of it when None) and its history; *passage* None: the history only."""
+
+    number: int
+    passage: Passage | None = None
+    span: Span | None = None
+    reason: str | None = None
+
+
 def _hidden(passage: Passage | None, span: Span | None) -> tuple[int, int, str | None]:
     """The offsets and text a redaction hides: *span* of *passage*, all of it, or nothing without a passage."""
     if passage is None:
@@ -482,24 +569,31 @@ async def apply(
     conversation: Conversation,
     owner: TranscriptOwner,
     actor: User,
-    number: int,
-    passage: Passage | None,
-    span: Span | None,
+    what: Hide,
 ) -> PassageRedaction | None:
-    """Hide *span* of *passage* (all of it when None) and its history; *passage* None: the history only.
+    """Hide what *what* names, its history and its attachments.
 
     Nothing is written, and None returned, when there is nothing left to hide:
-    no history row of the lineage holds text any more and the span is only
-    the placeholder (or there is no passage). The caller holds the meeting's
-    row lock and has checked who may redact.
+    no history row of the lineage and no attachment holds text any more and
+    the span is only the placeholder (or there is no passage, or the message
+    was deleted). A message without words is still marked: its transcript
+    may come later, as an edit. So is one hidden before, when *what* has a
+    reason. The caller holds the owner's row lock and has checked who may
+    redact.
     """
     policy = policy_for(conversation.kind)
+    number, passage = what.number, what.passage
+    if passage is not None and passage.state == STATE_DELETED:
+        return None
     rows = await _to_hide(session, conversation, number)
-    start, end, hidden_text = _hidden(passage, span)
-    if not rows and hidden_text in (None, REDACTED_PLACEHOLDER):
+    start, end, hidden_text = _hidden(passage, what.span)
+    attachments = await message_attachments.hide(session, passage) if passage is not None else []
+    if not (rows or attachments or what.reason) and hidden_text in (None, REDACTED_PLACEHOLDER):
         return None
     whole = passage is not None and start == 0 and end == len(passage.text)
     details: dict[str, Any] = {"whole": whole, "history_only": passage is None}
+    if what.reason is not None:
+        details["reason"] = what.reason
     at = _history_time(passage, rows, policy.base_time(owner))
     await _into_month(session, rows, at)
     row = passage_revisions.record(
@@ -512,9 +606,11 @@ async def apply(
         conversation_id=conversation.id,
         passage_number=number,
         revision_id=row.id,
+        attachments=attachments or None,
     )
     if passage is not None:
-        redaction.start, redaction.end, redaction.text = start, end, hidden_text
+        if hidden_text:  # the placeholder of an earlier redaction too: undoing that one must find this one
+            redaction.start, redaction.end, redaction.text = start, end, hidden_text
         passage.text = passage.text[:start] + REDACTED_PLACEHOLDER + passage.text[end:]
         await shift_spans(session, conversation, number, end, len(REDACTED_PLACEHOLDER) - (end - start))
     session.add(redaction)
@@ -544,13 +640,19 @@ def _redaction_out(
         revision_id=rev.id,
         whole=bool(details.get("whole")),
         history_only=bool(details.get("history_only")),
+        reason=details.get("reason"),
         hidden_revisions=int(details.get("hidden_revisions") or 0),
         user=people.get(rev.user_id) if rev.user_id is not None else None,
         created_at=red.created_at,
         purged_at=red.purged_at,
         purged_by=people.get(red.purged_by_id) if red.purged_by_id is not None else None,
-        **({"start": red.start, "end": red.end, "text": red.text} if privileged else {}),
+        **(_hidden_words(red) if privileged else {}),
     )
+
+
+def _hidden_words(red: PassageRedaction) -> dict[str, Any]:
+    attachments = None if red.attachments is None else [HiddenAttachment(**one) for one in red.attachments]
+    return {"start": red.start, "end": red.end, "text": red.text, "attachments": attachments}
 
 
 async def list_for_reader(
@@ -590,6 +692,9 @@ async def list_for_reader(
         session, reader, conversation.project_id, {i for i in user_ids if i is not None}
     )
     items = [_redaction_out(red, rev, people, privileged=privileged) for red, rev in rows]
+    of_file = await file_messages.numbers_of(session, conversation, {item.passage_number for item in items})
+    for item in items:
+        item.imported = item.passage_number in of_file
     return items, total
 
 
@@ -655,7 +760,7 @@ async def purge(
     if redaction.purged_at is not None:
         return False
     emptied = await _empty_originals(session, conversation, redaction)
-    redaction.start = redaction.end = redaction.text = None
+    redaction.start = redaction.end = redaction.text = redaction.attachments = None
     redaction.purged_at = datetime.now(UTC)
     redaction.purged_by_id = actor.id
     marker = await session.get(PassageRevision, (redaction.kind, redaction.revision_id))

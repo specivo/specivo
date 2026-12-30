@@ -3,6 +3,61 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
+## [0.23.0] - 2026-12-31
+
+### Added
+- Added the **Conversations** module: a bot records the group chats of a project, and people read, search and filter them under **Chats**, with threads, replies, attachments, reactions, edits and deletions
+- Added chat sources under **Admin → Conversations → Sources** and an ingest API for chat bots, with one-time connect codes and a built-in, locked **Conversation bot** role
+- Added a guide for recording Telegram group chats with the separate Specivo Telegram bot
+- Added a recording notice: no message of a chat is stored before its bot has posted the notice
+- Added importing a Telegram supergroup's older history from its export file, with a preview; what only the file says is marked everywhere and counted nowhere
+- Added "who is who" in a chat: people link their own chat accounts from their profile, or a manager maps a participant by hand
+- Added clients: companies with their projects, chats and outside participants, on pages of their own, with the permission **Manage clients**
+- Added client requests: what a client wrote waits until staff answer, with due times in working hours, reminders, assignment notices, creating an issue from the messages, and **My client requests** in the sidebar
+- Added two reports: client requests, and clients whose issues change while their chats are silent
+- Added optional AI suggestions of client requests, from an agent or the project's AI provider; a person accepts or rejects them, and automatic runs are off by default
+- Added request deadlines to the project calendar and, when chosen, to calendar feeds
+- Added search in what was said in meetings and chats, with their own tabs; `CONVERSATION_EMBEDDINGS` sets what semantic search covers (default: the last 12 months)
+- Added chats and clients to the link graph and to context packs
+- Added a `conversations` MCP toolset to read chats, work on requests and store messages
+- Added retention by age for conversations, with a preview of the next run, and legal holds on chats and meetings
+- Added erasure requests: an administrator erases one person from chats, meetings and copies after a preview, and can block them from being recorded again
+- Added following later changes of mirrored GitHub issues: edits, closing and reopening, transfers and deletions
+- Added copying new comments of mirrored GitHub issues, at most `ISSUE_MIRROR_COMMENTS_PER_HOUR` an hour for each repository (default 300)
+- Added rules and filters for mirrored issues, set from GitHub labels, type, state, milestone, assignees and priority, with a trial on a real issue
+- Added `scripts/replay_github_issues.py`, which mirrors a repository's already open GitHub issues with a replay key of its own
+- Added optional reads from a PostgreSQL streaming standby (`DATABASE_REPLICA_URL` and the `REPLICA_*` settings)
+- Added the Simplified Chinese interface and guide for 0.23.0
+
+### Changed
+- Changed how long chats and e-mail conversations are kept: from this release a daily run deletes chats older than 24 months and e-mail older than 36 for good; set `CONVERSATION_RETENTION_CHAT_MONTHS` and `CONVERSATION_RETENTION_EMAIL_MONTHS` before the upgrade to change that (`0` keeps everything)
+- Changed replacing a transcript to delete the old one's edit history for good; migration `0264` does the same for transcripts replaced earlier
+- Changed copying of GitHub comments to be on for repositories that already mirror issues; it starts once the GitHub webhook also sends **Issue comments**
+- Changed the bundled nginx configuration for chat sources and history imports: recreate the `nginx` container, and restart `celery-worker`, `celery-embeddings` and `celery-beat` with the upgrade
+- Changed deleting a project to purge its data in background batches, with progress
+- Changed `STEALTH_PREFIX` to refuse a value that starts with `/clients`
+- Changed internationalized email domains to show in readable form instead of `xn--…`
+- Changed the bundled AI model prices to the latest snapshot
+
+### Fixed
+- Fixed the first description of an issue showing up as a change in its activity
+- Fixed live updates that stayed quiet after a failed access check, and bounded how long the check may take
+- Fixed the project settings page failing to open when no priority is active
+- Fixed waiting repository deliveries to be retried every minute, as their schedule expects
+- Fixed text that the database cannot store (such as a NUL character) causing a server error; it is refused with `422`
+- Fixed keyboard focus and screen reader names of the repository dialogs, and focus and Escape in search fields
+- Fixed the issue page reading its project more than once
+
+### Security
+- Rechecked permissions, membership and accounts under the row lock before writes to meetings and meeting series, so access removed meanwhile no longer lets a waiting write through
+- Applied the acting person's right to read private notes to issue history and every other place that shows notes, for agents too
+- Showed the text an agent typed in its session steps only to its person and administrators, and hid steps about meetings the reader may not open
+- Named the person an agent worked for in the audit log of stored search queries
+- Kept chat ids, which can be phone numbers, out of the nginx logs
+
+### Internal
+- 24 migrations (`0236` to `0264`, with gaps); `0264` deletes data that a downgrade does not bring back
+
 ## [0.22.1] - 2026-12-28
 
 This is the first published release of the 0.22 series: 0.22.0 was tagged but never published. It contains everything listed under 0.22.0, and the "Upgrading to 0.22.0" steps apply.

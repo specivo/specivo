@@ -420,7 +420,7 @@ async def change_chips(
     has_changes = select(JournalDetail.journal_id).where(JournalDetail.journal_id == Journal.id).exists()
     latest_stmt = (
         select(Journal.id, Journal.issue_id, Journal.user_id)
-        .where(Journal.issue_id.in_(shown), has_changes, readable)
+        .where(Journal.issue_id.in_(shown), has_changes, readable, ~Journal.is_description_baseline)
         .order_by(Journal.issue_id, Journal.created_at.desc(), Journal.id.desc())
         .ext(distinct_on(Journal.issue_id))
     )

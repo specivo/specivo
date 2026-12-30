@@ -92,6 +92,7 @@ docker compose up -d
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `AGENT_ACTIVITY_RETENTION_DAYS` | Days the [work activity](../ai-agents/reporting-ai-usage.md#work-activity) that the ai-usage reporter sends is kept, counted by its UTC day; older records are deleted once a day, and the ingest refuses records that old (`expired`). Usage entries, costs, measured time and agent sessions are kept: an older session no longer shows files, lines, tests or the timeline of its work, and loses its subagent rows when it is next rebuilt. Each run that deletes rows is audited as `agent_activity_purged`. Default `400`, the oldest day the ingest accepts anyway. `0` keeps everything; otherwise at least `30` (Specivo does not start with 1 to 29). |
+| `CONVERSATION_RETENTION_CHAT_MONTHS` / `CONVERSATION_RETENTION_EMAIL_MONTHS` / `CONVERSATION_RETENTION_MEETING_MONTHS` | Whole months the text of chats, e-mail conversations and meeting transcripts is kept before the current month; older months are deleted for good, once a day. Defaults `24`, `36` and `0` (`0` keeps everything). See [How long conversations are kept](#conversation-retention). |
 | `CREDENTIAL_AUDIT_RETENTION_MONTHS` | Whole months of the credential audit trail to keep before the current one: the record of every short-lived credential the credential broker issued to an agent for an external system (GitHub, GitLab) and of every revocation. Older rows are deleted once a day; the credentials themselves are not touched. Counted like `AUDIT_LOG_RETENTION_MONTHS` (in UTC): with `24`, on 18 December 2026 the oldest kept day is 1 December 2024. Each run that deletes rows is audited as `credential_audit_purged`. Default `24`. `0` keeps everything; the shortest other value, `1`, still keeps the current month and the whole month before it. |
 | `SEARCH_IMPRESSIONS_ENABLED` | Whether searches store their impressions: for each search by a signed-in person or agent (web page, REST, MCP), the refs, ranks and scores of the page it returned and the embedding model that ranked it, under the id of the search's `search_query` audit row (which alone holds the query text). No titles, snippets or query text are stored. A private project stores none unless its `search_impressions` project setting is `true`; a public one stores unless it is `false`. Only the offline replay (`make eval-search`) and an agent's [evidence trail](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail) (which issues a search returned and the agent then read) read them. Default `true`; `false` stores none. |
 | `SEARCH_IMPRESSION_RETENTION_DAYS` | Days search impressions are kept; older rows are deleted once a day, and each run that deletes rows is audited as `search_impressions_purged`. The query texts stay in the audit log under `AUDIT_LOG_RETENTION_MONTHS`. Default `90`, from `1` to `730`: there is no "keep everything", since impressions say what each person searched for. The shorter of this and `AUDIT_LOG_RETENTION_MONTHS` is also how far back an agent's evidence trail reaches. |
@@ -125,7 +126,8 @@ python3 -c "import secrets; print(secrets.token_hex(64))"
     secrets and the ID tokens kept on single sign-on sessions) are encrypted with a key derived from
     it. A different key signs everyone out. It also makes those stored secrets unreadable: Specivo
     does not fail, but the provider list shows **Unreadable, re-enter it**, and you open each
-    provider and enter its client secret again. Back the key up with the database; see
+    provider and enter its client secret again. People whose data was erased with a block are recorded
+    again if they write in a connected chat. Back the key up with the database; see
     [Backup & restore](backup-restore.md#what-depends-on-secret_key).
 
 ### Database and cache passwords
@@ -427,6 +429,73 @@ database only. Specivo needs only two things:
     triggers that fill the vectors exist, so searches miss those words until the rebuild.
 
 No Specivo setting changes, and `SPECIVO_PG_IMAGE` does not apply to your own database.
+
+## Read replica {#read-replica}
+
+Configure a PostgreSQL hot standby streaming from the database used by `DATABASE_URL`.
+Use your provider's read-replica setup or the [PostgreSQL streaming replication guide][streaming].
+Point the application at one standby, not at an endpoint that spreads reads over several, using the same database, role, extensions and session settings,
+including the search path and any server-side timeouts and pgvector defaults. Keep the primary and
+standby on the same PostgreSQL major and their clocks synchronized. Set the standby URL with the
+same [TLS options](#database-tls) as the primary. Keep it private like any database credential.
+The database role needs execute access to `pg_control_system()`, `pg_control_checkpoint()` and
+`pg_control_recovery()`, which PostgreSQL grants by default. The probe checks the cluster system
+identifier and WAL timeline before using replay positions. Unset `DATABASE_REPLICA_URL` and
+restart the API before a failover or restore. Re-enable replica reads after the standby has
+been rebuilt from the new primary.
+
+Set the standby's `max_connections` at least as high as the primary's. Budget the primary
+request pool plus one primary probe connection for each API process. On the standby,
+budget `REPLICA_POOL_SIZE + REPLICA_MAX_OVERFLOW` plus one probe connection for every
+API process, with room for maintenance and other clients.
+
+| Setting | Default | Behaviour |
+| --- | --- | --- |
+| `DATABASE_REPLICA_URL` | Unset | URL of the hot standby. Leaving it unset keeps every read on the primary. |
+| `REPLICA_STICKY_SECONDS` | 5 | Minimum time a writer reads from the primary after a commit. Uses the larger of this value and the lag limit, rounded up to whole seconds. |
+| `REPLICA_MAX_LAG_SECONDS` | 10 | Maximum replay lag for admitting a read to the standby. |
+| `REPLICA_POOL_SIZE` | 5 | Standby pool size per web process. |
+| `REPLICA_MAX_OVERFLOW` | 10 | Extra standby connections allowed per web process. |
+
+Put these settings in `.env` and recreate the `api` container. The standby uses the same
+application statement timeouts as the primary. If a standby connection cannot be checked out
+within two seconds, or the standby refuses it, the request uses the primary. A full replica pool
+or a standby out of connections affects only the waiting request. A lost connection or PostgreSQL recovery conflict during a read sends the next
+requests to the primary. The affected request returns an error and can be retried by the
+client. Migrations and workers use the primary.
+
+On the standby, use `max_standby_streaming_delay` to cap how long a conflicting read can
+delay WAL replay. A shorter delay protects freshness at the cost of more read cancellations.
+`hot_standby_feedback` can prevent cleanup conflicts by retaining old rows longer on the
+primary, which can increase table bloat. PostgreSQL can still cancel reads for other
+recovery conflicts.
+
+Signed-in callers can use a healthy standby for eligible issue and wiki lists, graph and
+context pack reads, conversation and passage reads, reports and the read stage of MCP search.
+Authentication, database session and API key checks, and the active person an agent works
+for are resolved on the primary. While MCP search holds that primary connection, it waits at most
+one second for the embeddings worker, not the full `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS`. REST and web search record search activity, the web issue
+list can save a preference, issue detail can mark notifications read, and a wiki page can
+create Home on demand. These requests and anonymous requests use the primary. Background task
+status reads also use the primary, including chat detail during a history import and meeting
+speech job status and previews.
+
+Role and visibility changes can take up to the configured replay lag limit to reach new
+standby reads. This includes membership revocations, redaction and erasure, hidden or
+deleted messages, and deleted projects. A read already in flight can finish against the
+state it could see when it started. An API key write pins the key and, for personal keys or
+keys acting for someone, that person. Reads by the key check both markers. Browser and
+token reads check the person's marker. Workers set no markers.
+
+Each application process samples replay every five seconds. The application uses the
+primary when Valkey cannot answer, or the standby is unavailable, has unknown replay
+progress or exceeds the lag limit. It needs two good samples before routing reads to
+the standby. **Administration** shows the last observed replica state. `/health/`
+reports `replica` when configured and continues to return HTTP 200 on replica failure. Its
+overall status is `degraded` while the first two samples run after startup, and whenever
+the configured standby is unavailable for reads.
+
+[streaming]: https://www.postgresql.org/docs/19/warm-standby.html#STREAMING-REPLICATION
 
 ## The data directory
 
@@ -877,7 +946,8 @@ issue, and nothing is sent for a notification the person already read. A job tha
 sends the delayed mail. The bundled `celery-beat` and `celery-worker` containers run it without any
 change. If you run your own beat scheduler, or a worker that does not read the default `celery` queue,
 make sure the task `specivo.tasks.notifications.sweep_notification_emails` is scheduled every minute and consumed; otherwise only the
-immediate mail is sent.
+immediate mail is sent. Reminders of [client requests](../integrations/client-requests.md#reminders)
+need `specivo.tasks.conversations.sweep_request_gaps` every five minutes.
 
 Mail goes only to people who can open the issue, so the subject of a private issue never reaches
 anyone else. Someone mentioned with `@username` gets a mail saying so; if they also watch the issue
@@ -1727,6 +1797,272 @@ Content-Security-Policy and `Cross-Origin-Resource-Policy: same-origin`. What th
 Only let people you trust upload recordings to projects whose readers you cannot vouch for, or
 convert recordings before you upload them. Admin, Settings, **Meeting recordings** says the same.
 
+## Conversations administration {#conversations-administration}
+
+Administrators run everything around conversations under **Admin → Conversations**. Nobody else can open
+these pages.
+
+| Tab | What you do there |
+|---|---|
+| **Sources** | Connect a bot, get its API key, pause a source, see how many chats it brings and when it last sent something. See [Set up a source](../integrations/chat-sources.md#set-up-a-source) |
+| **Recording notice** | Say who records and whom to ask, write the text the bots post, see how many chats still show an older one. See [Recording chats](recording-chats.md#the-notice) |
+| **Retention and storage** | See the settings, what the next run deletes, the legal holds and the size of each month. See [below](#conversation-retention) |
+| **Erasure requests** | Delete what is stored about one person. See [below](#erasure-requests) |
+
+**Retention and storage** changes nothing: the settings are in the environment. It warns when next month's
+storage is missing, when a month cannot be deleted, and when the daily check has not run for two days.
+For the first and the last, look at the Celery worker and `celery-beat`. A month that
+cannot be deleted stays because rows of another month refer to it; the next run tries again.
+
+Clients have pages of their own, for people who are not administrators too: see
+[Clients](../integrations/chat-sources.md#clients).
+
+## How long conversations are kept {#conversation-retention}
+
+Chats are kept for 24 months, e-mail conversations for 36, and meeting transcripts for good. Three
+settings change that, each in whole months before the current one, counted in UTC:
+`CONVERSATION_RETENTION_CHAT_MONTHS`, `CONVERSATION_RETENTION_EMAIL_MONTHS` and
+`CONVERSATION_RETENTION_MEETING_MONTHS`. With `24`, a run on 28 December 2026 deletes everything
+before 1 December 2024. `0` keeps everything. Restart the API and the workers after a change.
+
+![The retention page with the settings, the next run and the legal holds](../../assets/img/admin-chat-retention.webp)
+
+`celery-beat` starts the run every day at 03:20 UTC. For good, with no trash, it deletes:
+
+- the messages or the transcript, with their history, hidden text, attachments' text, reactions,
+  search index and embeddings;
+- [requests of clients](../integrations/client-requests.md) that ended before then;
+- links from those messages to issues and wiki pages.
+
+Issues, wiki pages and meetings stay. So do the chat itself with its title, its members and the names
+of its senders, words that somebody copied from a conversation into an issue, and a meeting's summary,
+decisions and action items. Suggestions made from an expired
+transcript that nobody accepted are deleted. Recordings have their own setting, see
+[Meeting recordings](#meeting-recordings).
+
+The age of a message is the time it was sent. The age of a transcript is the meeting's time when the
+transcript was imported; moving the meeting to another date later does not change it.
+
+An expired message does not come back: when a bot sends it again, also as chat history, it is
+answered `dropped` with `too_old_for_retention`. The transcript of a meeting older than transcripts
+are kept is refused with the same code. **Raise the chat setting before you import a chat history
+that is older than it.** Raising it later brings nothing back, and conversations that already lost
+messages still refuse older ones.
+
+### Fewer days for a project or a chat
+
+A project or a single chat can keep its messages for fewer days, never for longer than the instance.
+For a project the limit is the shorter of the chat and the e-mail setting:
+
+- **Project:** `PATCH /api/v1/projects/{key}/` with `{"conversation_retention_days": 90}`, by
+  somebody who may manage the project. A shorter time than before also needs **Delete
+  conversations**, because it deletes messages. It counts for all chats and e-mail conversations of
+  the project, also those only their members can open, and not for its meetings.
+- **Chat:** `PATCH /api/v1/projects/{key}/conversations/chat/{number}/` with
+  `conversation_retention_days` and the chat's `lock_version`, by somebody who may manage
+  conversations. A shorter time also needs **Delete conversations**.
+
+`null` removes the limit. If several apply, the shortest wins. The next run deletes what is older.
+
+### Keep a conversation: legal hold {#legal-hold}
+
+A legal hold keeps a conversation whatever the settings say:
+
+```
+PUT    /api/v1/projects/{key}/conversations/chat/{number}/legal-hold/
+DELETE /api/v1/projects/{key}/conversations/chat/{number}/legal-hold/
+```
+
+For a meeting's transcript the path is `/api/v1/projects/{key}/meetings/{number}/legal-hold/`. It
+needs the permission **Manage project settings**, and the conversation has to be one you can open. While the
+hold is on:
+
+- the chat or the meeting cannot be deleted, a transcript cannot be replaced, and nobody can delete a
+  chat message here (409). Only people with **Manage project settings** are told that a hold is the reason
+  (`conversation_on_hold`); others are asked to turn to them;
+- a message deleted in the chat app is only hidden, also when the source is set to `purge`:
+  administrators can still read it. Edits keep the old text in the history;
+- the recording of a meeting stays, whatever its [own retention](#meeting-recordings) says, and nobody
+  can delete or replace it (409). You can still add a recording to a meeting that has none; one that
+  turns out to be unreadable is then kept too, and can only be downloaded;
+- the whole project cannot be deleted. The answer (409) names the conversations on hold in
+  `details.held` (the first 20) and counts them in `details.total`. A hold is cleared through its chat
+  or meeting, so if the project's module for them is off, turn it on first.
+
+A hold also refuses to [erase a person](#erasure-requests) who wrote or spoke in the conversation.
+
+A hold does not stop an administrator from purging hidden text, and it does not stop edits of a
+transcript. Other conversations of the same month expire as usual. After you clear the hold, the next
+runs delete the text and the recordings that are past their time.
+
+### See what the next run deletes
+
+**Admin → Conversations → Retention and storage** shows the settings, the time of the next run, the months
+and conversations that lose messages, and how many. `GET /api/v1/admin/conversations/retention/` answers
+the same for administrators. Neither changes anything. Check it after you lower a setting and restart
+the API and the workers: what the run deletes can only be restored from a [backup](backup-restore.md).
+
+A month shown as `blocked` stays, because rows of another month refer to it. Each run that deletes
+something, or fails to, is in the [audit log](audit-log.md#conversations) as
+`conversation_retention_applied`. A month that is busy is tried again for about 50 minutes, then the
+next day. A backup with `pg_dump` keeps every table busy while it runs, so do not let it run from
+03:20 UTC every day.
+
+## Erasure requests
+
+When somebody asks you to delete what Specivo stores about them, an administrator can erase their
+messages and what they said in meetings, in all projects at once. **An erasure cannot be undone.**
+Do it under **Admin → Conversations → Erasure requests**, signed in with a browser. An API key cannot erase
+anybody: every key is refused with `403 api_key_not_allowed`, an administrator's own too.
+
+1. Choose **New request** and pick everything that is this one person: their accounts in every chat
+   source, and their entries as a person without an account in every project. You can search by name, user
+   name or the account's id. Tick the box if nothing from these accounts may be stored again.
+2. Look at the preview. It names the person and the conversations, never a message, and says what stays and
+   why. Nothing is erased yet.
+3. Type the phrase it shows, such as `ERASE 12`, and confirm. A preview is valid for 24 hours.
+4. Follow the progress on the same page. The work goes on in the background when you leave it. At the end it
+   shows the report, which holds numbers and references, and no name or text.
+
+![The preview of an erasure: the person, the conversations and the phrase to type](../../assets/img/admin-chat-erasure.webp)
+
+The rest of this section describes each step as the API gives it. The page shows the same facts in words.
+
+A person with a Specivo account is not erased this way: a chat account that is linked to a user is
+refused with `409 account_linked_to_user`. [Remove the link](../integrations/chat-sources.md#link-your-own-chat-account)
+first if the messages should go.
+
+### 1. Ask for a preview
+
+The request is `POST /api/v1/admin/conversations/erasure-requests/` with everything that is this one person: their
+accounts at the chat sources, the external participants, or both.
+
+```json
+{
+  "accounts": [{"source_id": 3, "external_user_id": "501"}],
+  "external_participant_ids": [41],
+  "block": true
+}
+```
+
+Nothing changes yet. The answer shows the names of what you picked, the conversations with the number of
+messages in each, and a `confirm_phrase`. Look at these before you go on:
+
+- `connected_accounts` and `connected_participants` belong to what you picked, because somebody mapped them to
+  each other, but **they are not erased**. If they are the same person, ask for a new preview that names them too.
+- `kept_speakers` counts speakers that stay, because they are mapped to a user or to somebody you did not pick.
+- `unmapped_speakers` counts the speakers of a meeting that nobody mapped, such as "Speaker 2". What they said is
+  **not** erased. If one of them is this person, [map the speaker](../projects/meetings.md) first. Meetings that only list the
+  person as an attendee are shown too, for this reason.
+- `merged_in` counts passages of somebody else that were merged into a passage of this person. Those words are erased
+  with it.
+- `given_away` counts passages that were this person's until somebody gave them to another speaker. They are **not** erased,
+  because that is how a wrong speaker is corrected. If the words are the person's after all, set the speaker back first.
+- `replaced_history` counts text-bearing history entries from a replaced transcript that still need
+  clearing. Replacing a transcript normally clears those words during import. A legal hold keeps the
+  transcript and its history.
+- `legal_hold` on a conversation means that the erasure will be refused.
+
+With `block`, Specivo also stores nothing that the accounts send later: such messages are answered
+`dropped` with the reason `erased_person`. Without it, the person is recorded like anybody new when they
+write again. Somebody who asked [not to be recorded](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded)
+stays blocked either way. Use `block` for a person who writes to the bot directly: when their chat is connected again, a
+bot that reads old messages brings in what was erased, because it is a new chat for Specivo.
+
+The block of an erased account depends on this install's `SECRET_KEY` and on the chat source: the account's id is
+erased, and only a keyed hash of it stays. After a change of the key, or when the same platform is connected as a new
+source, Specivo cannot recognise the account and records it again. Ask for the erasure or set "do not record" again then.
+
+Use `block` also when somebody may later [import an old export](../integrations/chat-sources.md#import-older-history) of
+the chat. A deleted message does not come back from a file, but messages Specivo never had would be stored,
+also those from a time when the person was not recorded.
+
+### 2. Confirm
+
+`POST /api/v1/admin/conversations/erasure-requests/{id}/confirm/` with
+`{"phrase": "ERASE 12", "fingerprint": "..."}`, both from the preview. A preview is valid for 24 hours.
+
+The fingerprint stands for everything the preview found: the conversations, the passages, and the warnings. If any of
+it is different now, for example because a speaker was mapped to the person, the answer is `409 preview_changed` and
+nothing is erased. `details.preview` is a new preview: read it, then confirm with its fingerprint. The page shows
+the new preview by itself. What the person writes meanwhile in a chat of the preview needs no new one: it is
+erased too. The same goes for a conversation in which the person first turns up after the confirmation, while the
+erasure is running.
+
+While any of the conversations is on [legal hold](#legal-hold), the answer is `409 conversation_on_hold` and
+nothing is erased. `details.held` names the conversations in projects you may manage, and `details.total`
+counts all of them. Clear the hold, then confirm again.
+
+A Celery worker does the rest in the background. If it is stopped, it goes on within ten minutes. From the
+confirmation on, nothing new from the accounts is stored.
+[Imports of older history](../integrations/chat-sources.md#import-older-history) in chats of the same sources end, and
+their files are deleted. Until the erasure ends, no legal hold can be set on
+the conversations it is about, and nobody can map a speaker there, edit the transcript, or redact text. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
+
+### 3. Read the report
+
+`GET /api/v1/admin/conversations/erasure-requests/{id}/` shows the `status` (`running`, `done` or `failed`),
+the counts, and for each conversation what a person should still look at. It holds no names and no text.
+
+- `copies` lists issues, decisions and meetings that may repeat the person's words. `replaced` means that the item quoted
+  the person, the quote now reads `[erased]`, and nothing like the quoted messages was found in the rest. It is not
+  compared with other messages of the person that somebody pasted there by hand. `check` means that
+  somebody has to read it: copies may have been replaced there too, but a part can be left, or the message was deleted long
+  ago and nobody knows its words any more. A paraphrase or a translation is never found. In an item that quotes the
+  person, a line of 20 characters or more that somebody else quoted is replaced too when the person said just the same.
+- `title_check` in the counts of a chat means that its title still has the person's name in it. Rename the chat by hand. A
+  chat named exactly like the person is renamed for you, and the bot cannot bring the name back.
+- `given_away` lists the passages that were given to another speaker, as in the preview. Read them, and what was copied from
+  them, and edit them by hand if you have to.
+- `merged_into` lists transcript passages of other people that can hold the person's words since a merge. They are not
+  changed, so edit them by hand.
+- `has_recording` marks a meeting whose recording may hold the person's voice. Specivo cannot cut one voice out, so
+  the recording stays. From the confirmation on, only administrators and people who may manage the project can play or
+  download it, signed in with a browser, as for a meeting with
+  [redacted text](../projects/meeting-review.md#redacted-text), and it is not sent to the speech service any more. Delete it by
+  hand if you have to. A **link** to a recording kept elsewhere stays visible to everybody who may open the meeting: remove
+  the link, and the recording there.
+- In `counts`, `kept_speakers`, `connected_accounts` and `connected_participants` say how much of what the preview showed
+  was left alone; `unmapped_speakers` and `merged_in` are as in the preview.
+
+No transcript can be imported any more into a meeting named in a report, by anyone, because the file would bring the words
+back. A meeting that has not taken place yet, and never had a transcript or a recording, is the exception. A speech transcript that was waiting to be imported there is deleted.
+
+`failed` keeps the accounts blocked. Find the reason in `error` and in the log of the workers, then
+confirm the same request again. The page shows who and what is left to erase. Over the API, the
+first try answers `409 preview_changed` with that as a new preview. An administrator can also lift the block with the
+[preferences call](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded).
+
+### What is erased and what is not
+
+| | |
+|---|---|
+| Messages and transcript passages | The text becomes `[erased]`, also for administrators. Earlier versions, hidden text, attachments' names and texts, reactions, the search index and embeddings go. Number, time, replies and links stay |
+| The person | The name in chats and transcripts becomes "Erased person". The account, its name and its id at the platform are deleted. An external participant is deleted, or keeps a row without name, e-mail, organisation and client while a meeting lists them |
+| Issues, decisions, a meeting's agenda, notes and summary | Copies of the person's words are replaced, also in comments and in the history, in the search index and in stored webhook deliveries. The history does not show that they were replaced |
+| A direct chat with the bot | Loses its title and its id at the platform, and is archived |
+
+**Not erased:**
+
+- what other people wrote about the person, and words of theirs that somebody paraphrased. That includes the title and
+  the location of a meeting, custom fields of issues and the glossary's descriptions;
+- copies in wiki pages, in files, in e-mails that were sent, and at the receivers of webhooks;
+- short texts such as "Yes, thank you" outside a quote made by Specivo, because the same words can be anybody's;
+- the ids of the messages at the platform. On some platforms they contain a phone number;
+- [backups](backup-restore.md) made before the erasure. They hold the text until they expire. After you
+  restore one, repeat the erasure;
+- the platform's own copy of the chat.
+
+Text that somebody had [redacted](../projects/meeting-review.md#redacted-text) in a passage that was once split from or merged
+with one of the person's passages cannot be restored any more. In decisions, people without an account are known by name
+only: everybody of the same name in that project becomes "Erased person" there.
+
+A block is stored as a hash made with `SECRET_KEY`, not as the account's id. If you change `SECRET_KEY`, or connect the
+same platform again as a new source, the accounts are recorded again. Without a block, a bot that sends the older history
+of a chat can also bring in messages Specivo never had.
+
+Each preview, each confirmation and each end of an erasure is in the [audit log](audit-log.md#conversations).
+
 ## Live updates (WebSockets)
 
 Signed-in pages keep one WebSocket open to Specivo, so the notification bell, boards and issue
@@ -1736,6 +2072,11 @@ short-lived ticket with an ordinary request to `/api/v1/realtime/ticket/`, so no
 normal sign-in is involved. Anonymous visitors open no socket.
 
 The bundled nginx is already set up for it. No extra container or service is needed.
+
+PostgreSQL limits each live subscription permission statement to four seconds, or to the configured
+read timeout when it is shorter. If a refresh fails, that subscription skips updates for five
+seconds, then tries again on the next event or heartbeat. Once the permission check succeeds, the browser
+refetches current state.
 
 ### Your own reverse proxy
 
@@ -1850,9 +2191,10 @@ as *Accepted* and outgoing ones as *Pending*, and both are picked up once they r
 | Variable | Purpose / default |
 |---|---|
 | `GIT_HOOK_MAX_BODY_BYTES` | Largest webhook body a repository integration accepts; larger ones are answered 413. Default `5242880` (5 MB), at least `1024`. |
-| `GIT_HOOK_RATE_LIMIT_PER_MINUTE` | Webhook requests per minute one repository integration may receive before Specivo answers 429. Default `120`. |
+| `GIT_HOOK_RATE_LIMIT_PER_MINUTE` | Webhook requests per minute one repository integration may receive before Specivo answers 429. Changes to GitHub issues (edited, closed and so on), comments on them, deleted comments and replayed issues are each counted apart, up to the same number. Default `120`. |
 | `GIT_HOOK_UNKNOWN_RATE_LIMIT_PER_MINUTE` | Requests per minute one client address may send to hook URLs that match no integration, or with a bad signature. Default `30`. |
 | `ISSUE_MIRROR_ISSUES_PER_HOUR` | New issues one repository may [mirror from GitHub](../integrations/github-issue-mirror.md) per hour; further ones wait for the next hour. Default `60`, at least `1`. Kept in Valkey, so it applies only with `RATE_LIMIT_ENABLED` on. |
+| `ISSUE_MIRROR_COMMENTS_PER_HOUR` | The same for new [comments on mirrored issues](../integrations/github-issue-mirror.md#comments). Default `300`, at least `1`. |
 | `HERMES_EVENT_MAX_BODY_BYTES` | Largest event body a [Hermes receiver](../ai-agents/hermes-events.md) accepts; larger ones are answered 413. Default `1048576` (1 MB), at least `1024`. |
 | `HERMES_EVENT_RATE_LIMIT_PER_MINUTE` | Hermes events per minute one client address may send before Specivo answers 429. Default `600`. |
 | `SPEECH_WEBHOOK_MAX_BODY_BYTES` | Largest event body the [speech service](../integrations/speech-service.md) receiver accepts; larger ones are answered 413. Default `262144` (256 KB), at least `1024`. |
@@ -1861,6 +2203,7 @@ as *Accepted* and outgoing ones as *Pending*, and both are picked up once they r
 | `SPEECH_TRANSFER_TIMEOUT_SECONDS` | Seconds an upload to or a download from the speech service may wait for data. Default `600`. |
 | `SPEECH_ALLOW_LOOPBACK` | Allow a speech service on a loopback address (`127.0.0.1`, `::1`). Default `false`: inside the containers loopback is Specivo itself. For an instance run outside the containers during development. |
 | `AI_USAGE_INGEST_RATE_LIMIT_PER_MINUTE` | Batches per minute one account may send to the [AI usage ingest API](../ai-agents/reporting-ai-usage.md) before Specivo answers 429. Default `60`. |
+| `CONVERSATION_INGEST_RATE_LIMIT_PER_MINUTE` | Calls per minute one [chat source](../integrations/chat-sources.md) may make before Specivo answers 429. Default `600`. |
 | `WEBHOOK_TIMEOUT` | Seconds an outgoing webhook may take for each step of a request (connecting, sending, reading the answer). Default `30`; a whole attempt is always cut off after 60 seconds. |
 
 The delivery log of outgoing webhooks keeps succeeded and failed deliveries for 30 days. The hourly
@@ -1969,6 +2312,7 @@ grace period; see [Changing the model](semantic-search.md#changing-the-model). S
 | `VECTOR_INDEX_BUILD_MEMORY` | Memory of a model's vector index build (`maintenance_work_mem`), from `64MB` to `2047GB`, written like `512MB` or `1GB`. Default `256MB`. With parallel workers it must fit in the database container's `/dev/shm` (`DB_SHM_SIZE`), or the build fails. See [Building the index](semantic-search.md#building-the-index). |
 | `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | Extra processes a vector index build may use (`max_parallel_maintenance_workers`, 0 to 64). Default `0`. Workers need `/dev/shm` larger than the build memory in the database container: raise `DB_SHM_SIZE` first. |
 | `DB_SHM_SIZE` | Shared memory (`shm_size`) of the bundled `db` container, used by parallel index builds and parallel queries. Default `1g`. |
+| `CONVERSATION_EMBEDDINGS` | Which parts of meetings and chats get an embedding: `recent` (the last 12 months, the default), `all` or `off`. Keyword search covers all of them in any case. See [What gets indexed](semantic-search.md#what-gets-indexed). |
 | `SEARCH_SEMANTIC_MIN_SIMILARITY` | Minimum cosine similarity (-1 to 1) a chunk needs to count as a semantic match; in hybrid search it applies to matches found by meaning alone. Unset by default, which uses the model's own minimum (`0.82` for `multilingual-e5-small`); `-1` turns it off. See [Minimum similarity](semantic-search.md#minimum-similarity). |
 
 ### Where search queries are embedded {#query-embedding}

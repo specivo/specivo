@@ -34,6 +34,7 @@ def test_the_read_permissions_are_the_reviewed_ones() -> None:
         Permission.VIEW_PRIVATE_ISSUES,
         Permission.VIEW_WIKI,
         Permission.VIEW_MEETINGS,
+        Permission.VIEW_CONVERSATIONS,
         Permission.VIEW_TIME_ENTRIES,
         Permission.VIEW_AI_USAGE,
     }
@@ -47,6 +48,7 @@ def test_the_writes_that_gate_reads_are_the_reviewed_ones() -> None:
         Permission.DELETE_WIKI_PAGES,
         Permission.MANAGE_RECURRING_TASKS,
         Permission.MANAGE_GLOSSARY,
+        Permission.MANAGE_CLIENTS,
         Permission.ADD_ISSUES,
         Permission.MANAGE_MEETINGS,
     }

@@ -28,7 +28,7 @@ from specivo.conversations.schemas.transcript import PassageOut
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import recipient_timezone
 from specivo.mcp.tools._common import MeetingRef, _get_project, _meeting_not_found, _parse_meeting_ref
-from specivo.mcp.untrusted import one_line
+from specivo.mcp.untrusted import name_in_line, one_line
 from specivo.schemas.meeting import ParticipantOut, ParticipantUserOut
 from specivo.services.meeting_access import require_access
 from specivo.services.meeting_lookup import find_meeting
@@ -72,7 +72,7 @@ def person(user: ParticipantUserOut | None) -> str:
     """``Alex Kim (alex)``, or the name alone for someone the reader may not list."""
     if user is None:
         return "nobody"
-    name = one_line(user.name)
+    name = name_in_line(user.name)
     return f"{name} ({one_line(user.login)})" if user.login else name
 
 
@@ -99,7 +99,7 @@ def speaker_line(speaker: SpeakerOut) -> str:
     if speaker.user is not None:
         who = person(speaker.user)
     elif speaker.external is not None:
-        who = f"{one_line(speaker.external.name)} (guest)"
+        who = f"{name_in_line(speaker.external.name)} (guest)"
     else:
         who = "not mapped"
     first = f" from p{speaker.sample_passage_number}" if speaker.sample_passage_number is not None else ""
@@ -107,7 +107,7 @@ def speaker_line(speaker: SpeakerOut) -> str:
     how = f"; mapped by {one_line(author)}" if author else ""
     if speaker.on_behalf_of is not None:
         how += f" for {person(speaker.on_behalf_of)}"
-    return f'- #{speaker.id} "{one_line(speaker.label)}" -> {who}; {speaker.passage_count} passages{first}{how}'
+    return f'- #{speaker.id} "{name_in_line(speaker.label)}" -> {who}; {speaker.passage_count} passages{first}{how}'
 
 
 async def project_for_meetings(

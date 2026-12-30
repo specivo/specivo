@@ -301,6 +301,7 @@ TOOL_REQUEST_CLASSES: dict[str, RequestClass] = {
     "specivo_ai_usage_report": RequestClass.REPORT,
     "specivo_knowledge_report": RequestClass.REPORT,
     "specivo_ai_reimbursement_claims": RequestClass.REPORT,
+    "specivo_conversation_report": RequestClass.REPORT,
 }
 
 

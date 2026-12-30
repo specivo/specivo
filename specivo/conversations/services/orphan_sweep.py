@@ -9,7 +9,7 @@ writes as audit events:
 
 - ``project_gone``: a conversation whose project no longer exists (the
   ``ProjectFacts`` port knows no such project). Reported, not removed:
-  ``purge_project`` is the delete, and a report every night until someone
+  ``project_purge_batches`` supplies the delete plan, and a report every night until someone
   looks is the point. Nothing else in such a conversation is checked or
   cleared.
 - ``owner_gone``: a conversation whose owner (a meeting) no longer exists.
@@ -18,7 +18,7 @@ writes as audit events:
   ``People`` port). Removed and reported, for every kind, before anything
   reads the members for access.
 - ``reference_gone``: another soft reference to a core row that no longer
-  exists (a user, an API key, an agent session, an external participant;
+  exists (a user, an API key, an agent session, an external participant, an issue;
   :mod:`~specivo.conversations.services.soft_references`), left by a raw SQL
   delete or a race the delete path could not see. Cleared (set to NULL, as
   the delete path does) in the conversations it was found in, and reported
@@ -31,7 +31,8 @@ writes as audit events:
   not taken for drift. A second run finds nothing.
 
 The sweep reads conversations in batches by id and never loads passages.
-Kinds without a policy (none yet) are checked for their project only.
+Kinds without a policy (mail) are checked for their project only; a chat owns
+itself, so its access cannot drift.
 """
 
 from __future__ import annotations

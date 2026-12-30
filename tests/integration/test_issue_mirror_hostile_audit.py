@@ -77,9 +77,12 @@ class TestNoSecretNoText:
         integration = await connect(client, db_session, mirror)
         secret = mirror.secrets[integration.id]
         await deliver(client, db_session, mirror, integration, _payload(), queued)
-        # Ignored actions too: an edit and another repository's issue.
-        await post_issue(client, mirror, integration, _payload(action="edited", number=9, issue_id=9))
-        await post_issue(client, mirror, integration, _payload(repo="someone-else/widgets", number=10, issue_id=10))
+        # A change of it, and ignored ones: an action that is not mirrored and another repository's issue.
+        await deliver(client, db_session, mirror, integration, _payload(action="edited"), queued)
+        await post_issue(client, mirror, integration, _payload(action="pinned", number=9, issue_id=9))
+        await post_issue(
+            client, mirror, integration, _payload(repo="someone-else/widgets", repo_id=10, number=10, issue_id=10)
+        )
         await db_session.commit()
         # Turning mirroring off and rotating nothing else.
         resp = await client.patch(

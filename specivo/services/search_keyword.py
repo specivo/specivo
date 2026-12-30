@@ -50,7 +50,8 @@ gate, project and filter clauses the search built before, applied before the
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -225,18 +226,19 @@ _BOUND_STATEMENT = text(
 )
 
 
-async def run_bounded(session: AsyncSession, sql: str, params: dict[str, Any]) -> Sequence[Row[Any]]:
-    """Run the keyword statement *sql* with a time limit and custom plans; its rows.
+@asynccontextmanager
+async def bounded(session: AsyncSession) -> AsyncIterator[None]:
+    """Run the block's reads with the time limit and custom plans of a keyword search.
 
-    It runs in a savepoint, always rolled back afterwards (the statement only
-    reads), so neither setting outlives it. Past the limit it raises
-    :class:`SearchTimeoutError`, which the API answers with a 503 rather than an
-    internal error; any signed-in caller can send a query, so none runs unbounded.
+    In a savepoint, always rolled back afterwards, so no setting made in it
+    outlives it. Past the limit it raises :class:`SearchTimeoutError`, which the
+    API answers with a 503 rather than an internal error; any signed-in caller
+    can send a query, so none runs unbounded.
     """
     savepoint = await session.begin_nested()
     try:
         await session.execute(_BOUND_STATEMENT, {"limit_ms": SEARCH_STATEMENT_TIMEOUT_MS})
-        return (await session.execute(text(sql), params)).all()
+        yield
     except DBAPIError as exc:
         if not is_statement_timeout(exc):
             raise
@@ -244,6 +246,12 @@ async def run_bounded(session: AsyncSession, sql: str, params: dict[str, Any]) -
     finally:
         if savepoint.is_active:
             await savepoint.rollback()
+
+
+async def run_bounded(session: AsyncSession, sql: str, params: dict[str, Any]) -> Sequence[Row[Any]]:
+    """Run the keyword statement *sql* with a time limit and custom plans (:func:`bounded`); its rows."""
+    async with bounded(session):
+        return (await session.execute(text(sql), params)).all()
 
 
 # ---------------------------------------------------------------------------

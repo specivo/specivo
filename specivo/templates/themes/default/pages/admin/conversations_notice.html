@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "pages/admin/_conversations_macros.html" import field_error, invalid, refused %}
+
+{# Administration → Conversations → Recording notice: who records, where people ask, and the text of each language. #}
+
+{% block title %}{% trans %}Recording notice{% endtrans %} - {% trans %}Conversations{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+<p class="sp-im-lead">{% trans %}Before a chat is recorded, its bot posts this notice there and pins it. The people in the chat read who records them and where they can ask.{% endtrans %}</p>
+
+{% if notice == "saved" %}<div class="flash flash-success" role="status" data-testid="notice-saved">{% trans %}Saved. Texts that use a changed value have a new version.{% endtrans %}</div>{% endif %}
+{% if missing and not details.errors %}
+<div class="flash flash-warning" role="status" data-testid="notice-incomplete">{% trans %}No new chat can start recording: say below who records the chats and where people can ask.{% endtrans %}</div>
+{% endif %}
+{% if counts.out_of_date %}
+<div class="flash flash-warning" role="status" data-testid="notice-out-of-date">{% trans count=counts.out_of_date %}{{ count }} chat was told an older text. Its bot posts the new one when it next checks.{% pluralize %}{{ count }} chats were told an older text. Their bots post the new one when they next check.{% endtrans %}</div>
+{% endif %}
+
+<div class="sp-im-settings">
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="notice-details-title">
+    <h2 class="sp-card-h3 sp-conv-h" id="notice-details-title">{% trans %}Who records, and where to ask{% endtrans %}</h2>
+    <form method="post" action="{{ base }}/admin/conversations/notice/details/" novalidate data-testid="notice-details">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if details.errors %}{{ refused(details.errors.form or _("Nothing was saved. Check the marked fields."), "notice-problem") }}{% endif %}
+      <div class="form-group">
+        <label class="form-label" for="notice-organisation">{% trans %}Organisation{% endtrans %}</label>
+        <input class="form-input" type="text" id="notice-organisation" name="organisation" value="{{ details.organisation }}" maxlength="{{ detail_max }}" required placeholder="ACME Ltd"{{ invalid(details, "organisation", "notice-organisation", "notice-organisation-hint") }} data-testid="notice-organisation">
+        {{ field_error(details, "organisation", "notice-organisation") }}
+        <p class="form-hint" id="notice-organisation-hint">{% trans %}Stands where a text says [organisation].{% endtrans %}</p>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="notice-contact">{% trans %}Contact{% endtrans %}</label>
+        <input class="form-input" type="text" id="notice-contact" name="contact" value="{{ details.contact }}" maxlength="{{ detail_max }}" required placeholder="privacy@example.com"{{ invalid(details, "contact", "notice-contact", "notice-contact-hint") }} data-testid="notice-contact">
+        {{ field_error(details, "contact", "notice-contact") }}
+        <p class="form-hint" id="notice-contact-hint">{% trans %}Stands where a text says [contact], for example a mail address.{% endtrans %}</p>
+      </div>
+      <p class="form-hint sp-conv-before">{% trans %}A change makes a new version of every text that uses the value, and every chat told in that language becomes out of date.{% endtrans %}</p>
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="notice-details-save">{% trans %}Save{% endtrans %}</button>
+    </form>
+  </section>
+</div>
+
+<section class="sp-im-block sp-conv-section" aria-labelledby="notice-texts-title">
+  <h2 class="sp-card-h3 sp-conv-h" id="notice-texts-title">{% trans %}Texts{% endtrans %}</h2>
+  <p class="sp-im-lead">{% trans %}A chat gets the text in the language its bot asks for. Without one, it gets the text in the default language of this instance, or in English.{% endtrans %}
+    {% if counts.untold %}{% trans count=counts.untold %}{{ count }} connected chat has not been told anything yet.{% pluralize %}{{ count }} connected chats have not been told anything yet.{% endtrans %}{% endif %}</p>
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-im-table" data-testid="notice-texts">
+      <thead>
+        <tr>
+          <th scope="col">{% trans %}Language{% endtrans %}</th>
+          <th scope="col">{% trans %}Version{% endtrans %}</th>
+          <th scope="col">{% trans %}Published{% endtrans %}</th>
+          <th scope="col">{% trans %}Chats told{% endtrans %}</th>
+          <th scope="col">{% trans %}Out of date{% endtrans %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for text in texts %}{% set told = counts.of(text.language) %}
+        <tr data-testid="notice-text-row" data-language="{{ text.language }}">
+          <td class="sp-im-main"><a href="{{ base }}/admin/conversations/notice/{{ text.language }}/">{{ text.language }}</a></td>
+          <td data-label="{{ _('Version') }}">{{ text.version }}</td>
+          <td data-label="{{ _('Published') }}">{{ text.created_at | localdt(user.timezone) }}</td>
+          <td data-label="{{ _('Chats told') }}">{{ told.chats }}</td>
+          <td data-label="{{ _('Out of date') }}" data-testid="notice-text-out-of-date">{{ told.out_of_date }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <form class="sp-form-row sp-conv-add" method="get" action="{{ base }}/admin/conversations/notice/add/" novalidate data-testid="notice-add">
+    <div class="sp-form-field">
+      <label class="filter-label" for="notice-language">{% trans %}Text in another language{% endtrans %}</label>
+      <input class="filter-input" type="text" id="notice-language" name="language" value="{{ refused_language | trim }}" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="pt-br"{% if refused_language %} aria-invalid="true"{% endif %} aria-describedby="{{ 'notice-language-error ' if refused_language else '' }}notice-language-hint" data-testid="notice-language">
+    </div>
+    <button type="submit" class="sp-btn sp-btn-ghost" data-testid="notice-language-add">{% trans %}Write text{% endtrans %}</button>
+  </form>
+  {% if refused_language %}<p class="form-error" id="notice-language-error" role="alert" data-testid="notice-language-error">{% trans %}This is not a language code. Use one such as th or pt-br.{% endtrans %}</p>{% endif %}
+  <p class="form-hint" id="notice-language-hint">{% trans %}The code of the language, for example th or pt-br.{% endtrans %}</p>
+</section>
+{% endblock %}

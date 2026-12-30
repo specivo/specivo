@@ -1,0 +1,15 @@
+{# The mark of a waiting request (`view`) under its first message. #}
+{% from "pages/conversations/_request_macros.html" import request_when, request_age, request_badge, request_actions, request_attrs with context %}
+{% set r = view.request %}
+<div class="sp-request sp-request-mark{% if r.overdue %} sp-request-overdue{% endif %}" {{ request_attrs(view) }} role="group" aria-label="{% trans number=r.first_number %}Client request at message %(number)s{% endtrans %}" data-testid="request-marker">
+  <div class="sp-request-head">
+    <strong>{% trans %}Client request{% endtrans %}</strong>
+    {{ request_badge(view) }}
+  </div>
+  <p class="sp-meeting-row-meta">
+    {{ request_age(view) }}
+    <span data-testid="request-due">{{ request_when(view) }}</span>
+    <span data-testid="request-assignee">{% if r.assignee %}{% trans name=r.assignee.name %}Assigned to %(name)s{% endtrans %}{% else %}{% trans %}Nobody assigned{% endtrans %}{% endif %}</span>
+  </p>
+  {{ request_actions(view) }}
+</div>

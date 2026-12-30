@@ -26,6 +26,7 @@ from specivo.realtime.topics import (
 )
 from specivo.schemas.role import RoleUpdate
 from specivo.services.permission_service import clear_role_cache
+from specivo.services.private_note_access import NoteGrant
 from specivo.services.project_service import Principal, ProjectService
 from specivo.services.role_service import RoleService
 from specivo.services.user_service import UserService
@@ -113,7 +114,7 @@ class TestProjectTopic:
         assert isinstance(grant, Grant)
         assert grant.topic == f"project:{world['project'].id}"
         assert grant.project_id == world["project"].id
-        assert (grant.is_admin, grant.visibility, grant.private_notes) == (False, "all", False)
+        assert (grant.is_admin, grant.visibility, grant.note_grant) == (False, "all", NoteGrant.OWN)
 
     async def test_own_visibility(self, db_session, world):
         grant = await _authorise(db_session, world["own_reader"], "project:RTA")
@@ -123,12 +124,12 @@ class TestProjectTopic:
     async def test_private_notes(self, db_session, world):
         grant = await _authorise(db_session, world["note_reader"], "project:RTA")
         assert isinstance(grant, Grant)
-        assert grant.private_notes is True
+        assert grant.note_grant is NoteGrant.ALL
 
     async def test_admin(self, db_session, world):
         grant = await _authorise(db_session, world["admin"], "project:RTB")
         assert isinstance(grant, Grant)
-        assert (grant.is_admin, grant.visibility, grant.private_notes) == (True, "all", True)
+        assert (grant.is_admin, grant.visibility, grant.note_grant) == (True, "all", NoteGrant.ALL)
 
     async def test_hidden_and_unknown_answer_the_same(self, db_session, world):
         no_view = await _authorise(db_session, world["outsider"], "project:RTA")
@@ -229,7 +230,7 @@ class TestAgentWorkingForAPerson:
         grant = await _authorise(db_session, agent, "project:rta")
 
         assert isinstance(grant, Grant)
-        assert (grant.is_admin, grant.visibility, grant.private_notes) == (False, "all", False)
+        assert (grant.is_admin, grant.visibility, grant.note_grant) == (False, "all", NoteGrant.PUBLIC)
 
     async def test_admin_agent_for_a_non_admin_person_reaches_no_other_project(self, db_session, world):
         agent = await _agent(db_session, world, world["reader"])

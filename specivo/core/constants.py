@@ -3,6 +3,8 @@
 Single source of truth -- import from here, never duplicate values.
 """
 
+from datetime import time
+
 from specivo.core.i18n import gettext_lazy as _l
 
 # Authentication
@@ -31,6 +33,9 @@ MAX_PAGE_LIMIT = 200
 # Search
 RRF_K = 60
 SEARCH_SNIPPET_MAX_CHARS = 200
+# Most characters of one searchable chunk (about 4 characters a token; the bundled
+# model reads 512). Core content and conversations split by it alike.
+SEARCH_CHUNK_MAX_CHARS = 1500
 # Longest search query (characters) parsed and embedded; the rest is ignored.
 # Every term of the free text must match, so a longer query finds nothing a
 # shorter one would not, and parsing and embedding stay cheap whatever the
@@ -196,8 +201,14 @@ REPOSITORY_RETRY_MAX_ATTEMPTS = 5
 # deliveries per integration before new ones are dropped, people one
 # repository may notify, and the longest subject taken from the forge.
 ISSUE_MIRROR_BACKLOG_MAX = 1000
+# New issues that may wait per integration before replayed ones are refused for now, so they never fill that backlog.
+ISSUE_REPLAY_WAITING_MAX = 60
 ISSUE_MIRROR_NOTIFY_MAX = 20
 ISSUE_MIRROR_SUBJECT_MAX_CHARS = 256
+# Waiting comments (or edits of them) per integration whose issue no delivery has told about yet.
+ISSUE_MIRROR_UNKNOWN_ISSUE_MAX = 100
+# What the mirror writes on one issue in an hour before it stops telling people.
+ISSUE_MIRROR_NOTICES_PER_HOUR = 20
 # Commits handled per database round trip while processing a push.
 REPOSITORY_COMMIT_BATCH = 500
 # Linked commits listed by specivo_show_issue before "and N more".
@@ -285,6 +296,7 @@ CONTEXT_PACK_KIND_WEIGHTS: dict[str, float] = {
     "relation": 0.5,
     "typed_link": 0.5,
     "passage": 0.7,
+    "request": 0.8,
     "text_link": 0.6,
     "concept": 0.3,
 }
@@ -367,6 +379,17 @@ CONCEPT_EXTRACTION_MAX_SOURCE_FAILURES = 3
 # Wall-clock limit of one run (its lock lasts longer), and the pause between two manual runs of a project.
 CONCEPT_EXTRACTION_MAX_RUN_SECONDS = 5 * 3600
 CONCEPT_EXTRACTION_RUN_COOLDOWN_SECONDS = 600
+# Suggestions about requests in chats, with the project's own AI provider: how many of the latest messages one
+# run reads, how much of each and of all of them it sends, and the answer's size; the pause between two runs
+# somebody asks for in a chat, and how long after a message an automatic run starts (at most one in that time).
+REQUEST_SUGGESTION_MESSAGES = 100
+REQUEST_SUGGESTION_MESSAGE_CHARS = 1_000
+REQUEST_SUGGESTION_INPUT_CHARS = 20_000
+REQUEST_SUGGESTION_OUTPUT_TOKENS = 1_500
+REQUEST_SUGGESTION_COOLDOWN_SECONDS = 120
+REQUEST_SUGGESTION_AUTO_SECONDS = 300
+# An automatic run does not ask about the very same messages again for this long.
+REQUEST_SUGGESTION_SAME_SECONDS = 86_400
 
 # Celery tasks
 CELERY_MAX_RETRIES = 3
@@ -423,6 +446,8 @@ TRANSCRIPT_SMALL_PARSE_THREADS = 4
 TRANSCRIPT_PARSE_WAIT_SECONDS = 10.0
 # The longest a transcript upload body may take to arrive (408 after it).
 TRANSCRIPT_BODY_READ_SECONDS = 120.0
+# The largest chat export file an import reads (``conversations/exports``, ``api/v1/chat_history.py``).
+CHAT_EXPORT_MAX_BYTES = 50 * 1024 * 1024
 # Passages one meeting holds at most (appends stop there).
 TRANSCRIPT_MAX_MEETING_PASSAGES = 100_000
 # Room for the multipart envelope and the form fields around an uploaded file.
@@ -465,6 +490,10 @@ MEETING_MEDIA_STALE_PART_MARGIN_SECONDS = 30 * 60
 # Project setting: days after a meeting was held that its media file is deleted (0 keeps it).
 MEETING_MEDIA_RETENTION_SETTING = "meeting_media_retention_days"
 MEETING_MEDIA_RETENTION_MAX_DAYS = 36_500
+#: The most days a project or a chat can name; the instance's own setting is usually less.
+CONVERSATION_RETENTION_MAX_DAYS = 36_500
+#: When conversations past their retention are deleted every day (UTC), after the partitions and the search index.
+CONVERSATION_RETENTION_AT = time(3, 20)
 # Meeting recordings are stored in this subdirectory of the attachments directory, so the isolated
 # media worker can be given them (read-only) and no other attachment.
 MEETING_MEDIA_SUBDIR = "meeting-media"

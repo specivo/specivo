@@ -19,32 +19,71 @@ Rules the runner applies to every surface:
   meetings visible to the project changes some such reader's answer (the item does reach the surface);
 - ``refuses_all``: the surface never serves the item, not even to a participant (the generic attachment routes);
 - the strings in :data:`NEVER` (redacted words) are in no body at all.
+
+The runner knows no kind of item: a world is anything that has the members of :class:`LeakWorld` (the restricted
+meeting of ``leak_world``, the restricted chats of ``chat_leak_world``).
 """
 
 from __future__ import annotations
 
+import html
 import re
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
+from urllib.parse import unquote
 
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.dml import UpdateBase
 
-from specivo.models.meeting import Meeting
-from tests.integration.leak_world import CANARIES, OPEN_MARKER, CanaryWorld, Reader, cookies_of
+from specivo.models.user import User
+from tests.integration.leak_world import OPEN_MARKER, Reader, cookies_of
+from tests.integration.meeting_world import World
 
 MISSING_NUMBER = 999_999
 #: What a refusal (or a missing page) may answer with, for a reader who may not open the item.
 REFUSALS = (200, 301, 302, 303, 307, 308, 401, 403, 404, 422)
 
 
+class LeakWorld(Protocol):
+    """What the runner asks of a world: restricted items, their marker strings, and the people who read."""
+
+    world: World
+    #: The number of the restricted item in its project.
+    number: int
+    users: dict[str, User]
+    feeds: dict[str, str]
+    notifications: dict[str, int]
+    db: AsyncSession | None
+
+    @property
+    def markers(self) -> Mapping[str, str]:
+        """The marker strings by the token a surface names them with."""
+
+    @property
+    def item_ref(self) -> str: ...
+
+    @property
+    def forbidden(self) -> tuple[str, ...]: ...
+
+    def fields(self) -> dict[str, Any]: ...
+
+    def removal(self) -> Sequence[UpdateBase]:
+        """Statements that delete the restricted items, with what core keeps about them."""
+
+    def opening(self) -> Sequence[UpdateBase]:
+        """Statements that open the restricted items to the whole project."""
+
+
 @dataclass(frozen=True)
 class Surface:
     """One read surface of the product.
 
-    ``path`` and the values of ``params`` are ``str.format`` templates over :meth:`CanaryWorld.fields`.
-    ``shows`` lists what a reader who may open the item must see in the body: keys of :data:`CANARIES`,
-    ``open`` (the marker of the visible issue and page), ``ref`` (the meeting's ref) or ``lit:<text>``.
+    ``path`` and the values of ``params`` are ``str.format`` templates over ``fields()`` of the world.
+    ``shows`` lists what a reader who may open the item must see in the body: keys of the world's ``markers``,
+    ``open`` (the marker of the visible issue and page), ``ref`` (the item's ref) or ``lit:<text>``.
     """
 
     id: str
@@ -83,19 +122,27 @@ def expand(text: str, fields: dict[str, Any]) -> str:
     return text.format(**fields)
 
 
-def wanted(token: str, cw: CanaryWorld) -> str:
+def wanted(token: str, cw: LeakWorld) -> str:
     """The string a ``shows`` token stands for."""
     if token == "open":
         return OPEN_MARKER
     if token == "ref":
-        return cw.meeting_ref
+        return cw.item_ref
     if token.startswith("lit:"):
         return token[4:]
-    return CANARIES[token]
+    return cw.markers[token]
 
 
 def extract_count(resp: Response, path: str) -> int | None:
-    """The count a ``count`` path names in a JSON body (a list counts its items); ``None`` when absent."""
+    """The count a ``count`` path names in a JSON body (a list counts its items); ``None`` when absent.
+
+    Of a page: ``re:`` with a pattern whose group is the number, or ``times:`` with a text whose occurrences count.
+    """
+    if path.startswith("times:"):
+        return resp.text.count(path.removeprefix("times:"))
+    if path.startswith("re:"):
+        found = re.search(path.removeprefix("re:"), resp.text, re.S)
+        return int(found.group(1)) if found else None
     try:
         node: Any = resp.json()
     except ValueError:
@@ -110,18 +157,42 @@ def extract_count(resp: Response, path: str) -> int | None:
 
 
 def _normalise(resp: Response, number: int) -> tuple[int, str]:
+    """Status and body with the item's number and the moment of the request (a time with microseconds) made neutral."""
     text = re.sub(rf"/{number}(?![0-9])", "/N", resp.text)
-    return resp.status_code, text
+    return resp.status_code, steady(text)
+
+
+def steady(text: str) -> str:
+    """The text without what differs between two equal requests: the moment, an age, and a page's one-time tokens."""
+    text = re.sub(r"\bjust now\b|\b\d+ min(ute)?s? ago\b", "AGO", text)
+    text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}", "NOW", text)
+    return re.sub(r"""((?:nonce|csrf[a-z_-]*"\s+(?:content|value))=")[^"]*""", r"\1ONCE", text)
+
+
+#: How long something has waited, as the pages say it: ``4 h 20 min``, ``4 h`` or ``20 min``.
+_WAITED = re.compile(r"\b(?:(\d+) h(?: (\d+) min)?|(\d+) min)\b")
+
+
+def _waits(text: str) -> list[int]:
+    return [int(h or 0) * 60 + int(m or alone or 0) for h, m, alone in _WAITED.findall(text)]
+
+
+def alike(mine: str, theirs: str) -> bool:
+    """Whether two answers are equal, given that a minute or two may have passed between them."""
+    a, b = steady(mine), steady(theirs)
+    if _WAITED.sub("WAITED", a) != _WAITED.sub("WAITED", b):
+        return False
+    return all(abs(x - y) <= 2 for x, y in zip(_waits(a), _waits(b), strict=True))
 
 
 async def request(
-    client: AsyncClient, cw: CanaryWorld, reader: Reader, surface: Surface, *, number: int | None = None
+    client: AsyncClient, cw: LeakWorld, reader: Reader, surface: Surface, *, number: int | None = None
 ) -> Response | None:
     """The surface as *reader*; ``None`` when the reader cannot make this kind of request."""
     fields = cw.fields()
     fields["notification"] = cw.notifications.get(reader.who or "", 0)
     if number is not None:
-        fields["n"] = fields["mn"] = number
+        fields["n"] = fields["mn"] = fields["request"] = number
     if surface.kind == "web" and not reader.web:
         return None
     if surface.kind != "web" and not reader.api:
@@ -145,16 +216,21 @@ async def request(
     return await client.request(surface.method, path, **kwargs)
 
 
-def _body_text(resp: Response, surface: Surface) -> str:
-    return "" if surface.binary and resp.status_code == 200 else resp.text
+def as_read(text: str) -> str:
+    """The text as somebody reads it: without the marks of a search hit and the folds of a calendar file.
+
+    Both cut a string in two (``<mark>CANARY</mark>-TITLE``), which a search for the whole string would miss, as it
+    would one written with entities or as part of an address (``chat%3AKEY``).
+    """
+    return unquote(html.unescape(re.sub(r"</?mark[^>]*>|&lt;/?mark&gt;|\r?\n[ \t](?=\S)", "", text)))
 
 
 async def check(
-    client: AsyncClient, cw: CanaryWorld, surface: Surface, readers: tuple[Reader, ...], never: tuple[str, ...] = ()
+    client: AsyncClient, cw: LeakWorld, surface: Surface, readers: tuple[Reader, ...], never: tuple[str, ...] = ()
 ) -> list[str]:
     """Run *surface* for every reader; the broken expectations, one line each."""
     problems: list[str] = []
-    forbidden = (*(f for f in cw.forbidden if not (surface.echoes_ref and f == cw.meeting_ref)), *never)
+    forbidden = (*(f for f in cw.forbidden if not (surface.echoes_ref and f == cw.item_ref)), *never)
     responses: dict[str, Response] = {}
     for reader in readers:
         if reader.named(surface.skip_readers):
@@ -165,7 +241,7 @@ async def check(
         responses[reader.name] = resp
         where = f"[{surface.id}] {reader.name}"
         for text in never:
-            if text.casefold() in resp.text.casefold():
+            if text.casefold() in as_read(resp.text).casefold():
                 problems.append(f"{where}: redacted text {text!r} in the body")
         if not reader.controls:
             continue
@@ -184,7 +260,7 @@ async def check(
 
 
 def _refused(
-    cw: CanaryWorld, surface: Surface, reader: Reader, resp: Response, forbidden: tuple[str, ...], where: str
+    cw: LeakWorld, surface: Surface, reader: Reader, resp: Response, forbidden: tuple[str, ...], where: str
 ) -> list[str]:
     problems = []
     if resp.status_code not in REFUSALS and not surface.lenient:
@@ -193,7 +269,7 @@ def _refused(
         problems.append(f"{where}: server error {resp.status_code}")
     if surface.refuses_all and resp.status_code not in (401, 403, 404):
         problems.append(f"{where}: served ({resp.status_code}) but the surface must refuse everyone")
-    body = resp.text.casefold()  # some stores keep names casefolded (series speaker memory)
+    body = as_read(resp.text).casefold()  # some stores keep names casefolded (series speaker memory)
     for text in forbidden:
         if text.casefold() in body:
             problems.append(f"{where}: {text!r} in the body ({resp.status_code})")
@@ -203,7 +279,7 @@ def _refused(
     return problems
 
 
-def _served(cw: CanaryWorld, surface: Surface, resp: Response, where: str) -> list[str]:
+def _served(cw: LeakWorld, surface: Surface, resp: Response, where: str) -> list[str]:
     problems = []
     if resp.status_code not in surface.allowed_status and not surface.lenient:
         return [f"{where}: status {resp.status_code}, expected {surface.allowed_status}: {resp.text[:200]}"]
@@ -213,15 +289,14 @@ def _served(cw: CanaryWorld, surface: Surface, resp: Response, where: str) -> li
         if not resp.content:
             problems.append(f"{where}: empty body")
         return problems
+    body = as_read(resp.text)
     for token in surface.shows:
-        if wanted(token, cw) not in resp.text:
+        if wanted(token, cw) not in body:
             problems.append(f"{where}: {wanted(token, cw)!r} missing from the body (positive control)")
     return problems
 
 
-def _counts(
-    cw: CanaryWorld, surface: Surface, readers: tuple[Reader, ...], responses: dict[str, Response]
-) -> list[str]:
+def _counts(cw: LeakWorld, surface: Surface, readers: tuple[Reader, ...], responses: dict[str, Response]) -> list[str]:
     if surface.count is None:
         return []
     problems: list[str] = []
@@ -248,7 +323,7 @@ def _counts(
 
 
 async def _like_missing(
-    client: AsyncClient, cw: CanaryWorld, surface: Surface, readers: tuple[Reader, ...], responses: dict[str, Response]
+    client: AsyncClient, cw: LeakWorld, surface: Surface, readers: tuple[Reader, ...], responses: dict[str, Response]
 ) -> list[str]:
     problems: list[str] = []
     for reader in readers:
@@ -261,53 +336,64 @@ async def _like_missing(
         mine, theirs = _normalise(resp, cw.number), _normalise(gone, MISSING_NUMBER)
         if mine != theirs:
             problems.append(
-                f"[{surface.id}] {reader.name}: the refusal differs from a missing meeting's: "
+                f"[{surface.id}] {reader.name}: the refusal differs from a missing item's: "
                 f"{mine[0]} {mine[1][:120]!r} vs {theirs[0]} {theirs[1][:120]!r}"
             )
     return problems
 
 
-async def _answers_after(
-    client: AsyncClient, cw: CanaryWorld, surface: Surface, readers: list[Reader], change: Any
-) -> dict[str, Response]:
-    """What *readers* get once *change* (a statement over the restricted meetings) is made; then it is undone.
+@asynccontextmanager
+async def changed(cw: LeakWorld, changes: Sequence[UpdateBase]) -> AsyncIterator[None]:
+    """*changes* (statements over the restricted items) are made for the block, then undone.
 
-    The change runs in a savepoint of the test's session, around the requests (which run on the same connection),
-    and is rolled back after them.
+    They run in a savepoint of the test's session, around the requests (which run on the same connection).
     """
     assert cw.db is not None, "the canary world has no session"
     savepoint = await cw.db.begin_nested()
     try:
-        # Not synchronised into the session: the rollback must leave no changed object behind.
-        await cw.db.execute(change.where(Meeting.id.in_(cw.meeting_ids)).execution_options(synchronize_session=False))
+        for change in changes:
+            # Not synchronised into the session: the rollback must leave no changed object behind.
+            await cw.db.execute(change.execution_options(synchronize_session=False))
+        yield
+    finally:
+        await savepoint.rollback()
+
+
+async def _answers_after(
+    client: AsyncClient,
+    cw: LeakWorld,
+    surface: Surface,
+    readers: list[Reader],
+    changes: Sequence[UpdateBase],
+) -> dict[str, Response]:
+    """What *readers* get once *changes* are made."""
+    async with changed(cw, changes):
         out = {}
         for reader in readers:
             resp = await request(client, cw, reader, surface)
             if resp is not None:
                 out[reader.name] = resp
         return out
-    finally:
-        await savepoint.rollback()
 
 
 async def _like_without(
-    client: AsyncClient, cw: CanaryWorld, surface: Surface, readers: tuple[Reader, ...], responses: dict[str, Response]
+    client: AsyncClient, cw: LeakWorld, surface: Surface, readers: tuple[Reader, ...], responses: dict[str, Response]
 ) -> list[str]:
     hidden = [r for r in readers if not r.may_open and r.controls and r.name in responses]
-    gone = await _answers_after(client, cw, surface, hidden, delete(Meeting))
+    gone = await _answers_after(client, cw, surface, hidden, cw.removal())
     problems = []
     for reader in hidden:
         mine, theirs = responses[reader.name], gone.get(reader.name)
-        if theirs is None or (mine.status_code, mine.text) != (theirs.status_code, theirs.text):
+        if theirs is None or mine.status_code != theirs.status_code or not alike(mine.text, theirs.text):
             after = (theirs.status_code, theirs.text[:200]) if theirs is not None else None
             problems.append(
-                f"[{surface.id}] {reader.name}: differs from the answer without the meeting: "
+                f"[{surface.id}] {reader.name}: differs from the answer without the item: "
                 f"{mine.status_code} {mine.text[:200]!r} vs {after!r}"
             )
     if surface.flip:
-        opened = await _answers_after(client, cw, surface, hidden, update(Meeting).values(visibility="project"))
+        opened = await _answers_after(client, cw, surface, hidden, cw.opening())
         if all(opened[r.name].text == responses[r.name].text for r in hidden if r.name in opened):
-            problems.append(f"[{surface.id}] made visible, the meetings change no answer: no positive control")
+            problems.append(f"[{surface.id}] made visible, the items change no answer: no positive control")
     return problems
 
 
@@ -316,4 +402,4 @@ def report(problems: list[str]) -> str:
     return f"{len(problems)} leak-sweep problems:\n" + "\n".join(problems)
 
 
-__all__ = ["MISSING_NUMBER", "Surface", "check", "report"]
+__all__ = ["MISSING_NUMBER", "LeakWorld", "Surface", "alike", "check", "report"]

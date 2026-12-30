@@ -141,10 +141,10 @@
       {{ content.text | wiki_markdown(project.key, attachment_map) }}
     </div>
 
-    {# Meetings: quotes of the meeting passages linked to this page, loaded after the page; nothing at all
-       when the reader may open none of those meetings (web/partials/meeting_quotes.py). #}
+    {# Conversations: quotes of the meetings and chats linked to this page, loaded after the page; nothing at all
+       when the reader may open none of them (web/partials/conversation_quotes.py). #}
     {% if not anonymous %}
-    <div hx-get="{{ base }}/partials/projects/{{ project.key }}/wiki/{{ wiki_page.slug | urlencode }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
+    <div hx-get="{{ base }}/partials/projects/{{ project.key }}/wiki/{{ wiki_page.slug | urlencode }}/conversation-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="conversation-quotes-slot"></div>
     {% endif %}
 
     {# Attachments section. Outside the anonymous scope altogether: the endpoint

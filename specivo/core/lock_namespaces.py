@@ -76,6 +76,12 @@ class LockNamespace(enum.IntEnum):
     #: One poll of one IMAP mail source (``inbound_mail.sources.imap``, the second key is the source id):
     #: two workers, or a worker and the ``poll`` command, never read the same mailbox at once.
     MAIL_IN_SOURCE_POLL = 0x5350_0021
+    #: Serializes workers purging the same project.
+    PROJECT_PURGE = 0x5350_0022
+    #: The job that erases people from conversations (``tasks.conversations``, the second key is 0): one at a time.
+    CONVERSATION_ERASURE = 0x5350_0023
+    #: The job that imports older history into chats (``tasks.conversations``, the second key is 0): one at a time.
+    CHAT_HISTORY_IMPORT = 0x5350_0024
 
 
 __all__ = ["LockNamespace"]

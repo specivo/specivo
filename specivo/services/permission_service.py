@@ -111,7 +111,7 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, admin_reaches, project_in_scope
-from specivo.services.enabled_module_cache import clear_module_cache, projects_with_module
+from specivo.services.enabled_module_cache import clear_module_cache, modules_of, projects_with_module, remember_modules
 from specivo.services.project_key_cache import clear_project_key_cache
 
 logger = logging.getLogger(__name__)
@@ -149,6 +149,7 @@ class Permission(StrEnum):
     SET_ISSUES_PRIVATE = "set_issues_private"
     VIEW_PRIVATE_ISSUES = "view_private_issues"
     MANAGE_DECISIONS = "manage_decisions"
+    MANAGE_CLIENTS = "manage_clients"
     # --- Project management ---
     MANAGE_MEMBERS = "manage_members"
     MANAGE_VERSIONS = "manage_versions"
@@ -162,6 +163,11 @@ class Permission(StrEnum):
     VIEW_MEETINGS = "view_meetings"
     MANAGE_MEETINGS = "manage_meetings"
     DELETE_MEETINGS = "delete_meetings"
+    # --- Conversations ---
+    VIEW_CONVERSATIONS = "view_conversations"
+    MANAGE_CONVERSATIONS = "manage_conversations"
+    INGEST_CONVERSATIONS = "ingest_conversations"
+    DELETE_CONVERSATIONS = "delete_conversations"
     # --- Time tracking ---
     VIEW_TIME_ENTRIES = "view_time_entries"
     LOG_TIME = "log_time"
@@ -299,20 +305,24 @@ async def _memberships(session: AsyncSession, user: User) -> dict[int, tuple[Res
     in, deduplicated per project. A membership that carries no roles still
     counts and maps to an empty tuple. Read once for all projects: a page
     checks permissions in its project, filters issues across every project the
-    user is in and lists people, and all of that reads these rows.
+    user is in and lists people, and all of that reads these rows. It brings
+    the projects' modules along (``enabled_module_cache``): most permissions
+    are asked for with their module, and the sidebar asks in every project.
     """
     cache = _role_cache(session)
     key = ("memberships", user.id)
     if key not in cache:
         rows = await session.execute(
-            select(Member.project_id, Role)
+            select(Member.project_id, Role, modules_of(Member.project_id))
             .select_from(Member)
             .outerjoin(MemberRole, MemberRole.member_id == Member.id)
             .outerjoin(Role, Role.id == MemberRole.role_id)
             .where(member_principal_clause(user.id))
         )
         by_project: dict[int, dict[int, ResolvedRole]] = {}
-        for project_id, role in rows:
+        for project_id, role, modules in rows:
+            if project_id not in by_project:
+                remember_modules(session, project_id, modules)
             roles = by_project.setdefault(project_id, {})
             if role is not None and role.id not in roles:
                 roles[role.id] = ResolvedRole.of(role)
@@ -516,7 +526,7 @@ class EntryVisibilityProjects:
             visible.append(and_(id_in(project_column, self.own_only), own))
         public_all = self.public_visibility == TIME_ENTRIES_VISIBILITY_ALL
         if self.public_visibility is not None and (public_all or own is not None):
-            public = select(Project.id).where(Project.is_public.is_(True))
+            public = select(Project.id).where(Project.is_public.is_(True), Project.deleting_at.is_(None))
             if self.member_projects:
                 public = public.where(id_not_in(Project.id, self.member_projects))
             public_clause: ColumnElement[bool] = project_column.in_(public)
@@ -543,9 +553,10 @@ async def entry_visibility_projects(
     rows = await session.execute(
         select(Member.project_id, Role.permissions, visibility_column)
         .select_from(Member)
+        .join(Project, Project.id == Member.project_id)
         .outerjoin(MemberRole, MemberRole.member_id == Member.id)
         .outerjoin(Role, Role.id == MemberRole.role_id)
-        .where(member_principal_clause(user.id))
+        .where(member_principal_clause(user.id), Project.deleting_at.is_(None))
     )
     by_project: dict[int, set[str]] = {}
     for project_id, permissions, visibility in rows:
@@ -585,7 +596,9 @@ async def check_permission(
     2. A project outside the authenticating API key's project limit is
        denied, admin or not; so is a project-less (global) permission
        (``specivo.services.api_key_scope``).
-    3. Admins always have all permissions.
+    3. Admins have all permissions without fetching a project on each call.
+       Callers resolve live project ids first (for example via ProjectService or
+       a project visibility clause). The bypass assumes a live project id.
     4. Any role from ``get_user_roles`` granting *permission* or ``"*"``; for a ``READ``
        permission (``permission_kinds``), an agent's person must hold it too (:func:`_person_reads`).
     """
@@ -602,7 +615,7 @@ async def check_permission(
         return False
 
     project = await session.get(Project, project_id)
-    if project is None:
+    if project is None or project.deleting_at is not None:
         return False
 
     roles = await get_user_roles(session, user, project)
@@ -659,6 +672,10 @@ async def projects_granting(
     return granted & await projects_with_module(session, granted, wanted)
 
 
+def _live_project_in_scope(project: Project) -> bool:
+    return project.deleting_at is None and project_in_scope(project.id)
+
+
 async def _projects_granting(
     session: AsyncSession,
     user: User,
@@ -668,7 +685,7 @@ async def _projects_granting(
     projects = list(projects)
     if user.is_anonymous and permission not in ANONYMOUS_PERMISSION_CEILING:
         return set()
-    reachable = [p for p in projects if project_in_scope(p.id)]
+    reachable = list(filter(_live_project_in_scope, projects))
     if acts_as_admin(user):
         return {p.id for p in reachable if admin_reaches(user, p.id)}
     if not reachable:

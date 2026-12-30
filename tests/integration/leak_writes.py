@@ -49,6 +49,13 @@ from specivo.models.meeting_series import (
 )
 from specivo.models.notification import Notification
 from specivo.models.passage_link import PassageLink
+from tests.integration.leak_surfaces import (
+    CHAT_REASON,
+    PEOPLE_REASON,
+    REQUEST_REASON,
+    SOURCE_REASON,
+    SUGGESTION_REASON,
+)
 from tests.integration.leak_world import CanaryWorld
 from tests.integration.meeting_world import call
 from tests.integration.passage_link_helpers import vtt
@@ -506,6 +513,24 @@ WRITES: tuple[WriteCase, ...] = (
         note="nothing is verified yet: succeeds without a change",
     ),
     WriteCase("speaker.map", "PATCH", "/api/v1/projects/{}/meetings/{}/speakers/{}/", _speaker_request),
+    WriteCase(
+        "legal_hold.set",
+        "PUT",
+        "/api/v1/projects/{}/meetings/{}/legal-hold/",
+        _req("PUT", lambda cw: f"{_base(cw)}/legal-hold/"),
+        ok=(403,),
+        writes=False,
+        note="needs manage_project, which the agents do not have",
+    ),
+    WriteCase(
+        "legal_hold.clear",
+        "DELETE",
+        "/api/v1/projects/{}/meetings/{}/legal-hold/",
+        _req("DELETE", lambda cw: f"{_base(cw)}/legal-hold/"),
+        ok=(403,),
+        writes=False,
+        note="needs manage_project, which the agents do not have",
+    ),
     WriteCase("media.upload", "POST", "/api/v1/projects/{}/meetings/{}/media/", _media_upload),
     WriteCase(
         "media.delete", "DELETE", "/api/v1/projects/{}/meetings/{}/media/", _media_delete, depends=("media.upload",)
@@ -697,7 +722,8 @@ MISSING = 999_999
 #: meeting goes last.
 _ORDER = (
     "meeting.update", "meeting.participants", "meeting.link.create", "meeting.link.delete", "transcript.import",
-    "passage.edit", "speaker.map", "verify.set", "verify.clear", "media.upload", "media.delete",
+    "passage.edit", "speaker.map", "verify.set", "verify.clear", "legal_hold.set",
+    "legal_hold.clear", "media.upload", "media.delete",
     "speech.transcribe", "speech.convert", "speech.import",
     "finding.dismiss", "action_item.create", "action_item.update", "action_item.issue", "action_item.delete",
     "proposal.create", "proposal.accept", "proposal.reject", "decision.from_meeting",
@@ -708,8 +734,53 @@ _ORDER = (
 )  # fmt: skip
 WRITES = tuple(sorted(WRITES, key=lambda case: _ORDER.index(case.id)))
 
+HOLD_REASON = "a chat, not a meeting: who may set or clear a hold is in test_conversation_retention_api.py"
+HISTORY_REASON = "a chat, not a meeting: who may import, and who reads it, is in test_chat_history_access.py"
+ERASURE_REASON = "administrators at a browser only, never a key: test_conversation_erasure.py"
+
 #: Write routes of the area that are not meeting writes, or have no agent path, with the reason.
 EXEMPT_WRITES: dict[tuple[str, str], str] = {
+    ("POST", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
+    ("PATCH", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
+    ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
+    ("PUT", "/api/v1/projects/{}/conversations/chat/{}/members/"): CHAT_REASON,
+    ("PUT", "/api/v1/projects/{}/conversations/chat/{}/legal-hold/"): HOLD_REASON,
+    ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/legal-hold/"): HOLD_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/history/"): HISTORY_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/history/preview/"): HISTORY_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/redact/"): CHAT_REASON,
+    ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/"): CHAT_REASON,
+    ("PATCH", "/api/v1/projects/{}/conversations/chat/{}/people/{}/"): PEOPLE_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/request/"): REQUEST_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/links/"): REQUEST_REASON,
+    ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/links/{}/"): REQUEST_REASON,
+    ("PATCH", "/api/v1/projects/{}/conversation-requests/{}/"): REQUEST_REASON,
+    ("POST", "/api/v1/projects/{}/conversation-requests/{}/dismiss/"): REQUEST_REASON,
+    ("POST", "/api/v1/projects/{}/conversation-requests/{}/reopen/"): REQUEST_REASON,
+    ("POST", "/api/v1/projects/{}/conversation-requests/{}/issue/"): REQUEST_REASON,
+    ("POST", "/api/v1/projects/{}/conversation-requests/{}/link/"): REQUEST_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/"): SUGGESTION_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/run/"): SUGGESTION_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/{}/accept/"): SUGGESTION_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/{}/reject/"): SUGGESTION_REASON,
+    ("POST", "/api/v1/users/me/chat-accounts/"): PEOPLE_REASON,
+    ("DELETE", "/api/v1/users/me/chat-accounts/{}/"): PEOPLE_REASON,
+    ("PUT", "/api/v1/conversation-sources/{}/links/{}/"): PEOPLE_REASON,
+    ("DELETE", "/api/v1/conversation-sources/{}/links/{}/"): PEOPLE_REASON,
+    ("POST", "/api/v1/conversation-sources/{}/links/"): PEOPLE_REASON,
+    ("POST", "/api/v1/conversation-sources/{}/links/check/"): PEOPLE_REASON,
+    ("PUT", "/api/v1/conversation-sources/{}/identities/{}/preferences/"): PEOPLE_REASON,
+    ("POST", "/api/v1/conversation-sources/{}/identities/{}/preferences/"): PEOPLE_REASON,
+    ("POST", "/api/v1/admin/conversations/erasure-requests/"): ERASURE_REASON,
+    ("POST", "/api/v1/admin/conversations/erasure-requests/{}/confirm/"): ERASURE_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/connect-codes/"): SOURCE_REASON,
+    ("POST", "/api/v1/conversation-sources/"): SOURCE_REASON,
+    ("PATCH", "/api/v1/conversation-sources/{}/"): SOURCE_REASON,
+    ("POST", "/api/v1/admin/conversations/notice-texts/"): "administrators only; the texts of the recording notice",
+    ("PUT", "/api/v1/admin/conversations/notice-settings/"): "administrators only; who the recording notice names",
+    ("PUT", "/api/v1/conversation-sources/{}/chats/{}/"): SOURCE_REASON,
+    ("PUT", "/api/v1/conversation-sources/{}/chats/{}/cursor/"): SOURCE_REASON,
+    ("POST", "/api/v1/conversation-sources/{}/chats/{}/events/"): SOURCE_REASON,
     (
         "POST",
         "/api/v1/admin/meeting-media/reprobe/",

@@ -8,6 +8,8 @@ The partitions themselves are the conversations package's
 - :func:`ensure_and_audit`: the daily task and the worker start. One audit
   event ``conversation_partitions_created`` per kind that got partitions
   (autonomous: no person started it); nothing when nothing changed.
+- :func:`ensure_soon`: the same run right after the caller commits (a new
+  source puts chats in use), instead of the next day.
 - :func:`record_blocked`: the months a history row of another month points
   into (which keeps them in the default partition and refuses their drop;
   ``conversations.api.blocked_partition_months``), read by the daily run
@@ -34,6 +36,7 @@ from datetime import date
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
+from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.error_text import describe_error
 from specivo.core.lock_timeout import local_lock_timeout
 from specivo.core.redis import CACHE_READ_ERRORS, REDIS_ERRORS, get_redis
@@ -60,6 +63,21 @@ _last: tuple[float, str] | None = None
 _locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 #: The clock of that reuse (a test can patch it here).
 _clock = time.monotonic
+
+
+def _queue_ensure(_items: list[bool]) -> None:
+    from specivo.tasks.conversations import ensure_conversation_partitions
+
+    # With the broker down this fails and is logged; the daily run makes them then.
+    ensure_conversation_partitions.apply_async(retry=False)
+
+
+_ensure_queue: AfterCommitQueue[bool] = AfterCommitQueue("specivo.conversation_partitions.ensure", _queue_ensure)
+
+
+def ensure_soon(session: AsyncSession) -> None:
+    """Run the partitions task once *session* commits."""
+    _ensure_queue.append(session, True)
 
 
 async def ensure_and_audit(

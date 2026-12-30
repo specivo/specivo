@@ -699,7 +699,8 @@ async def test_transcript_longer_than_the_recording(
 
     await _probe_now(db_session, world, number)
     media = await _media(client, world, number)
-    assert abs(media["duration_ms"] - 60_000) <= 100
+    # Some ffmpeg builds count the padding of an MP3, up to about 0.2 s.
+    assert abs(media["duration_ms"] - 60_000) <= 250
     assert [w["code"] for w in media["warnings"]] == codes
     if codes:
         assert media["warnings"][0]["transcript_end_ms"] == end_seconds * 1000

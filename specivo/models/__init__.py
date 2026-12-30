@@ -22,6 +22,7 @@ from specivo.models.auth import ApiKey, RefreshToken
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
 from specivo.models.billing_rate import BillingRate
 from specivo.models.calendar_feed import CalendarFeed
+from specivo.models.client import Client, ClientProject
 from specivo.models.concept import ConceptExtractionSource, ConceptMention, ConceptTerm, EntityConcept
 from specivo.models.credential import CredentialAuditLog, ExternalSystem, IssuedCredential
 from specivo.models.currency import Currency
@@ -33,7 +34,7 @@ from specivo.models.hermes_receiver import HermesDelivery, HermesReceiver
 from specivo.models.import_id_map import ImportIdMapping
 from specivo.models.inbound_mail import InboundMailAlert, InboundMessage, InboundReplyTombstone, MailSource
 from specivo.models.issue import Issue
-from specivo.models.issue_mirror import MirroredIssue
+from specivo.models.issue_mirror import MirroredComment, MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
@@ -136,6 +137,7 @@ __all__ = [
     "Currency",
     "ImportIdMapping",
     "IssueSourceRef",
+    "MirroredComment",
     "MirroredIssue",
     "Issue",
     "IssueCommitLink",
@@ -184,6 +186,8 @@ __all__ = [
     "EntityConcept",
     "ConceptMention",
     "ConceptTerm",
+    "Client",
+    "ClientProject",
     "ConceptExtractionSource",
     "ProjectAiProvider",
     "ExchangeRate",

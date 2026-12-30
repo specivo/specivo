@@ -33,6 +33,7 @@ FEED_VERSIONS = "versions"
 FEED_SPRINTS = "sprints"
 FEED_RECURRING = "recurring"
 FEED_MEETINGS = "meetings"
+FEED_REQUESTS = "requests"
 
 #: How an issue is shown: on its due date, or from its start to its due date.
 SPAN_DUE = "due"
@@ -77,8 +78,8 @@ class FeedOptions:
         return {"kinds": sorted(self.kinds), "issue_span": self.issue_span, "alarms": False}
 
 
-def parse_feed_kinds(values: Iterable[str] | None) -> frozenset[str]:
-    """The feed kinds asked for; every kind when none; 422 (``kinds``) for an unknown one."""
+def parse_feed_kinds(values: Iterable[str] | None, *, default: frozenset[str] | None = None) -> frozenset[str]:
+    """The feed kinds asked for; use the default when none; 422 (``kinds``) for an unknown one."""
     wanted = frozenset(v.strip().lower() for v in values or () if v.strip())
     unknown = wanted - feed_kinds()
     if unknown:
@@ -86,7 +87,7 @@ def parse_feed_kinds(values: Iterable[str] | None) -> frozenset[str]:
             f"Unknown kinds: {', '.join(sorted(unknown))[:200]}; use {', '.join(sorted(feed_kinds()))}",
             field="kinds",
         )
-    return wanted or feed_kinds()
+    return wanted or (feed_kinds() if default is None else default)
 
 
 # ---------------------------------------------------------------------------

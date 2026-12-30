@@ -63,6 +63,8 @@ def _english():
         ("comment", "reply", "direct"),
         ("status_change", "watching", "changes"),
         ("issue_change", "assigned", "changes"),
+        ("conversation", "request_overdue", "direct"),
+        ("conversation", "request_assigned", "direct"),
         ("system", "watching", "system"),
     ],
 )
@@ -80,6 +82,24 @@ def test_group_key_is_kind_and_issue() -> None:
     assert group_key("comment", 42) == "comment:issue:42"
     assert group_key("status_change", 7) != group_key("comment", 7)
     assert group_key("system", None) == "system:none"
+
+
+def test_group_key_of_a_chat() -> None:
+    assert group_key("conversation", None, conversation_id=9) == "conversation:conversation:9"
+    for kind, issue_id, chat in (("conversation", None, None), ("system", None, 9), ("conversation", 1, 9)):
+        with pytest.raises(ValueError, match="conversation|one subject"):
+            group_key(kind, issue_id, conversation_id=chat)
+
+
+def test_merged_rows_keep_the_requests_of_both() -> None:
+    assert merge_data({"requests": [3, 1]}, {"requests": [2, 3]})["requests"] == [1, 2, 3]
+    assert merge_data({"assigned": [3]}, {"assigned": [2], "requests": [1]}) | {"events": 0, "actor_ids": 0} == {
+        "assigned": [2, 3],
+        "requests": [1],
+        "events": 0,
+        "actor_ids": 0,
+    }
+    assert not {"requests", "assigned"} & merge_data({}, {}).keys()
 
 
 def test_group_key_refuses_unknown_kinds_and_issueless_non_system_rows() -> None:
@@ -217,6 +237,8 @@ def test_placeholders_are_whole_values_never_sentence_parts() -> None:
         "provider",
         "reporter",
         "url",
+        "project",
+        "chat",
     }
     import string
 

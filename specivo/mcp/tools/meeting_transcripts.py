@@ -38,7 +38,7 @@ from specivo.mcp.tools.meeting_common import (
     speaker_line,
     validated,
 )
-from specivo.mcp.untrusted import content_block, one_line
+from specivo.mcp.untrusted import content_block, name_in_line, one_line
 from specivo.models.user import User
 from specivo.services import transcript_access
 from specivo.services.meeting_service import principal_details
@@ -200,8 +200,10 @@ def _preview_text(report: TranscriptPreviewOut, data: TranscriptIn) -> list[str]
     for p in report.passages[:5]:
         head = " ".join(part for part in (clock(p.start_ms), one_line(p.speaker) if p.speaker else None) if part)
         first.append(f"| {p.position} [{head or '-'}] {one_line(p.text)}")
+    deletes_history = report.deletes_history_on_replace and data.mode == "replace"
     return [
         "Dry run: nothing was stored. Call again with dry_run=false to import.",
+        *(["Replacing this transcript permanently deletes its previous edit history."] if deletes_history else []),
         f"Format: {report.format}. Passages: {report.passage_count}. Mode: {data.mode}, offset_ms {data.offset_ms}.",
         _speaker_counts(report.speakers),
         *_issue_lines("Warnings", report.warnings, report.warning_counts),
@@ -278,7 +280,7 @@ async def _import_transcript(session: AsyncSession, user: User, ref: str, data: 
         if data.dry_run:
             # A purged redaction refuses every import: the dry run says so instead of a report.
             await conversations.refuse_purged_import(session, conversation)
-            lines = _preview_text(await _transcripts.preview(session, upload), data)
+            lines = _preview_text(await _transcripts.preview(session, upload, conversation=conversation), data)
         else:
             lines = _import_text(await _transcripts.import_(session, conversation, user, upload), parsed.text)
     except AppError as exc:
@@ -314,8 +316,12 @@ def _by_id(speakers: Sequence[SpeakerOut], speaker_id: int) -> list[SpeakerOut]:
 
 
 def _by_label(speakers: Sequence[SpeakerOut], label: str) -> list[SpeakerOut]:
-    """The speakers with *label* as written, else ignoring case."""
-    return [s for s in speakers if s.label == label] or [s for s in speakers if s.label.lower() == label.lower()]
+    """The speakers with *label* as written, else as listed (``name_in_line``), else ignoring case."""
+    return (
+        [s for s in speakers if s.label == label]
+        or [s for s in speakers if name_in_line(s.label) == label]
+        or [s for s in speakers if s.label.lower() == label.lower()]
+    )
 
 
 def _find_speaker(speakers: Sequence[SpeakerOut], mapping: SpeakerMapping, ref: str) -> SpeakerOut:

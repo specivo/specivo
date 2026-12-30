@@ -36,7 +36,7 @@ from typing import Any
 
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
+from sqlalchemy.orm import InstrumentedAttribute, ORMExecuteState, Session, SessionTransaction
 from sqlalchemy.sql.selectable import ScalarSelect
 
 from specivo.core.session_hooks import session_hook
@@ -101,10 +101,15 @@ def enabled_modules_column() -> ScalarSelect[Any]:
     :func:`remember_modules`, so the session's first module question about
     that project costs no query of its own.
     """
+    return modules_of(Project.id)
+
+
+def modules_of(project_id: InstrumentedAttribute[int]) -> ScalarSelect[Any]:
+    """:func:`enabled_modules_column` for a query that has only a column with the project's id."""
     return (
         select(func.array_agg(EnabledModule.name))
-        .where(EnabledModule.project_id == Project.id)
-        .correlate(Project)
+        .where(EnabledModule.project_id == project_id)
+        .correlate(project_id.class_)
         .scalar_subquery()
     )
 

@@ -105,6 +105,20 @@ class PullRequestEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class ForgeIssueRef:
+    """The other end of a transfer: an issue in another repository, as the payload names it.
+
+    ``repo_full_name`` is None unless it looks like ``owner/repository``.
+    """
+
+    external_id: str
+    number: int
+    repo_full_name: str | None
+    repo_id: str | None
+    repo_private: bool | None
+
+
+@dataclass(frozen=True, slots=True)
 class ForgeIssueEvent:
     """An issue as one ``issues`` event describes it, in the forge's own words, nothing cleaned yet.
 
@@ -113,6 +127,16 @@ class ForgeIssueEvent:
     integration's host, and ``html_url`` is only compared, never stored.
     ``external_id`` is the forge's issue id (not the number people see) as
     text; ``repo_id`` the repository's id as text, when the payload names one.
+
+    ``title_from`` and ``body_from`` are the texts before an edit, None when
+    the event did not change them. ``moved_to`` is where a transferred issue
+    went, ``moved_from`` where an issue opened by a transfer came from.
+
+    ``labels``, ``type_name``, ``milestone``, ``assignees`` and ``priority``
+    (the value of the field of that name) are optional in a payload: None
+    means that it does not say, an empty value that the issue has none.
+    ``changed_name`` is the label, type, milestone or assignee that an event
+    about one of them adds or takes away.
     """
 
     action: str
@@ -129,6 +153,40 @@ class ForgeIssueEvent:
     repo_full_name: str | None
     repo_id: str | None
     repo_private: bool | None
+    created_at: datetime | None = None
+    state_reason: str | None = None
+    title_from: str | None = None
+    body_from: str | None = None
+    moved_to: ForgeIssueRef | None = None
+    moved_from: ForgeIssueRef | None = None
+    labels: tuple[str, ...] | None = None
+    type_name: str | None = None
+    milestone: str | None = None
+    assignees: tuple[str, ...] | None = None
+    priority: str | None = None
+    changed_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ForgeIssueCommentEvent:
+    """A comment on an issue as one ``issue_comment`` event describes it, nothing cleaned yet.
+
+    ``issue`` is the issue the payload says the comment is on. ``external_id``
+    is the forge's id of the comment as text, ``body_from`` the text before an
+    edit (None when the event does not say), ``author_id`` the forge's id of
+    the author (None for a deleted account).
+    """
+
+    action: str
+    issue: ForgeIssueEvent
+    external_id: str
+    body: str
+    author_login: str | None
+    author_is_bot: bool
+    created_at: datetime | None
+    updated_at: datetime | None
+    body_from: str | None = None
+    author_id: str | None = None
 
 
 def repository_id(payload: Any) -> str | None:
@@ -145,6 +203,11 @@ def repository_private(payload: Any) -> bool | None:
         return None
     value = dict_at(payload, "repository").get("private")
     return value if isinstance(value, bool) else None
+
+
+def repository_updated_at(payload: Any) -> datetime | None:
+    """``repository.updated_at`` of a payload: when the forge last changed the repository; None when it does not say."""
+    return timestamp(dict_at(payload, "repository").get("updated_at")) if isinstance(payload, dict) else None
 
 
 class ForgeProvider(Protocol):
@@ -198,6 +261,10 @@ class ForgeProvider(Protocol):
 
     def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:
         """Parse an ``issues`` payload; None when the forge's issues are not mirrored or the shape is wrong."""
+        ...
+
+    def parse_issue_comment(self, payload: dict[str, Any]) -> ForgeIssueCommentEvent | None:
+        """Parse an ``issue_comment`` payload; None as for :meth:`parse_issue`, and for a pull request's comment."""
         ...
 
 

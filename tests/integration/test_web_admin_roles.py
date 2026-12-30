@@ -12,7 +12,9 @@ inside uncommitted transactions, so names here carry a module-local prefix.
 
 from __future__ import annotations
 
+import html
 import itertools
+import re
 
 import pytest
 from httpx import AsyncClient
@@ -22,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.models.lookups import IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
-from specivo.models.role import ROLE_SYSTEM_KEY_AUTOMATION, Role, RoleBuiltin
+from specivo.models.role import ROLE_SYSTEM_KEY_AUTOMATION, ROLE_SYSTEM_KEY_CONVERSATION_BOT, Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.workflow import WorkflowTransition
 from specivo.services.auth_service import _make_access_token
@@ -87,6 +89,14 @@ async def test_list_summary_leaves_out_permissions_not_used_yet(
     resp = await admin_client.get("/admin/roles/")
 
     assert f'"summary": "1 of {len(ENFORCED_KEYS)}"' in resp.text
+
+
+async def test_the_role_of_the_chat_bots_counts_its_one_permission(admin_client: AsyncClient) -> None:
+    page = html.unescape((await admin_client.get("/admin/roles/")).text)
+    assert re.search(r'"name": "Conversation bot"[^}]*"summary": "1 of \d+"', page)
+
+    matrix = html.unescape((await admin_client.get("/admin/roles/matrix/")).text)
+    assert "Not used yet" not in matrix[matrix.index("Send messages to conversations") :].split("</tr>")[0]
 
 
 async def test_list_shows_roles_summary_and_order(admin_client: AsyncClient, db_session: AsyncSession) -> None:
@@ -310,3 +320,17 @@ async def test_cookie_session_patch_without_csrf_header_is_refused(
     assert resp.status_code == 403
     await db_session.refresh(role)
     assert role.users_visibility == "all"
+
+
+async def test_the_role_of_the_chat_bots_is_shown_and_not_edited(client: AsyncClient, db_session: AsyncSession) -> None:
+    role = (await db_session.scalars(select(Role).where(Role.system_key == ROLE_SYSTEM_KEY_CONVERSATION_BOT))).one()
+    resp = await client.get(f"/admin/roles/{role.id}/", cookies=_cookies(await _admin(db_session)))
+    assert resp.status_code == 200
+    page = html.unescape(resp.text)
+    assert "This role can't be changed, renamed or deleted." in page
+    assert "make a role for that bot" in page
+    assert 'href="/admin/roles/new/"' in page
+    assert "Send messages to conversations" in page
+    main = page[page.index('data-testid="role-locked"') :]
+    assert "adminRoleEditor" not in page
+    assert 'name="permission"' not in main

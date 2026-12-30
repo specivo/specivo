@@ -128,9 +128,14 @@ def test_rotate_shows_a_new_address_and_the_old_one_answers_404(auth_page: Page,
 def test_project_field_shows_only_for_a_project_feed(auth_page: Page, user_api: httpx.Client) -> None:
     auth_page.goto(PAGE)
     project = auth_page.get_by_test_id("calfeed-project")
+    requests = auth_page.get_by_role("checkbox", name="Requests", exact=True)
     expect(project).to_be_hidden()
+    expect(requests).to_be_checked()
     auth_page.get_by_test_id("calfeed-scope-project").check()
     expect(project).to_be_visible()
+    expect(requests).not_to_be_checked()
+    requests.check()
+    expect(requests).to_be_checked()
 
 
 def test_a_form_error_moves_focus_to_the_field(auth_page: Page, user_api: httpx.Client) -> None:

@@ -81,6 +81,13 @@ SKIPPED: dict[str, str] = {
     "specivo_edit_passage": "meetings world: test_mcp_meeting_passages",
     "specivo_link_passage": "meetings world: test_mcp_meeting_passages",
     "specivo_meeting_proposals": "meetings world: test_mcp_meeting_proposals",
+    # Conversations: a chat takes messages only through its source, so the world is that of the chats.
+    "specivo_list_conversations": "chats world: test_mcp_conversations",
+    "specivo_read_conversation": "chats world: test_mcp_conversations (forged markers and message lines)",
+    "specivo_conversation_people": "chats world: test_mcp_conversations",
+    "specivo_conversation_requests": "chats world: test_mcp_conversation_requests",
+    "specivo_conversation_report": "chats world: test_mcp_conversation_requests",
+    "specivo_ingest_messages": "chats world: test_mcp_conversation_ingest (ids, results, the caller's own words)",
     # Writes whose answer is ids, counts and the caller's own arguments (declared NONE or NAMES of
     # what the call itself just wrote); the reads of what they store are called below.
     "specivo_move_issue": "answers the old and new ref",

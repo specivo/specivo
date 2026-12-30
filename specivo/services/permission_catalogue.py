@@ -61,8 +61,8 @@ class PermissionGroup:
     """A heading in the role editor.
 
     ``module`` names the project module the group's permissions depend on
-    (``issue_tracking``, ``wiki``, ``time_tracking``, ``meetings``), or None when they apply
-    whatever modules a project has enabled.
+    (``issue_tracking``, ``wiki``, ``time_tracking``, ``meetings``, ``conversations``), or None when
+    they apply whatever modules a project has enabled.
     """
 
     key: str
@@ -112,6 +112,14 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                     "Record, edit, supersede and delete the project's decisions and link them to issues and pages "
                     "(needs issue tracking). Anyone who can view the project's issues or wiki reads them, "
                     "text included."
+                ),
+            ),
+            PermissionInfo(
+                P.MANAGE_CLIENTS,
+                _l("Manage clients"),
+                _l(
+                    "Add clients, and change, archive and link those whose home is this project. "
+                    "Anyone who can view the project's issues sees the names of its clients."
                 ),
             ),
             PermissionInfo(
@@ -198,6 +206,36 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 _l("Create and edit meetings, their participants and what they are attached to."),
             ),
             PermissionInfo(P.DELETE_MEETINGS, _l("Delete meetings"), _l("Delete meetings permanently.")),
+        ),
+    ),
+    PermissionGroup(
+        key="conversations",
+        label=_l("Conversations"),
+        module="conversations",
+        permissions=(
+            PermissionInfo(
+                P.VIEW_CONVERSATIONS,
+                _l("View conversations"),
+                _l(
+                    "Open the project's chats. A chat open to its members only stays hidden "
+                    "from everyone but its members, its author and administrators."
+                ),
+            ),
+            PermissionInfo(
+                P.MANAGE_CONVERSATIONS,
+                _l("Manage conversations"),
+                _l("Create chats, change their title, access and members, archive them and redact messages."),
+            ),
+            PermissionInfo(
+                P.INGEST_CONVERSATIONS,
+                _l("Send messages to conversations"),
+                _l("For the service account of a chat bot. It does not let the bot read any conversation."),
+            ),
+            PermissionInfo(
+                P.DELETE_CONVERSATIONS,
+                _l("Delete conversations"),
+                _l("Delete chats with all their messages, permanently."),
+            ),
         ),
     ),
     PermissionGroup(
@@ -317,6 +355,7 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.VIEW_PRIVATE_ISSUES: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_ISSUE_RELATIONS: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_DECISIONS: frozenset({P.VIEW_ISSUES}),
+        P.MANAGE_CLIENTS: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_SUBTASKS: frozenset({P.VIEW_ISSUES}),
         P.ADD_ISSUE_NOTES: frozenset({P.VIEW_ISSUES}),
         P.EDIT_NOTES: frozenset({P.VIEW_ISSUES}),
@@ -334,6 +373,8 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.MANAGE_GLOSSARY: frozenset({P.VIEW_WIKI}),
         P.MANAGE_MEETINGS: frozenset({P.VIEW_MEETINGS}),
         P.DELETE_MEETINGS: frozenset({P.MANAGE_MEETINGS}),
+        P.MANAGE_CONVERSATIONS: frozenset({P.VIEW_CONVERSATIONS}),
+        P.DELETE_CONVERSATIONS: frozenset({P.MANAGE_CONVERSATIONS}),
         # Logging time one cannot read back is the trap migration 0036 fixed.
         P.LOG_TIME: frozenset({P.VIEW_TIME_ENTRIES}),
         P.MANAGE_TIME_ENTRIES: frozenset({P.VIEW_TIME_ENTRIES}),
@@ -346,8 +387,8 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
 #: a permission added later stays out until someone adds it here on purpose.
 #: Rule of thumb: no Full access, no project or member management, no delete,
 #: nothing that edits other people's data and nothing that exposes private
-#: content to every signed-in user. Meetings stay out: what is said in a
-#: meeting is for the project's members.
+#: content to every signed-in user. Meetings and conversations stay out: what
+#: is said there is for the project's members.
 NON_MEMBER_ALLOWED: frozenset[Permission] = frozenset(
     {
         P.VIEW_ISSUES,

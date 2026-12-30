@@ -18,7 +18,7 @@
 <div class="page-header sp-cal-header">
   <div>
     <h1>{% if project %}{% trans %}Calendar{% endtrans %}{% else %}{% trans %}My calendar{% endtrans %}{% endif %}</h1>
-    <p class="sp-cal-lead">{% if project %}{% trans %}Due and start dates of the project's issues, its versions, sprints and recurring tasks.{% endtrans %}{% else %}{% trans %}Your assigned issues by due and start date, with the versions, sprints and recurring tasks that concern you.{% endtrans %}{% endif %}
+    <p class="sp-cal-lead">{% if project %}{% trans %}Due and start dates for the project's issues, plus versions, sprints, recurring tasks, meetings and client request deadlines.{% endtrans %}{% else %}{% trans %}Your assigned issues by due and start date, plus relevant versions, sprints, recurring tasks, meetings and client request deadlines.{% endtrans %}{% endif %}
       {% trans zone=user.timezone or 'UTC' %}Days follow your time zone, %(zone)s.{% endtrans %}</p>
   </div>
   <div class="page-header-actions">

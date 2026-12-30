@@ -77,15 +77,11 @@ QUOTE_MAX_CHARS = 600
 cut_quote = conversations.cut_quote
 
 
-async def links_by_meeting_project(session: AsyncSession, links: Sequence[PassageLink]) -> dict[int, list[PassageLink]]:
-    """Group links by the meeting's project, regardless of which projects their targets belong to."""
+async def links_by_home_project(session: AsyncSession, links: Sequence[PassageLink]) -> dict[int, list[PassageLink]]:
+    """Group links by the project of their meeting or chat, whichever projects their targets belong to."""
     if not links:
         return {}
-    conversations = {link.conversation_id for link in links}
-    rows = await session.execute(
-        select(Meeting.conversation_id, Meeting.project_id).where(Meeting.conversation_id.in_(conversations))
-    )
-    projects = dict(rows.tuples().all())
+    projects = await conversations.chat_graph.project_ids(session, {link.conversation_id for link in links})
     grouped: dict[int, list[PassageLink]] = defaultdict(list)
     for link in links:
         if (project_id := projects.get(link.conversation_id)) is not None:
@@ -96,9 +92,9 @@ async def links_by_meeting_project(session: AsyncSession, links: Sequence[Passag
 async def _people_by_project(
     session: AsyncSession, reader: User, links: Sequence[PassageLink]
 ) -> dict[int, dict[int, ParticipantUserOut]]:
-    """The provenance names for each link, scoped to its meeting's project."""
+    """The provenance names for each link, scoped to the project of its meeting or chat."""
     out: dict[int, dict[int, ParticipantUserOut]] = {}
-    for project_id, group in (await links_by_meeting_project(session, links)).items():
+    for project_id, group in (await links_by_home_project(session, links)).items():
         ids = {
             uid
             for link in group
@@ -283,9 +279,23 @@ async def quotes_for(
     """The quotes of *item* (``("issue", id)`` or ``("wiki_page", id)``) *reader* may see, newest meeting first.
 
     *max_chars* is the budget of each quote's words (the API's 600; the
-    Meetings block reads more and folds the rest behind "Show more").
+    Conversations block reads more and folds the rest behind "Show more").
     *window* keeps the meetings that started inside it (the context pack's).
     """
+    rows, total = await quote_rows(session, item, reader, offset=offset, limit=limit, window=window)
+    return await quotes_of_rows(session, reader, rows, max_chars), total
+
+
+async def quote_rows(
+    session: AsyncSession,
+    item: tuple[str, int],
+    reader: User,
+    *,
+    offset: int = 0,
+    limit: int,
+    window: TimeWindow | None = None,
+) -> tuple[Sequence[Any], int]:
+    """A page of the meeting quotes :func:`quotes_for` shows, without their words, and how many there are."""
     visible = await visible_meetings_clause(session, reader)
     if window is not None:
         visible = and_(visible, window.clause(Meeting.starts_at))
@@ -296,13 +306,21 @@ async def quotes_for(
         return [], 0
     q = quotes.c
     page = select(quotes).order_by(q.meeting_starts_at.desc(), q.meeting_id, q.excerpt_position, q.link_id)
-    rows = (await session.execute(page.offset(offset).limit(limit))).all()
+    return (await session.execute(page.offset(offset).limit(limit))).all(), total
+
+
+async def quotes_of_rows(
+    session: AsyncSession, reader: User, rows: Sequence[Any], max_chars: int
+) -> list[MeetingQuoteOut]:
+    """The quotes of *rows* (:func:`quote_rows`) with their words, speakers and provenance, in their order."""
+    if not rows:
+        return []
     by_id = {link.id: link for link in await _links(session, [row.link_id for row in rows])}
     words = await conversations.excerpt_quotes(session, {row.excerpt_id for row in rows}, _KIND, max_chars)
     rows = _with_words(rows, by_id, words)
-    names = await conversations.names_of_speakers(session, reader, _speaker_ids(words[row.excerpt_id] for row in rows))
+    names = await conversations.names_of_speakers(session, reader, speaker_ids(words[row.excerpt_id] for row in rows))
     proven = await provenance_out(session, reader, list(by_id.values()))
-    return [_quote(row, by_id[row.link_id], words[row.excerpt_id], names, proven) for row in rows], total
+    return [_quote(row, by_id[row.link_id], words[row.excerpt_id], names, proven) for row in rows]
 
 
 def _with_words(
@@ -312,8 +330,31 @@ def _with_words(
     return [row for row in rows if row.link_id in links and (q := words.get(row.excerpt_id)) is not None and q.parts]
 
 
-def _speaker_ids(quotes: Iterable[conversations.ExcerptQuote]) -> set[int]:
+def speaker_ids(quotes: Iterable[conversations.ExcerptQuote]) -> set[int]:
+    """Everyone who said something in *quotes*."""
     return {p.speaker_id for quote in quotes for part in quote.parts for p in part.passages if p.speaker_id is not None}
+
+
+def parts_of(quote: conversations.ExcerptQuote, names: dict[int, str]) -> list[QuotePartOut]:
+    """The parts of *quote*, each passage with its speaker as *names* has them."""
+    return [
+        QuotePartOut(
+            first=part.number,
+            last=part.end_number,
+            passages=[
+                QuotePassageOut(
+                    number=p.number,
+                    speaker=names.get(p.speaker_id) if p.speaker_id is not None else None,
+                    start_ms=p.start_ms,
+                    text=p.text,
+                    said_at=p.said_at,
+                    imported=p.imported,
+                )
+                for p in part.passages
+            ],
+        )
+        for part in quote.parts
+    ]
 
 
 def quote_text(quote: conversations.ExcerptQuote) -> str:
@@ -328,22 +369,8 @@ def _quote(
     names: dict[int, str],
     proven: dict[int, LinkProvenanceOut],
 ) -> MeetingQuoteOut:
-    first = quote.parts[0].passages[0]
-
-    def speaker(speaker_id: int | None) -> str | None:
-        return names.get(speaker_id) if speaker_id is not None else None
-
-    parts = [
-        QuotePartOut(
-            first=part.number,
-            last=part.end_number,
-            passages=[
-                QuotePassageOut(number=p.number, speaker=speaker(p.speaker_id), start_ms=p.start_ms, text=p.text)
-                for p in part.passages
-            ],
-        )
-        for part in quote.parts
-    ]
+    parts = parts_of(quote, names)
+    first = parts[0].passages[0]
     return MeetingQuoteOut(
         link_id=link.id,
         link_type=cast("Any", link.link_type),
@@ -353,7 +380,7 @@ def _quote(
         meeting_starts_at=row.meeting_starts_at,
         passage_number=first.number,
         anchor=meeting_ref(row.project_key, row.meeting_number, first.number),
-        speaker=speaker(first.speaker_id),
+        speaker=first.speaker,
         start_ms=first.start_ms,
         parts=parts,
         text=quote_text(quote),

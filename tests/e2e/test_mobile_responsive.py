@@ -1040,10 +1040,10 @@ class TestResponsiveMeetings:
         )
         assert linked.status_code == 201, linked.text
         responsive_page.goto(f"/issue/{issue['key']}/")
-        block = responsive_page.get_by_test_id("meeting-quotes-block")
+        block = responsive_page.get_by_test_id("conversation-quotes-block")
         expect(block).to_be_visible()
         expect(block.get_by_test_id("quote-gap")).to_have_count(1)
-        assert _no_horizontal_overflow(responsive_page), "The Meetings block overflows"
+        assert _no_horizontal_overflow(responsive_page), "The Conversations block overflows"
         box = block.bounding_box()
         assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= viewport_size["width"] + 1
 

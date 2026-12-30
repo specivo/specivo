@@ -44,14 +44,12 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.sql_ids import id_in
 from specivo.models.meeting import MODULE_MEETINGS, VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
-from specivo.models.member import Member, MemberRole
-from specivo.models.project import EnabledModule, Project
-from specivo.models.role import Role
+from specivo.models.project import EnabledModule
 from specivo.models.user import User
-from specivo.models.user_group import UserGroupMember
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, scope_clause
-from specivo.services.permission_service import Permission, projects_granting, role_grants, user_memberships
+from specivo.services.permission_service import Permission
+from specivo.services.project_readers import audience, granting_project_ids
 
 
 async def meeting_project_ids(session: AsyncSession, user: User) -> set[int]:
@@ -60,12 +58,7 @@ async def meeting_project_ids(session: AsyncSession, user: User) -> set[int]:
     Not for administrators, whose reach is the module and the key limit alone
     (see :func:`visible_meetings_clause`).
     """
-    if user.is_anonymous:
-        return set()
-    member_ids = set(await user_memberships(session, user))
-    candidates = select(Project).where(or_(id_in(Project.id, member_ids), Project.is_public.is_(True)))
-    projects = list((await session.execute(candidates)).scalars())
-    return await projects_granting(session, user, projects, Permission.VIEW_MEETINGS, module=True)
+    return await granting_project_ids(session, user, Permission.VIEW_MEETINGS)
 
 
 def _participant_clause(user_id: int) -> ColumnElement[bool]:
@@ -177,7 +170,8 @@ async def own_rights_clause(session: AsyncSession, user: User, shape: ReadShape)
     Not a read check: only for telling, after a 404, whether an agent was
     stopped by the person it acts for.
     """
-    return await _reader_clause(session, user, shape)
+    with acting_principal.for_refusal_audit(user):
+        return await _reader_clause(session, user, shape)
 
 
 async def opens_alone(session: AsyncSession, user: User, project_id: int, number: int) -> bool:
@@ -186,7 +180,7 @@ async def opens_alone(session: AsyncSession, user: User, project_id: int, number
     Not a read check: only for telling, after a 404, whether an agent was
     stopped by the person it acts for (``meeting_access.audit_hidden_write``).
     """
-    clause = await _reader_clause(session, user)
+    clause = await own_rights_clause(session, user, MEETINGS)
     found = await session.scalar(
         select(Meeting.id).where(Meeting.project_id == project_id, Meeting.number == number, clause)
     )
@@ -225,38 +219,7 @@ async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
     for a person who may not open it, does not get the row at all, nor count
     it (``notification_store.reader_inbox_clause``).
     """
-    enabled = await session.scalar(
-        select(EnabledModule.id).where(
-            EnabledModule.project_id == meeting.project_id, EnabledModule.name == MODULE_MEETINGS
-        )
-    )
-    if enabled is None:
-        return set()
-    active = and_(User.status == "active", User.is_anonymous.is_(False))
-    # Administrators by the rule for stored accounts: an administrator agent whose person is not
-    # an active administrator is judged by its own roles.
-    holds_admin = acting_principal.account_holds_admin_clause()
-    admins = set((await session.execute(select(User.id).where(holds_admin, active))).scalars())
-    direct = (
-        select(Member.user_id.label("user_id"), Role.permissions)
-        .join(MemberRole, MemberRole.member_id == Member.id)
-        .join(Role, Role.id == MemberRole.role_id)
-        .where(Member.project_id == meeting.project_id, Member.user_id.is_not(None))
-    )
-    via_group = (
-        select(UserGroupMember.user_id.label("user_id"), Role.permissions)
-        .join(Member, Member.group_id == UserGroupMember.group_id)
-        .join(MemberRole, MemberRole.member_id == Member.id)
-        .join(Role, Role.id == MemberRole.role_id)
-        .where(Member.project_id == meeting.project_id)
-    )
-    granted: set[int] = set()
-    for stmt in (direct, via_group):
-        for user_id, permissions in await session.execute(stmt):
-            if role_grants(permissions or (), Permission.VIEW_MEETINGS):
-                granted.add(int(user_id))
-    if granted:
-        granted = set((await session.execute(select(User.id).where(id_in(User.id, sorted(granted)), active))).scalars())
+    admins, granted = await audience(session, meeting.project_id, MODULE_MEETINGS, Permission.VIEW_MEETINGS)
     if meeting.visibility == VISIBILITY_PARTICIPANTS:
         people = set(
             (

@@ -156,17 +156,17 @@ class TranscriptImportPages:
         self, session: AsyncSession, meeting: Meeting, actor: User, upload: conversations.TranscriptUpload
     ) -> ImportPreview:
         """The report of *upload* for *meeting*; stores nothing. The caller ran ``transcript_access.authorize``."""
+        conversation = await conversations.get(session, meeting.conversation_id)
         try:
-            report = await _transcripts.preview(session, upload)
+            report = await _transcripts.preview(session, upload, conversation=conversation)
         except AppError as exc:
             return _refusal(exc)
-        conversation = await conversations.get(session, meeting.conversation_id)
         labels = [(s.label, s.count) for s in report.speakers[:PREVIEW_SPEAKERS]]
         existing = await _transcripts.count(session, conversation)
         # Redactions outlive the passages they hid (they hang off the history), so no passage count here.
-        redacted = await conversations.has_redactions(session, conversation.id)
-        # A purged redaction is never undone, so it always counts among the redactions.
-        purged = redacted and await conversations.has_purged_redactions(session, conversation.id)
+        # A purged one is never undone, and an erased person's words are gone the same way.
+        purged = await conversations.has_purged_redactions(session, conversation.id)
+        redacted = purged or await conversations.has_redactions(session, conversation.id)
         return ImportPreview(
             report=report,
             speakers=await _speakers.propose(session, conversation, actor, labels),

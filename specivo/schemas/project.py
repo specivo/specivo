@@ -12,6 +12,7 @@ from specivo.core.constants import (
     CONCEPT_EXTRACTION_MAX_RUN_LIMIT,
     CONCEPT_MAX_CONFIDENCE_THRESHOLD,
     CONCEPT_MIN_CONFIDENCE_THRESHOLD,
+    CONVERSATION_RETENTION_MAX_DAYS,
     GRAPH_METADATA_KEY_MAX_LENGTH,
     GRAPH_METADATA_KEYS_MAX,
     MEETING_MEDIA_RETENTION_MAX_DAYS,
@@ -21,6 +22,7 @@ from specivo.core.constants import (
 )
 from specivo.schemas.knowledge_health import KnowledgeHealthConfig
 from specivo.schemas.speech_jobs import SpeechProjectSettings
+from specivo.schemas.working_hours import WorkingHours
 from specivo.services.branch_name import (
     DEFAULT_BRANCH_FORMAT,
     DEFAULT_BRANCH_TYPE,
@@ -160,6 +162,47 @@ class ProjectUpdate(BaseModel):
         default=None,
         description="Allow replies to issue notification mail. Explicit null restores the instance default.",
     )
+    # Requests: client messages of the project's chats that wait for staff (conversation_request_settings).
+    conversation_request_rule: Literal["every_client_message", "marked_only"] | None = Field(
+        default=None,
+        description=(
+            "Which messages of chats become requests: every_client_message (what a client writes waits for an "
+            "answer; the default) or marked_only (only those somebody marks)."
+        ),
+    )
+    request_requires_issue: bool | None = Field(
+        default=None, description="An answered request still needs an issue. Off when never set."
+    )
+    requests_on_calendar: bool | None = Field(
+        default=None, description="Show request deadlines to the people responsible. On when never set."
+    )
+    staff_reaction_answers: bool | None = Field(
+        default=None, description="A staff reaction to a client's message counts as an answer. Off when never set."
+    )
+    request_gap_hours: float | None = Field(
+        default=None,
+        ge=0.25,
+        le=240,
+        description="Working hours until a request without an answer is overdue. 4 when never set.",
+    )
+    request_issue_gap_hours: float | None = Field(
+        default=None,
+        ge=0.25,
+        le=240,
+        description="Working hours until a request without an issue is overdue, where one is needed. "
+        "24 when never set.",
+    )
+    conversation_suggestions_auto: bool | None = Field(
+        default=None,
+        description=(
+            "Ask the project's AI provider after new chat messages which of them look like a request or need no "
+            "reply; a person accepts each suggestion. Off when never set. Needs a provider and a person signed in; "
+            "the AI usage is logged in the name of whoever switched it on."
+        ),
+    )
+    working_hours: WorkingHours | None = Field(
+        default=None, description="When the project's staff work; replaces the whole object."
+    )
     # The knowledge health rule parameters; replaces the stored object (what it leaves out takes the defaults).
     knowledge_health: KnowledgeHealthConfig | None = Field(
         default=None,
@@ -242,9 +285,9 @@ class ProjectUpdate(BaseModel):
         description=(
             "People edges the link graph shows, from issues and wiki pages to the people who worked on them: "
             "author (authored), commenter (commented), wiki_editor (edited), time_logger (logged_time); "
-            "meeting_speaker is accepted and has no edge yet. Replaces the stored list; an empty list turns them "
-            "off, the default. Only a person signed in may add a value: through an API key it is 403 "
-            "api_key_not_allowed."
+            "meeting_speaker (spoke_in, from a meeting) and conversation_speaker (wrote_in, from a chat) likewise. "
+            "Replaces the stored list; an empty list turns them off, the default. Only a person signed in may add "
+            "a value: through an API key it is 403 api_key_not_allowed."
         ),
     )
     meeting_media_retention_days: int | None = Field(
@@ -254,6 +297,15 @@ class ProjectUpdate(BaseModel):
         description=(
             "Days after a meeting was held (its end, else its start) that its uploaded recording is deleted, "
             "once a day; the transcript stays. 0 keeps recordings, the default."
+        ),
+    )
+    conversation_retention_days: int | None = Field(
+        default=None,
+        ge=1,
+        le=CONVERSATION_RETENTION_MAX_DAYS,
+        description=(
+            "Days the project's chats keep their messages, when shorter than the instance keeps them (422 for more); "
+            "older ones are deleted for good once a day. Explicit null follows the instance. Meetings are not affected."
         ),
     )
     # Currency the project's money reports use. Only applied when present in
@@ -417,6 +469,8 @@ class ProjectOut(BaseModel):
     graph_people_edges: list[str] | None = None
     # Detail only: days after which meeting recordings are deleted (0 keeps them).
     meeting_media_retention_days: int | None = None
+    # Null follows the instance.
+    conversation_retention_days: int | None = None
     # The project's own reporting currency; ``None`` means it follows the
     # instance setting. Left ``None`` for anonymous visitors.
     reporting_currency_code: str | None = None
@@ -426,6 +480,15 @@ class ProjectOut(BaseModel):
     # Who pays for AI usage when no billing account decides (employer,
     # employee or none). ``None`` in list responses and for anonymous visitors.
     ai_usage_payer_default: str | None = None
+    # Detail only: the rules for requests in chats, in effect.
+    conversation_request_rule: str | None = None
+    request_requires_issue: bool | None = None
+    requests_on_calendar: bool | None = None
+    staff_reaction_answers: bool | None = None
+    request_gap_hours: float | None = None
+    request_issue_gap_hours: float | None = None
+    conversation_suggestions_auto: bool | None = None
+    working_hours: WorkingHours | None = None
     # Detail only. Null follows the instance default.
     reply_by_email: bool | None = None
 
@@ -578,7 +641,7 @@ class MemberOut(BaseModel):
 # Module schemas
 # ---------------------------------------------------------------------------
 
-KNOWN_MODULES = frozenset({"issue_tracking", "wiki", "time_tracking", "meetings"})
+KNOWN_MODULES = frozenset({"issue_tracking", "wiki", "time_tracking", "meetings", "conversations"})
 
 
 class ModuleToggle(BaseModel):

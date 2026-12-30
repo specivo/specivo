@@ -34,7 +34,7 @@ applied to an event's :class:`~specivo.realtime.events.Audience`:
   person's own issues (``person_id`` / ``person_visibility``), as
   ``issue_read_rule.sees_issue`` binds every read. An issue assigned to the
   agent is not the person's own;
-* a private note additionally needs ``private_notes`` or authorship of the note.
+* private notes follow the shared note grant.
 
 The rule is evaluated for the state after the change and, when there is one,
 for the state before; the event is delivered if either passes, so a user who
@@ -47,21 +47,25 @@ its own session on the global engine.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol
 
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
+from specivo.core.statement_timeout import current_timeout_ms, is_statement_timeout, set_local_sql
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.realtime.envelope import REASON_FORBIDDEN, REASON_NOT_FOUND
 from specivo.realtime.events import TOPIC_ISSUE, TOPIC_PROJECT, Audience, issue_topic, project_topic, split_topic
+from specivo.services import private_note_access
 from specivo.services.issue_ownership import authorship_counts
 
 Visibility = Literal["all_with_private", "all", "own"]
@@ -70,6 +74,8 @@ TopicKind = Literal["project", "issue"]
 _PROJECT_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,127}$")
 _ISSUE_KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,127})-([1-9][0-9]{0,9})$")
 _MAX_INT4 = 2**31 - 1
+# Let PostgreSQL cancel a blocked statement before the hub's five-second deadline.
+_GRANT_STATEMENT_TIMEOUT_MS = 4000
 
 
 class TopicError(ValueError):
@@ -111,8 +117,8 @@ class Grant:
     ``topic`` is the internal topic the subscription routes on
     (``project:12`` or ``issue:345``); the other fields are the grant of the
     design: ``project_id`` (of the topic, or of the issue), ``is_admin``,
-    ``visibility`` (``all_with_private``, ``all`` or ``own``), ``private_notes``
-    (``JournalService.can_view_private_notes``) and ``resolved_at``.
+    ``visibility`` (``all_with_private``, ``all`` or ``own``), ``note_grant``
+    (``private_note_access.project_grant``) and ``resolved_at``.
     ``is_agent`` / ``works_for_id`` describe the user for the authorship part
     of the own-issue rule, as of the resolution. They have no defaults, so a
     grant never treats an agent's authorship as a person's by omission.
@@ -128,7 +134,7 @@ class Grant:
     project_id: int
     is_admin: bool
     visibility: Visibility
-    private_notes: bool
+    note_grant: private_note_access.NoteGrant
     resolved_at: datetime
     is_agent: bool
     works_for_id: int | None
@@ -187,7 +193,7 @@ def audience_allows(grant: Grant, user_id: int, audience: Audience | None) -> bo
         return False
     if grant.is_admin:
         return True
-    if audience.private_note and not (grant.private_notes or audience.note_author_id == user_id):
+    if not grant.note_grant.allows(audience.private_note, audience.note_author_id == user_id):
         return False
     if _visible(grant, user_id, audience.is_private, audience.user_ids, audience.authored_by):
         return True
@@ -220,9 +226,8 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
     administrator agent working for a person who is not an active administrator gets its own roles' grant.
     """
     from specivo.services import acting_principal, issue_read_rule
-    from specivo.services.journal_service import JournalService
 
-    if not await issue_read_rule.module_on(session, project.id):
+    if project.deleting_at is not None or not await issue_read_rule.module_on(session, project.id):
         return None
     is_admin = await acting_principal.account_holds_admin(session, user)
     person_id: int | None = None
@@ -234,14 +239,14 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
         if bound is None:
             return None
         visibility, person_id, person_visibility = bound
-    private_notes = await JournalService().can_view_private_notes(session, user, project.id)
+    note_grant = await private_note_access.project_grant(session, user, project.id)
 
     return Grant(
         topic=topic,
         project_id=project.id,
         is_admin=is_admin,
         visibility=visibility,
-        private_notes=private_notes,
+        note_grant=note_grant,
         resolved_at=utcnow(),
         is_agent=user.is_service_account,
         works_for_id=user.works_for_id,
@@ -391,12 +396,26 @@ class DatabaseAuthoriser:
         self._open_session = open_session or _factory_session
 
     async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:
-        async with self._open_session() as session:
+        async with self._bounded_session() as session:
             return await authorise(session, user_id, ref)
 
     async def reauthorise(self, user_id: int, grant: Grant) -> Grant | Refusal:
-        async with self._open_session() as session:
+        async with self._bounded_session() as session:
             return await reauthorise(session, user_id, grant)
+
+    @asynccontextmanager
+    async def _bounded_session(self) -> AsyncIterator[AsyncSession]:
+        request_limit = current_timeout_ms() or _GRANT_STATEMENT_TIMEOUT_MS
+        limit = min(_GRANT_STATEMENT_TIMEOUT_MS, request_limit)
+        try:
+            async with self._open_session() as session:
+                await session.execute(text(set_local_sql(limit)))
+                yield session
+        except DBAPIError as exc:
+            if is_statement_timeout(exc):
+                # The session has already been closed. Let the hub handle this as a timed-out read.
+                raise TimeoutError("Realtime grant statement timed out") from exc
+            raise
 
 
 def _factory_session() -> AbstractAsyncContextManager[AsyncSession]:

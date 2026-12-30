@@ -67,6 +67,10 @@ class QuotePassage:
     speaker_id: int | None
     start_ms: int | None
     text: str
+    # A chat message: when it was sent.
+    said_at: datetime | None = None
+    # Known only from an export file somebody imported (``file_messages``).
+    imported: bool = False
 
 
 @dataclass(slots=True)
@@ -238,6 +242,22 @@ async def ids_covering(session: AsyncSession, conversation_id: int, kind: str, n
             ExcerptPart.conversation_id == conversation_id,
             start.position <= here,
             func.coalesce(end.position, start.position) >= here,
+        )
+        .distinct()
+    )
+    return set(rows)
+
+
+async def ids_of_passages(session: AsyncSession, conversation_id: int, numbers: Iterable[int]) -> set[int]:
+    """The excerpts of the conversation with a part that starts or ends on one of the passages *numbers*."""
+    wanted = sorted(set(numbers))
+    if not wanted:
+        return set()
+    rows = await session.scalars(
+        select(ExcerptPart.excerpt_id)
+        .where(
+            ExcerptPart.conversation_id == conversation_id,
+            or_(ExcerptPart.passage_number.in_(wanted), ExcerptPart.end_passage_number.in_(wanted)),
         )
         .distinct()
     )

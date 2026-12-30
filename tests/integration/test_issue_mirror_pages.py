@@ -127,6 +127,33 @@ async def test_every_link_of_the_row_opens_a_new_tab_without_an_opener(
         assert 'rel="noopener noreferrer"' in anchor
 
 
+async def test_the_row_names_the_fields_that_differ_as_the_page_does(
+    admin_client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(monkeypatch, _link(differs=("description", "version")))
+    row = " ".join(_section(await _issue_page(admin_client, world)).split())
+    assert "Different on GitHub:</strong> Description, Version </p>" in row
+    for link in (_link(), _link("deleted_on_forge", differs=("description",))):
+        _serve(monkeypatch, link)
+        assert "issue-mirror-differs" not in _section(await _issue_page(admin_client, world))
+
+
+@pytest.mark.parametrize(
+    ("state", "note", "links"),
+    [
+        ("transferred", "Transferred on GitHub to a repository not connected here.", 2),
+        ("deleted_on_forge", "Deleted on GitHub. This issue stays.", 1),
+    ],
+)
+async def test_a_transferred_or_deleted_github_issue_says_so(
+    admin_client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch, state: str, note: str, links: int
+) -> None:
+    _serve(monkeypatch, _link(state=state))
+    row = _section(await _issue_page(admin_client, world))
+    assert note in row
+    assert len(re.findall(r"<a ", row)) == links
+
+
 async def test_a_link_whose_issue_was_deleted_shows_the_number_without_links(
     admin_client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

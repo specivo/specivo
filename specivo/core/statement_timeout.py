@@ -71,6 +71,8 @@ ROUTE_CLASSES: tuple[tuple[frozenset[str] | None, re.Pattern[str], RequestClass]
     (None, re.compile(r"^/(api/v1/)?(projects/[^/]+/)?ai-usage/report/"), RequestClass.REPORT),
     (None, re.compile(r"^/admin/ai-spend/"), RequestClass.REPORT),
     (None, re.compile(r"^/partials/dashboard/spend/"), RequestClass.REPORT),
+    # Reports about conversations with clients.
+    (None, re.compile(r"^/(api/v1/)?projects/[^/]+/reports/"), RequestClass.REPORT),
     # Exports (reimbursement claims) and the audit log, which reads a large partitioned table.
     (None, re.compile(r"^/(api/v1/)?(my|admin)/ai-reimbursement-claims/[^/]+/export/$"), RequestClass.REPORT),
     (None, re.compile(r"^/(api/v1/)?admin/audit-logs?/"), RequestClass.REPORT),
@@ -180,11 +182,16 @@ def apply_to_transaction(session: Any, transaction: Any, connection: Any) -> Non
 
 def is_statement_timeout(exc: BaseException) -> bool:
     """Whether *exc* (a SQLAlchemy ``DBAPIError`` or the driver's error) is a cancelled statement."""
+    return has_sqlstate(exc, QUERY_CANCELED)
+
+
+def has_sqlstate(exc: BaseException, *codes: str) -> bool:
+    """Whether *exc*, or an error it came from, carries one of the SQLSTATE *codes*."""
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if getattr(current, "sqlstate", None) == QUERY_CANCELED or getattr(current, "pgcode", None) == QUERY_CANCELED:
+        if getattr(current, "sqlstate", None) in codes or getattr(current, "pgcode", None) in codes:
             return True
         current = getattr(current, "orig", None) or getattr(current, "__cause__", None)
     return False

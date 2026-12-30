@@ -69,6 +69,13 @@ from specivo.schemas.repository import (
 )
 from specivo.services import repository_git_membership as git_membership
 from specivo.services.issue_mirror import settings as mirror_settings
+from specivo.services.issue_mirror.rename import confirms_rename, reported_url
+from specivo.services.issue_mirror.text import mirror_host
+from specivo.services.repository_settings_version import (
+    check_settings_version,
+    confirm_reported_name,
+    settings_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,16 +121,20 @@ def integration_out(
         project_id=integration.project_id,
         provider=integration.provider,
         repo_full_name=integration.repo_full_name,
+        reported_repo_name=integration.reported_repo_name,
+        reported_repo_url=reported_url(integration),
         repo_url=integration.repo_url,
         default_branch=integration.default_branch,
         scope=integration.scope,
         settings=settings,
+        settings_version=settings_version(integration, settings),
         is_active=integration.is_active,
         last_delivery_at=integration.last_delivery_at,
         hook_url=hook_url(integration),
         automation_role_id=git_role_id if settings.merge_automation_enabled or mirror_on else None,
         issue_mirror_status=status,
         repository_private=integration.external_repo_private,
+        has_replay_key=integration.replay_key_encrypted is not None,
         created_at=integration.created_at,
         updated_at=integration.updated_at,
     )
@@ -182,6 +193,7 @@ git_role_id = git_membership.git_role_id
 #: What an update did to the address (:func:`_apply_address`).
 _ADDRESS_SAME = None
 _ADDRESS_URL = "url"
+_ADDRESS_HOST = "host"
 _ADDRESS_REPOSITORY = "repository"
 
 
@@ -190,8 +202,9 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
 
     Provider, repository and URL are checked together whenever one is sent.
     :data:`_ADDRESS_URL` when only the URL changed (same provider, same
-    repository name, case ignored), :data:`_ADDRESS_REPOSITORY` when the
-    provider or the repository did, None when nothing did.
+    repository name, case ignored), :data:`_ADDRESS_HOST` when its host did,
+    :data:`_ADDRESS_REPOSITORY` when the provider or the repository did, None when nothing did or when the name
+    the forge reported after a rename was confirmed.
     """
     if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
         data["repo_url"] = check_repository_address(
@@ -205,20 +218,30 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
             setattr(integration, field, data[field])
     if (integration.provider, integration.repo_full_name, integration.repo_url) == (old_provider, old_name, old_url):
         return _ADDRESS_SAME
+    if confirms_rename(integration, old_provider, old_url):
+        integration.reported_repo_name = None
+        return _ADDRESS_SAME
     # Another address: what deliveries told about the old one no longer holds.
-    integration.external_repo_id = None
+    integration.external_repo_id = integration.external_repo_named_at = None
     integration.external_repo_private = None
     same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
-    return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
+    if not same_repository:
+        integration.reported_repo_name = None
+        return _ADDRESS_REPOSITORY
+    same_host = mirror_host(old_provider, old_url) == mirror_host(integration.provider, integration.repo_url)
+    return _ADDRESS_URL if same_host else _ADDRESS_HOST
 
 
 async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, change: str) -> None:
     """Ignore the deliveries still waiting and drop their payloads: all of them for another repository.
 
-    A new URL of the same repository ends only the ``issues`` deliveries,
+    A new URL of the same repository ends only the issue mirror's deliveries,
     whose links are built from the address; pushes and the rest still hold.
+    On the same host the forge's ids stay what they are: deletions wait on, and
+    what earlier ones named is kept.
     """
-    from specivo.models.repository import ISSUES_EVENT
+    from specivo.models.repository import MIRROR_EVENTS
+    from specivo.services.issue_mirror.deletions import forget_given_up, is_no_deletion
     from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
     from specivo.services.repository_delivery_retry import drop_waiting
 
@@ -227,8 +250,11 @@ async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, c
         integration_id,
         "The repository address changed before this delivery was processed.",
         REASON_OTHER_REPOSITORY,
-        event=ISSUES_EVENT if change == _ADDRESS_URL else None,
+        events=None if change == _ADDRESS_REPOSITORY else MIRROR_EVENTS,
+        only=is_no_deletion() if change == _ADDRESS_URL else None,
     )
+    if change != _ADDRESS_URL:
+        await forget_given_up(session, integration_id)
     if dropped:
         logger.info(
             "Repository integration %s: %s waiting deliveries dropped on an address change", integration_id, dropped
@@ -360,8 +386,15 @@ class RepositoryIntegrationService:
         ``repository_provider_changed`` audit row. Commits and pull requests
         already linked stay; deliveries and pull requests keep the provider
         they came from.
+
+        With ``settings_version`` nothing is saved when the settings are not
+        the ones the caller read (``repository_settings_version``).
         """
         integration = await self.get(session, integration_id, project_id)
+        if data.get("settings_version") is not None:
+            await check_settings_version(session, integration, data["settings_version"])
+        if data.get("confirm_reported_name") is not None:
+            data.update(await confirm_reported_name(session, integration, data["confirm_reported_name"]))
         integration.created_by_id = actor.id
         old_provider, old_repository = integration.provider, integration.repo_full_name
         address_change = _apply_address(integration, data)
@@ -369,6 +402,7 @@ class RepositoryIntegrationService:
         if integration.provider != old_provider:
             raw_secret = generate_secret()
             integration.secret_encrypted = secret_box.encrypt(raw_secret, REPO_INTEGRATION_SECRET_PURPOSE)
+            integration.replay_key_encrypted = None
         old_block = mirror_settings.mirror_settings(integration)
         new_block = old_block
         if data.get("settings") is not None:
@@ -384,6 +418,8 @@ class RepositoryIntegrationService:
         await self._flush_unique(session)
         if address_change is not None:
             await _drop_waiting_deliveries(session, integration.id, address_change)
+        if address_change == _ADDRESS_REPOSITORY:
+            await mirror_settings.restart(session, integration)
         if data.get("settings") is not None or data.get("automation_role_id") is not None:
             git = await self._sync_git_membership(
                 session, project_id, data.get("automation_role_id"), actor=actor, request=request
@@ -421,14 +457,16 @@ class RepositoryIntegrationService:
         if new is not None and new != old:
             from specivo.services.issue_mirror.settings_checks import check_named_people
 
-            await check_named_people(session, new, actor)
+            await check_named_people(session, new, actor, before=old)
         if new is not None and new.enabled:
             from specivo.models.project import Project
 
             project = await session.get(Project, integration.project_id)
             if project is None:  # pragma: no cover - the route found the project
                 raise NotFoundError("Project not found")
-            await mirror_settings.check_on_save(session, integration, project, new, actor=actor, git=git)
+            await mirror_settings.check_on_save(session, integration, project, new, before=old, actor=actor, git=git)
+        mirror_settings.mark_turned_on(integration, old, new)
+        await session.flush()
         await mirror_settings.audit_change(session, integration, old, new, actor=actor, request=request)
 
     async def _audit_provider_change(
@@ -471,7 +509,7 @@ class RepositoryIntegrationService:
         raw_secret = generate_secret()
         integration.secret_encrypted = secret_box.encrypt(raw_secret, REPO_INTEGRATION_SECRET_PURPOSE)
         # Whoever held the old secret could have sent a ping naming another repository id.
-        integration.external_repo_id = None
+        integration.external_repo_id = integration.external_repo_named_at = None
         await session.flush()
         await session.refresh(integration)
         logger.info("Repository integration %d secret rotated", integration.id)

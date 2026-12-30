@@ -66,6 +66,10 @@ DELIVERY_STATUSES = (DELIVERY_ACCEPTED, DELIVERY_DUPLICATE, DELIVERY_IGNORED, DE
 
 #: The forge event of an issue opened or changed (GitHub's name); its deliveries hold someone else's text.
 ISSUES_EVENT = "issues"
+#: A comment on an issue (GitHub's name).
+ISSUE_COMMENT_EVENT = "issue_comment"
+#: The deliveries that hold someone else's text: the payload goes as soon as the delivery is done.
+MIRROR_EVENTS = (ISSUES_EVENT, ISSUE_COMMENT_EVENT)
 
 #: ``manual``: moved to the issue by a person (``specivo.services.repository_activity``).
 LINK_SOURCES = ("message", "branch", "manual")
@@ -123,8 +127,15 @@ class RepositoryIntegration(Base, TimestampMixin):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     repo_full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # What the forge calls the repository since a rename nobody confirmed; None
+    # while that is ``repo_full_name``, which only a manager sets. For display
+    # and the address of its issues: it gives no rights.
+    reported_repo_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     repo_url: Mapped[str] = mapped_column(String(2048), nullable=False)
     secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    # A ``secret_box`` token (purpose ``repo-integration-replay-key``) of the key that
+    # signs replayed new issues and nothing else (``issue_mirror.replay``); None without one.
+    replay_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     default_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="main", server_default="main")
     scope: Mapped[str] = mapped_column(String(30), nullable=False, default=SCOPE_PROJECT, server_default=SCOPE_PROJECT)
     settings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
@@ -137,6 +148,17 @@ class RepositoryIntegration(Base, TimestampMixin):
     external_repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # ``repository.private`` of the latest verified delivery; None before the first one.
     external_repo_private: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The forge's update time of the repository in the latest delivery that named
+    # it by its current name: only a later delivery may report another one.
+    external_repo_named_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When issue mirroring was last turned on, or the repository changed while it
+    # was on: a change to an issue opened before that does not create it.
+    issue_mirror_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def current_repo_name(self) -> str:
+        """The name the repository has on the forge, as far as known; not a proof of anything."""
+        return self.reported_repo_name or self.repo_full_name
 
     def __repr__(self) -> str:
         return f"<RepositoryIntegration id={self.id} provider={self.provider} repo={self.repo_full_name!r}>"
@@ -146,7 +168,8 @@ class RepositoryDelivery(Base):
     """One webhook delivery received for an integration.
 
     ``payload`` is kept for processing and the delivery log, without the
-    per-commit file lists (and cleared once an ``issues`` delivery is done).
+    per-commit file lists (and cleared once a delivery of the issue mirror is
+    done; a deletion given up keeps the ids it names).
     ``provider`` is the forge that sent it: an integration's provider can
     change, and old rows keep theirs. Rows older than the retention period are
     pruned by the scheduled cleanup, except accepted ones still waiting.
@@ -166,6 +189,13 @@ class RepositoryDelivery(Base):
             postgresql_where=text("status = 'accepted'"),
         ),
         Index("ix_repository_deliveries_received_at", "received_at"),
+        # Deletions that wait or were given up, by the forge issue they name (issue_mirror.deletions).
+        Index(
+            "ix_repository_deliveries_deletions",
+            "integration_id",
+            text("((payload -> 'issue') ->> 'id')"),
+            postgresql_where=text("payload ->> 'action' = 'deleted'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

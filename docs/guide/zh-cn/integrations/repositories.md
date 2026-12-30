@@ -88,7 +88,7 @@ https://specivo.example.com/hooks/github/0c6caee8-adb8-4f18-a52c-53c866786690/
 
 | 代码托管平台 | 事件 |
 |---|---|
-| GitHub | Pushes（分支和标签）、Pull requests、Pull request reviews、Check runs、Check suites、Workflow runs、Workflow jobs、Deployments、Deployment statuses、Branch or tag creation、Releases；[镜像 Issue](github-issue-mirror.md) 时还需要 Issues |
+| GitHub | Pushes（分支和标签）、Pull requests、Pull request reviews、Check runs、Check suites、Workflow runs、Workflow jobs、Deployments、Deployment statuses、Branch or tag creation、Releases；[镜像 Issue](github-issue-mirror.md) 时还需要 Issues 和 Issue comments |
 | GitLab | Push events、Tag push events、Merge request events（包括审批）、Pipeline events、Job events、Deployment events、Releases events |
 | Gitea、Forgejo | Push、Create、Release、Pull request、Pull request reviewed（approved、rejected、comment），以及服务器支持时的 Workflow run 和 Workflow job（Actions） |
 
@@ -386,7 +386,7 @@ POST   /api/v1/issues/ACME-12/development/pull-requests/{id}/move/  {"target_iss
 
 | 状态 | 含义 |
 |---|---|
-| **已接受** | 已收到并进入队列，尚未处理。五分钟后仍处于此状态的投递会自动重新入队（每五分钟检查一次），例如任务队列曾经中断之后。 |
+| **已接受** | 已收到并进入队列，尚未处理。五分钟后仍处于此状态的投递会自动重新入队（每分钟检查一次），例如任务队列曾经中断之后。 |
 | **已处理** | 处理完成。详情中说明关联了什么，以及每条命令做了什么。 |
 | **已忽略** | 已收到，但无需处理；详情中说明原因。 |
 | **失败** | 无法处理。处理过程中失败的投递，在代码托管平台重新投递时会被再次接受；请求体不是 JSON 对象的投递则一直保持失败状态。 |

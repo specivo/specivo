@@ -29,6 +29,7 @@ async def _who_knows(
 ) -> str:
     """JSON: the people ranked for *ref* or *query* in the project, names on one line."""
     from specivo.mcp.tools.search import admit_search
+    from specivo.services.audit_search_text import typed_query
     from specivo.services.who_knows import who_knows
 
     if query:
@@ -37,12 +38,6 @@ async def _who_knows(
     answer = await who_knows(
         session, user, project, ref=ref, query=query, limit=limit, include_assignee=include_assignee
     )
-    await _log_tool(
-        session,
-        user,
-        _audit_event(ref, query),
-        "who_knows",
-        {"project_key": project.key, "ref": ref, "query": query},
-        project_id=project.id,
-    )
+    details = {"project_key": project.key, "ref": ref, **typed_query(query, user.id)}
+    await _log_tool(session, user, _audit_event(ref, query), "who_knows", details, project_id=project.id)
     return json.dumps(one_line_strings(answer.as_dict()), ensure_ascii=False, indent=1)

@@ -1,0 +1,14 @@
+{# Whether the new issue copies words of the chat. The dialog of a message reads this anew when it opens: who may
+   open the chat, or the project, may have changed since the page was loaded. Wherever words can be copied, the
+   text that describes the box says who will read them. #}
+<div class="form-group" data-sp-issue-copying>
+  <label class="sp-select-check"><input type="checkbox" name="copy_quote" value="1"{% if copy_default %} checked{% endif %}{% if copy_forbidden %} disabled{% endif %} aria-describedby="{{ field_id }}-copy" data-testid="{{ testid }}-copy-quote"> {% if messages is defined and messages | length > 1 %}{% trans count=messages | length %}Copy the message into the issue{% pluralize %}Copy the {{ count }} messages above into the issue{% endtrans %}{% else %}{% trans %}Copy the message into the issue{% endtrans %}{% endif %}</label>
+  <p class="form-hint{% if not copy_default %} sp-select-warning{% endif %}" id="{{ field_id }}-copy" data-testid="{{ testid }}-copy-hint">
+    {%- if copy_forbidden %}{% trans %}Text in this chat was hidden, so its words are not copied into issues. The issue links to the message.{% endtrans %}
+    {%- else %}
+      {%- if copy_default %}{% elif project.is_public %}{% trans %}This project is public.{% endtrans %} {% else %}{% trans %}This chat is open to its members only.{% endtrans %} {% endif %}
+      {%- trans %}Everyone who can see the new issue will read the copied words.{% endtrans %}
+      {%- if copy_default %} {% trans %}The issue links to the message either way; only people who may open the chat see it there.{% endtrans %}{% endif %}
+    {%- endif -%}
+  </p>
+</div>

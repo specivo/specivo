@@ -458,6 +458,8 @@ ROUTES_EXEMPT: dict[str, str] = {
     "/api/v1/projects/{project_key}/meetings/{number}/passage-links/": "meetings: the meetings leak suite",
     "/api/v1/issues/{issue_ref}/meeting-quotes/": "meetings: the meetings leak suite",
     "/api/v1/projects/{project_key}/wiki/{slug}/meeting-quotes/": "meetings: the meetings leak suite",
+    "/api/v1/issues/{issue_ref}/conversation-quotes/": "meetings and chats: the leak suite, test_conversation_quotes",
+    "/api/v1/projects/{project_key}/wiki/{slug}/conversation-quotes/": "meetings and chats: the leak suite",
 }
 
 #: The MCP tools that read the graph, by the read that covers them.

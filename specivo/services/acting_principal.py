@@ -100,6 +100,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import aliased
 
+from specivo.core.database import identity_session
 from specivo.core.exceptions import AppError
 
 if TYPE_CHECKING:
@@ -177,6 +178,11 @@ def sign_in[U: User](user: U, *, by_token: bool = False) -> U:
     _signed_in.set(user.id)
     _by_token.set(by_token)
     return user
+
+
+def signed_in_user_id() -> int | None:
+    """The authenticated user of the current HTTP request, when using a session or JWT."""
+    return _signed_in.get()
 
 
 def is_signed_in(user_id: int) -> bool:
@@ -263,7 +269,7 @@ async def read_binding(session: AsyncSession, user: User) -> ReadBinding | None:
         return None
     from specivo.models.user import User as UserModel
 
-    person = await session.get(UserModel, principal.on_behalf_of_id)
+    person = await identity_session(session).get(UserModel, principal.on_behalf_of_id)
     if person is None or person.status != "active" or person.is_system_principal:
         return ReadBinding(None)
     return ReadBinding(person)
@@ -325,7 +331,7 @@ async def require_active_person(session: AsyncSession, actor: User, principal: A
         return
     from specivo.models.user import User as UserModel
 
-    person = await session.get(UserModel, principal.on_behalf_of_id, populate_existing=True)
+    person = await identity_session(session).get(UserModel, principal.on_behalf_of_id, populate_existing=True)
     if person is not None and person.status == "active" and not person.is_system_principal:
         _note_person(principal, person)
         return
@@ -484,6 +490,14 @@ def bound(principal: ActingPrincipal | None) -> Iterator[ActingPrincipal | None]
         yield principal
     finally:
         _current.reset(token)
+
+
+def for_refusal_audit(actor: User) -> AbstractContextManager[ActingPrincipal | None]:
+    """Evaluate the actor's own rights for a refusal audit, retaining the API key's scope."""
+    principal = principal_for(actor.id)
+    if principal is not None and principal.acts_for_someone_else:
+        principal = replace(principal, on_behalf_of_id=None, autonomous=True)
+    return bound(principal)
 
 
 def for_user(user_id: int) -> AbstractContextManager[ActingPrincipal | None]:
@@ -649,7 +663,7 @@ async def _refusal_code(
     from specivo.models.user import User as UserModel
     from specivo.services.permission_service import check_permission
 
-    person = await session.get(UserModel, principal.on_behalf_of_id, populate_existing=fresh)
+    person = await identity_session(session).get(UserModel, principal.on_behalf_of_id, populate_existing=fresh)
     if person is None or person.status != "active" or person.is_system_principal:
         return CODE_INACTIVE
     _note_person(principal, person)

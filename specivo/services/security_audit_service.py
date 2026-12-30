@@ -66,6 +66,7 @@ class AuditEvent(StrEnum):
     ATTACHMENT_DELETED = "attachment_deleted"
     ATTACHMENT_UPDATED = "attachment_description_updated"
     PROJECT_KEY_RENAMED = "project_key_renamed"
+    PROJECT_DELETE_STARTED = "project_delete_started"
     PROJECT_DELETED = "project_deleted"
     # A connected repository moved to another forge: new hook URL, new secret.
     REPOSITORY_PROVIDER_CHANGED = "repository_provider_changed"
@@ -74,6 +75,9 @@ class AuditEvent(StrEnum):
     ISSUE_MIRROR_ENABLED = "issue_mirror_enabled"
     ISSUE_MIRROR_DISABLED = "issue_mirror_disabled"
     ISSUE_MIRROR_SETTINGS_CHANGED = "issue_mirror_settings_changed"
+    # The key for replaying open issues was made (``replaced``: another one stopped working) or removed; never the key.
+    ISSUE_REPLAY_KEY_CREATED = "issue_replay_key_created"
+    ISSUE_REPLAY_KEY_REMOVED = "issue_replay_key_removed"
     # A commit or pull request detached from an issue, or moved to another one, by a person.
     DEVELOPMENT_LINK_DETACHED = "development_link_detached"
     DEVELOPMENT_LINK_MOVED = "development_link_moved"
@@ -171,6 +175,90 @@ class AuditEvent(StrEnum):
     # ``restored_revisions`` and ``kept_revisions``, ``span_placed`` and ``unplaced`` (where unplaced words
     # went); never the text, an offset or a length.
     MEETING_TRANSCRIPT_REDACTION_UNDONE = "meeting_transcript_redaction_undone"
+    # A chat was created, changed or deleted: ``kind``, ``number``, ``access``, ``status``, the names of
+    # the ``changed`` fields and, through a key, the key, its agent session and ``on_behalf_of`` or
+    # ``autonomous``; never its title.
+    CONVERSATION_CONNECTED = "conversation_connected"
+    CONVERSATION_UPDATED = "conversation_updated"
+    CONVERSATION_DELETED = "conversation_deleted"
+    # A legal hold was set on a chat or a meeting's conversation, or cleared: ``kind`` and ``number``.
+    CONVERSATION_LEGAL_HOLD_SET = "conversation_legal_hold_set"
+    CONVERSATION_LEGAL_HOLD_CLEARED = "conversation_legal_hold_cleared"
+    # The members of a chat changed: the user ids ``added``, ``removed`` and ``role_changed``, and the
+    # ``origin`` of the added ones; never a name.
+    CONVERSATION_MEMBERS_CHANGED = "conversation_members_changed"
+    # A speaker of a chat was mapped by hand: ``number``, ``speaker_id``, ``target`` (``user``, ``external``
+    # or ``none``), ``target_id`` and ``mapped_by``; never a name or the account's id at the source.
+    CONVERSATION_SPEAKER_MAPPED = "conversation_speaker_mapped"
+    # A client was made, changed (also brought back or linked to projects) or archived: project ids and the
+    # names of the ``changed`` fields, and ``home_project_id`` when it is new; never its name or notes.
+    CLIENT_CREATED = "client_created"
+    CLIENT_UPDATED = "client_updated"
+    CLIENT_ARCHIVED = "client_archived"
+    # An account of a source was verified to be a user's, or stopped being so: the source, ``identity_id``,
+    # ``user_id`` and ``by`` (``code``, ``user`` or ``administrator``); never a name, a code or the
+    # account's id at the source.
+    CHAT_ACCOUNT_LINKED = "chat_account_linked"
+    CHAT_ACCOUNT_UNLINKED = "chat_account_unlinked"
+    # A bot service asked whose a link code is, before linking: ``user_id``; never a name, the code or the
+    # account's id at the source.
+    CHAT_LINK_CODE_CHECKED = "chat_link_code_checked"
+    # Whether an account of a chat source is recorded changed: ``identity_id``, ``do_not_record`` and ``by``
+    # (``user``: the person told the bot, or ``administrator``); never the account's id at the source.
+    CHAT_ACCOUNT_DO_NOT_RECORD_CHANGED = "chat_account_do_not_record_changed"
+    # An administrator confirmed the erasure of a person's data, and it ended (``status``: ``done`` or
+    # ``failed``, with ``error``): how many accounts, the ids of external participants, ``block`` and counts;
+    # never a name, an account's id or text.
+    CONVERSATION_ERASURE_REQUESTED = "conversation_erasure_requested"
+    # An administrator asked what an erasure would change, which names the person to them: as the other two.
+    CONVERSATION_ERASURE_PREVIEWED = "conversation_erasure_previewed"
+    CONVERSATION_ERASURE_COMPLETED = "conversation_erasure_completed"
+    # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
+    CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
+    # Chat messages were deleted, by a person here (``origin`` ``person``) or in the chat (``source``, with
+    # ``source_id``): ``numbers``, and ``mode``: ``purge`` (the text is gone) or ``hide``; never the text.
+    CONVERSATION_PASSAGE_DELETED = "conversation_passage_deleted"
+    # A request of a client in a chat was dismissed, opened again, or got an issue made from it: ``request_id``,
+    # and ``issue_id``; never the reason or a message.
+    CONVERSATION_REQUEST_DISMISSED = "conversation_request_dismissed"
+    CONVERSATION_REQUEST_REOPENED = "conversation_request_reopened"
+    CONVERSATION_REQUEST_ISSUE_CREATED = "conversation_request_issue_created"
+    # Somebody had the latest messages of a chat sent to the project's AI provider for suggestions.
+    CONVERSATION_REQUEST_SUGGESTIONS_ASKED = "conversation_request_suggestions_asked"
+    # A suggestion of an agent or the project's model about requests was accepted or rejected: ``suggestion_id``,
+    # ``suggestion`` (its kind), ``decision`` and ``request_id``; never a message.
+    CONVERSATION_REQUEST_SUGGESTION_DECIDED = "conversation_request_suggestion_decided"
+    # People were told that requests of a chat wait too long, by a task (``autonomous``): ``requests``, the new
+    # level of each by its id, and how many people were ``notified``; not who.
+    CONVERSATION_REQUEST_REMINDED = "conversation_request_reminded"
+    # A source edited messages with hidden text, and the edits were not taken: ``source_id`` and
+    # ``numbers``. At most one row a minute for the same messages.
+    CONVERSATION_EDIT_SUPPRESSED = "conversation_edit_suppressed"
+    # An administrator set up a source of chats, changed or paused it: ``kind``, ``status``,
+    # ``service_account_id`` and the names of the ``changed`` fields; never its name.
+    CONVERSATION_SOURCE_CREATED = "conversation_source_created"
+    CONVERSATION_SOURCE_UPDATED = "conversation_source_updated"
+    CONVERSATION_SOURCE_PAUSED = "conversation_source_paused"
+    # Somebody made a code that connects a chat to the project: ``connect_code_id`` and ``access``; never the code.
+    CONVERSATION_CONNECT_CODE_CREATED = "conversation_connect_code_created"
+    # A bot service sent messages: ``source_id``, ``number``, ``mode``, how this call's events ended, and
+    # ``totals``, the same counts since the chat was connected. At most one row a minute per source and
+    # chat (``suppressed``: the calls left out before it), so two rows' totals tell what came between.
+    CONVERSATION_INGESTED = "conversation_ingested"
+    # An import of a chat's older history from an export file ended: ``import_id``, ``state`` (``done``, ``failed``
+    # or ``cancelled``), ``error`` (a code), ``counts`` and the range of the file (``first_at``, ``last_at``).
+    CONVERSATION_HISTORY_IMPORTED = "conversation_history_imported"
+    # A call for a source was refused: ``source_id``, ``code`` (why) and, when it named a known chat, its
+    # ``number``. Throttled alike.
+    CONVERSATION_INGEST_REFUSED = "conversation_ingest_refused"
+    # The recording notice changed: ``language`` and ``version`` of a new text, or the names of the changed
+    # ``settings`` (the texts that use them get rows of their own); never the text or a value.
+    CONVERSATION_NOTICE_CHANGED = "conversation_notice_changed"
+    # A bot service reported the notice it posted in a chat, or that it is pinned now or no longer:
+    # ``source_id``, ``number``, ``language``, ``version``, ``pinned``, ``posted_at``, ``first_notice_at`` and
+    # ``reported`` (language, version and time of each notice new to the chat). A change of ``pinned`` alone
+    # is throttled.
+    CONVERSATION_NOTICE_POSTED = "conversation_notice_posted"
     # A passage delete or a transcript replace removed held passage links whose target is dead (a wiki
     # page in the trash, an item of a project whose module is off), which nobody could unlink: the
     # meeting's ``number`` and ``conversation_id``, ``trigger`` (``delete`` or ``replace``), ``links``
@@ -250,6 +338,11 @@ class AuditEvent(StrEnum):
     # A project's ``search_impressions`` choice changed (details: ``project_key``, ``old``, ``new``, ``effective``).
     PROJECT_SEARCH_IMPRESSIONS_CHANGED = "project_search_impressions_changed"
     PROJECT_REPLY_BY_EMAIL_CHANGED = "project_reply_by_email_changed"
+    # A project's ``conversation_retention_days`` changed (details: ``project_key``, ``old``, ``new``; null
+    # follows the instance).
+    PROJECT_CONVERSATION_RETENTION_CHANGED = "project_conversation_retention_changed"
+    # A project's ``conversation_suggestions_auto`` switched (details: ``project_key``, ``old``, ``new``).
+    PROJECT_CONVERSATION_SUGGESTIONS_CHANGED = "project_conversation_suggestions_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -525,6 +618,10 @@ class AuditEvent(StrEnum):
     # The daily partition task created month partitions of a conversation kind (details: ``kind``,
     # ``created``: the partition names, ``autonomous``). Rows moved out of the default partition are logged.
     CONVERSATION_PARTITIONS_CREATED = "conversation_partitions_created"
+    # The daily retention run deleted conversations' text, or could not: the months dropped, held and blocked,
+    # the ids of conversations that lost messages one by one, counts, ``failures`` (an error's class), and
+    # ``autonomous``.
+    CONVERSATION_RETENTION_APPLIED = "conversation_retention_applied"
     # An event a receiver refused (``reason``: ``unknown_receiver``,
     # ``missing_signature``, ``invalid_signature``, ``secret_unreadable``,
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
@@ -794,6 +891,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CROSS_PROJECT_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
             AuditEvent.PROJECT_REPLY_BY_EMAIL_CHANGED,
+            AuditEvent.PROJECT_CONVERSATION_RETENTION_CHANGED,
+            AuditEvent.PROJECT_CONVERSATION_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SPEECH_SETTINGS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,
@@ -897,6 +996,41 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_REDACTED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_PURGED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_UNDONE,
+            AuditEvent.CLIENT_CREATED,
+            AuditEvent.CLIENT_UPDATED,
+            AuditEvent.CLIENT_ARCHIVED,
+            AuditEvent.CONVERSATION_CONNECTED,
+            AuditEvent.CONVERSATION_UPDATED,
+            AuditEvent.CONVERSATION_DELETED,
+            AuditEvent.CONVERSATION_LEGAL_HOLD_SET,
+            AuditEvent.CONVERSATION_LEGAL_HOLD_CLEARED,
+            AuditEvent.CONVERSATION_MEMBERS_CHANGED,
+            AuditEvent.CONVERSATION_SPEAKER_MAPPED,
+            AuditEvent.CHAT_ACCOUNT_LINKED,
+            AuditEvent.CHAT_ACCOUNT_UNLINKED,
+            AuditEvent.CHAT_LINK_CODE_CHECKED,
+            AuditEvent.CHAT_ACCOUNT_DO_NOT_RECORD_CHANGED,
+            AuditEvent.CONVERSATION_ERASURE_PREVIEWED,
+            AuditEvent.CONVERSATION_ERASURE_REQUESTED,
+            AuditEvent.CONVERSATION_ERASURE_COMPLETED,
+            AuditEvent.CONVERSATION_PASSAGE_REDACTED,
+            AuditEvent.CONVERSATION_PASSAGE_DELETED,
+            AuditEvent.CONVERSATION_REQUEST_DISMISSED,
+            AuditEvent.CONVERSATION_REQUEST_REOPENED,
+            AuditEvent.CONVERSATION_REQUEST_REMINDED,
+            AuditEvent.CONVERSATION_REQUEST_ISSUE_CREATED,
+            AuditEvent.CONVERSATION_REQUEST_SUGGESTIONS_ASKED,
+            AuditEvent.CONVERSATION_REQUEST_SUGGESTION_DECIDED,
+            AuditEvent.CONVERSATION_EDIT_SUPPRESSED,
+            AuditEvent.CONVERSATION_SOURCE_CREATED,
+            AuditEvent.CONVERSATION_SOURCE_UPDATED,
+            AuditEvent.CONVERSATION_SOURCE_PAUSED,
+            AuditEvent.CONVERSATION_CONNECT_CODE_CREATED,
+            AuditEvent.CONVERSATION_INGESTED,
+            AuditEvent.CONVERSATION_HISTORY_IMPORTED,
+            AuditEvent.CONVERSATION_INGEST_REFUSED,
+            AuditEvent.CONVERSATION_NOTICE_CHANGED,
+            AuditEvent.CONVERSATION_NOTICE_POSTED,
             AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
             AuditEvent.MEETING_PASSAGE_RULE_LINKS_ADDED,
             AuditEvent.MEETING_PROPOSAL_DECIDED,
@@ -930,11 +1064,14 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
     **dict.fromkeys(
         [
             AuditEvent.PROJECT_KEY_RENAMED,
+            AuditEvent.PROJECT_DELETE_STARTED,
             AuditEvent.PROJECT_DELETED,
             AuditEvent.REPOSITORY_PROVIDER_CHANGED,
             AuditEvent.ISSUE_MIRROR_ENABLED,
             AuditEvent.ISSUE_MIRROR_DISABLED,
             AuditEvent.ISSUE_MIRROR_SETTINGS_CHANGED,
+            AuditEvent.ISSUE_REPLAY_KEY_CREATED,
+            AuditEvent.ISSUE_REPLAY_KEY_REMOVED,
             AuditEvent.METADATA_SCHEMA_CREATED,
             AuditEvent.METADATA_SCHEMA_UPDATED,
             AuditEvent.METADATA_SCHEMA_DELETED,
@@ -979,6 +1116,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,
+            AuditEvent.CONVERSATION_RETENTION_APPLIED,
             AuditEvent.EMBEDDING_MODEL_REGISTERED,
             AuditEvent.EMBEDDING_MODEL_ACTIVATED,
             AuditEvent.EMBEDDING_MODEL_RETIRED,
@@ -1770,7 +1908,7 @@ class SecurityAuditService:
         self,
         session: AsyncSession,
         event: AuditEvent,
-        user_id: int,
+        user_id: int | None,
         role_id: int,
         role_name: str,
         details: dict[str, Any],
@@ -1818,9 +1956,11 @@ class SecurityAuditService:
         *event_id*, when given, is the search id its impression is stored under
         (``specivo.services.search_impressions``): the row that holds the query text.
         """
+        from specivo.services.audit_search_text import typed_query
+
         info = self.request_info(request)
         details: dict[str, Any] = {
-            "query": query,
+            **typed_query(query, user_id),
             "mode": mode,
             "result_count": result_count,
         }

@@ -1,0 +1,11 @@
+{# The one-time code that links a chat account (`link_code`), shown once. #}
+{% set command %}/link {{ link_code.code }}{% endset %}
+<div data-testid="chat-account-code">
+  <p>{% trans %}Send this to the bot from your chat account, in a private message:{% endtrans %}</p>
+  <div class="sp-chat-code">
+    <code class="sp-chat-code-text" data-sp-copy-source data-testid="chat-account-command">{{ command }}</code>
+    <button type="button" class="sp-btn sp-btn-ghost" data-sp-chat-copy="{{ command }}" data-copied="{{ _('Copied.') }}" data-failed="{{ _('Select the text and copy it.') }}" data-testid="chat-account-copy">{% trans %}Copy{% endtrans %}</button>
+  </div>
+  <p class="form-hint">{% trans until=link_code.expires_at | localdt(user.timezone) %}The code works once, until %(until)s. It is not shown again.{% endtrans %} {% trans %}Do not give it to anybody, and never send the bot a code that somebody else gave you.{% endtrans %}</p>
+  <p class="sp-visually-hidden" role="status" data-sp-chat-copy-status></p>
+</div>

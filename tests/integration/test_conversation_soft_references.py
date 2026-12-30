@@ -1,4 +1,4 @@
-"""Deleting a user, an API key, an agent session or an external participant clears what ``conv`` keeps of it.
+"""Deleting a user, an API key, an agent session, an external participant or an issue clears what ``conv`` keeps of it.
 
 No foreign key crosses into schema ``conv``, so the delete paths do it in the
 same transaction (``specivo.services.conversation_references``): through the
@@ -18,13 +18,18 @@ from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import ConversationMember
+from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
+from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.passage import PassageRevision
+from specivo.conversations.models.request import Request
+from specivo.conversations.models.request_suggestion import RequestSuggestion
+from specivo.conversations.models.source import Source
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
 from specivo.models.meeting import ExternalParticipant
@@ -32,7 +37,7 @@ from specivo.models.user import User
 from specivo.testing.factories.meeting import SpeakerFactory
 from specivo.testing.factories.user import UserFactory
 from tests.integration.conversation_helpers import import_transcript, meeting_row
-from tests.integration.meeting_world import World, build_world, call, create_meeting
+from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -201,6 +206,109 @@ async def test_an_orm_delete_statement_clears_the_ids_in_the_same_transaction(
     await db_session.execute(delete(model).where(model.id == target.id))  # type: ignore[attr-defined]
 
     assert await _state(db_session, refs) == _cleared(refs, *_GONE[kind])
+
+
+async def test_what_is_known_of_a_deleted_persons_chat_accounts_goes_too(
+    db_session: AsyncSession, world: World
+) -> None:
+    """The account stays, as the source's; the link, the open code, the removal and the memory do not."""
+    refs = await _refs(db_session, world)
+    source = Source(kind="telegram", name="Harbour bot")
+    db_session.add(source)
+    await db_session.flush()
+    now = datetime(2026, 12, 3, 10, tzinfo=UTC)
+    account = {"source_id": source.id, "external_user_id": "501"}
+    db_session.add_all(
+        [
+            ChatIdentity(**account, user_id=refs.user.id, verified_at=now, first_seen_at=now, last_seen_at=now),
+            IdentityMemory(**account, project_id=world.project.id, external_participant_id=refs.guest.id),
+            LinkCode(user_id=refs.user.id, code_hash="a" * 64, expires_at=now),
+            MemberRemoval(conversation_id=refs.conversation_id, user_id=refs.user.id),
+            NoticeText(language="en", version=1, text="We record.", created_by_id=refs.user.id),
+        ]
+    )
+    await db_session.flush()
+    await db_session.delete(refs.guest)
+    await db_session.delete(refs.user)
+    await db_session.flush()
+    left = [
+        await db_session.scalar(select(func.count()).select_from(model))
+        for model in (ChatIdentity, IdentityMemory, LinkCode, MemberRemoval)
+    ]
+    assert left == [1, 0, 0, 0]
+    assert await db_session.scalar(select(ChatIdentity.user_id)) is None
+    author = await db_session.execute(select(NoticeText.text, NoticeText.created_by_id))
+    assert [tuple(row) for row in author] == [("We record.", None)]
+
+
+async def test_a_request_forgets_whom_and_what_it_names(db_session: AsyncSession, world: World) -> None:
+    refs = await _refs(db_session, world)
+    issue = await add_issue(db_session, world, "gate")
+    now = datetime(2026, 12, 3, 10, tzinfo=UTC)
+    span = {"first_number": 1, "last_number": 1, "opened_at": now, "last_at": now, "waiting_since": now, "due_at": now}
+    request = Request(
+        conversation_id=refs.conversation_id,
+        project_id=world.project.id,
+        **span,
+        status="linked",
+        answered_at=now,
+        issue_id=issue.id,
+        assignee_id=refs.user.id,
+        dismissed_by_id=refs.user.id,
+        origin="agent",
+        created_by_id=refs.user.id,
+        created_via_api_key_id=refs.key.id,
+        created_agent_session_id=refs.agent_session.id,
+        created_on_behalf_of_id=refs.user.id,
+    )
+    db_session.add(request)
+    await db_session.commit()
+    # Behind the ORM's back: the nightly sweep clears it as a delete does.
+    await db_session.execute(text("DELETE FROM issues WHERE id = :id"), {"id": issue.id})
+    findings = await conversations.sweep_orphans(db_session)
+    assert "issue" in {f.details.get("reference") for f in findings if f.conversation_id == refs.conversation_id}
+    await db_session.delete(refs.user)
+    await db_session.flush()
+    await db_session.refresh(request)
+    assert (request.status, request.issue_id) == ("answered", None)
+    people = (request.assignee_id, request.dismissed_by_id, request.created_by_id, request.created_on_behalf_of_id)
+    assert (*people, request.created_via_api_key_id, request.created_agent_session_id) == (None,) * 6
+
+
+async def test_a_suggestion_forgets_who_made_and_who_decided_it(db_session: AsyncSession, world: World) -> None:
+    refs = await _refs(db_session, world)
+    now = datetime(2026, 12, 3, 10, tzinfo=UTC)
+    suggestion = RequestSuggestion(
+        conversation_id=refs.conversation_id,
+        kind="request",
+        passage_numbers=[1],
+        last_at=now,
+        status="rejected",
+        origin="agent",
+        proposed_by_id=refs.user.id,
+        proposed_via_api_key_id=refs.key.id,
+        proposed_agent_session_id=refs.agent_session.id,
+        proposed_on_behalf_of_id=refs.user.id,
+        decided_by_id=refs.user.id,
+        decided_via_api_key_id=refs.key.id,
+        decided_on_behalf_of_id=refs.user.id,
+        decided_at=now,
+    )
+    db_session.add(suggestion)
+    await db_session.commit()
+    await db_session.delete(refs.user)
+    await db_session.flush()
+    await db_session.refresh(suggestion)
+    assert (
+        suggestion.proposed_by_id,
+        suggestion.proposed_via_api_key_id,
+        suggestion.proposed_agent_session_id,
+        suggestion.proposed_on_behalf_of_id,
+        suggestion.decided_by_id,
+        suggestion.decided_via_api_key_id,
+        suggestion.decided_on_behalf_of_id,
+    ) == (None,) * 7
+    assert suggestion.status == "rejected"
 
 
 async def test_an_orm_delete_statement_without_a_match_clears_nothing(db_session: AsyncSession, world: World) -> None:

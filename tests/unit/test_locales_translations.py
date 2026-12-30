@@ -166,6 +166,31 @@ def test_context_keeps_same_english_words_apart():
         deactivate()
 
 
+@pytest.mark.parametrize(
+    ("context", "message", "in_context", "elsewhere"),
+    [
+        ("agent session", "Client", "客户端", "客户"),
+        ("agent session", "Unknown client", "未知客户端", "未知客户"),
+        ("chat", "Thread", "讨论串", "线程"),
+        ("chat", "Recording", "记录状态", "录制文件"),
+        ("client project", "Home", "主项目", "首页"),
+    ],
+)
+def test_words_of_chats_and_agent_sessions_have_a_context(context, message, in_context, elsewhere):
+    """Chinese has two words here; the other languages keep theirs instead of falling back to English."""
+    from specivo.core.i18n import activate, deactivate, gettext, pgettext
+
+    try:
+        activate("zh")
+        assert pgettext(context, message) == in_context
+        assert gettext(message) == elsewhere
+        for locale in ("ru", "fr", "es", "th"):
+            activate(locale)
+            assert pgettext(context, message) == gettext(message)
+    finally:
+        deactivate()
+
+
 def test_templates_can_call_pgettext():
     """The template environment has pgettext for msgctxt entries."""
     from specivo.core.i18n import activate, deactivate

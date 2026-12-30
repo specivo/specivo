@@ -109,3 +109,37 @@ export function isSshAddress(raw) {
     if (at !== -1) return SSH_SCHEMES.indexOf(text.slice(0, at).toLowerCase()) !== -1;
     return SCP.test(text);
 }
+
+function hostOf(url) {
+    try {
+        return new URL(url.trim()).host.toLowerCase();
+    } catch (_e) {
+        return '';
+    }
+}
+
+/** Whether *form* names another repository than *saved* does, under its name or the one its forge reports. */
+export function isOtherRepository(saved, form) {
+    var name = form.repo_full_name.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+    var known = [saved.repo_full_name, saved.reported_repo_name || ''].map(function (n) { return n.toLowerCase(); });
+    var host = hostOf(form.repo_url);
+    if (form.provider !== saved.provider || (host !== '' && host !== hostOf(saved.repo_url))) return true;
+    return name !== '' && known.indexOf(name) === -1;
+}
+
+/**
+ * *form*, filled from *before*, with what the person left alone taken from *after*, the settings
+ * someone saved meanwhile. Only the address and the merge role: an old address written back would
+ * disconnect the mirrored issues, an old role would give Git rights nobody picked.
+ */
+export function keepUntouched(form, before, after) {
+    var address = ['provider', 'repo_full_name', 'repo_url'];
+    var fresh = {};
+    if (address.every(function (key) { return form[key] === before[key]; })) {
+        address.forEach(function (key) { fresh[key] = after[key]; });
+    }
+    if (form.automation_role_id === String(before.automation_role_id || '')) {
+        fresh.automation_role_id = String(after.automation_role_id || '');
+    }
+    return Object.assign({}, form, fresh);
+}

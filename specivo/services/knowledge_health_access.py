@@ -16,7 +16,7 @@ Within the report every finding is filtered for the reader, in SQL:
 - a **decision** with the decision log's read rule (``view_issues`` or
   ``view_wiki``), which the report itself needs;
 - a **comment** that is a private note only to its author or with
-  ``view_private_notes`` (:attr:`ReaderAccess.private_notes`).
+  ``view_private_notes``, subject to the person's rights for a bound agent.
 
 A finding is left out, from the rows and from the counts, when its subject or
 any evidence it would show is hidden from the reader.
@@ -27,13 +27,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, and_, or_, true
+from sqlalchemy import ColumnElement, and_
 
 from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
-from specivo.models.journal import Journal
-from specivo.services import decision_access
-from specivo.services.permission_service import Permission, check_module_permission, projects_granting
+from specivo.services import decision_access, private_note_access
+from specivo.services.permission_service import Permission, projects_granting
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,8 +51,7 @@ class ReaderAccess:
     issues: bool
     #: ``view_wiki`` with the wiki on, in the report's project.
     wiki: bool
-    #: ``view_private_notes`` in the report's project.
-    private_notes: bool
+    note_grant: private_note_access.NoteGrant
     #: The projects whose issues the reader may view (module on), the report's own included when it is one.
     issue_projects: frozenset[int]
     #: The projects whose wiki the reader may read (module on).
@@ -74,10 +72,8 @@ class ReaderAccess:
         return where if self.issue_clause is None else and_(where, self.issue_clause)
 
     def readable_note(self) -> ColumnElement[bool]:
-        """The comments (``Journal``) whose text the reader may read: public ones, their own, or all with the right."""
-        if self.private_notes:
-            return true()
-        return or_(Journal.is_private.is_(False), Journal.user_id == self.reader.id)
+        """The comments in the report's project whose text the reader may read."""
+        return self.note_grant.clause(self.reader.id)
 
 
 async def reader_access(session: AsyncSession, reader: User, project: Project) -> ReaderAccess:
@@ -88,15 +84,13 @@ async def reader_access(session: AsyncSession, reader: User, project: Project) -
     candidates = await decision_access.candidate_projects(session, reader)
     issue_projects = await projects_granting(session, reader, candidates, Permission.VIEW_ISSUES, module=True)
     wiki_projects = await projects_granting(session, reader, candidates, Permission.VIEW_WIKI, module=True)
-    private_notes = project.id in issue_projects and await check_module_permission(
-        session, reader, project.id, Permission.VIEW_PRIVATE_NOTES
-    )
     return ReaderAccess(
         reader=reader,
         project=project,
         issues=project.id in issue_projects,
         wiki=project.id in wiki_projects,
-        private_notes=private_notes,
+        # Also without issues: the comments of wiki pages follow it.
+        note_grant=await private_note_access.project_grant(session, reader, project.id),
         issue_projects=frozenset(issue_projects),
         wiki_projects=frozenset(wiki_projects),
         issue_clause=await module_visible_issues_clause(session, reader),

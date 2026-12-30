@@ -394,7 +394,7 @@ async def specivo_ai_usage_report(  # noqa: PLR0913
         str | None, Field(description="'all' (default) or 'organization' (personal usage left out).")
     ] = None,
 ) -> str:
-    async with _get_session_and_user() as (session, user):
+    async with _get_session_and_user(replica_read=True) as (session, user):
         return await _ai_usage_report(
             session,
             user,

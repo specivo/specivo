@@ -44,7 +44,8 @@ dashboard, the project list, the link graph and the unresolved-links report, and
 answer *Permission denied*. The files of a wiki page and of its comments can no longer be downloaded
 either, and the same holds for the files of a page in the trash until it is restored. Nothing is
 deleted: switch the module back on and the pages show again at once, with no reindexing. The
-**meetings** module works the same way for [meetings](meetings.md).
+**meetings** module works the same way for [meetings](meetings.md), and the **conversations** module
+for recorded chats.
 
 The **Issue tracking** module works the same way for issues. With it off, the project behaves as if
 it had no issues: the issue list, the new-issue page and every issue page answer *Not found*, REST
@@ -176,7 +177,8 @@ off. Every change is recorded in the security audit log.
 A fifth kind, **meeting speakers** (`meeting_speaker`), connects the people who spoke in a meeting's
 transcript to the meeting. It has no box on this tab yet: set it through the REST API, in the
 project's `graph_people_edges` (see
-[Meetings in the link graph](meeting-passages.md#meetings-in-the-link-graph)).
+[Meetings in the link graph](meeting-passages.md#meetings-in-the-link-graph)). A sixth,
+`conversation_speaker`, does the same for the users who wrote in a chat, and is set the same way.
 
 ### Concept extraction (AI)
 
@@ -197,7 +199,8 @@ The **Concept extraction (AI)** card on the **General** tab has:
   included, is sent to this provider and to no other. The key is stored encrypted and is never
   shown again; leave the field empty to keep it (it is dropped when the URL moves to another
   server). Setting the provider needs an administrator signed in; an API key cannot change it.
-  **Remove AI provider** also switches the extraction off. Setting or removing a provider is
+  **Remove AI provider** also switches the extraction and the automatic
+  [suggestions in chats](../integrations/client-requests.md#suggestions-of-an-ai) off. Setting or removing a provider is
   recorded in the audit log. Project managers see only the provider's server, not the full URL.
 - **Extract concepts with this AI provider**: the switch. It needs a provider and the *Manage
   project* permission. The nightly runs are logged as AI usage of whoever switched it on, as long
@@ -244,7 +247,7 @@ The **General** tab also has **Who pays for AI usage**: *The employer*, *The emp
 set*. It decides the payer of [AI usage](ai-usage.md) logged on the project when no
 [billing account](../install/ai-billing-accounts.md) does, for example usage from a tool that
 reports no route and no account. Changing it updates the usage already logged that took the
-default; usage an account decided keeps its payer. Changing it needs the *Manage project*
+default; usage an account decided keeps its payer. Changing it needs the *Manage project settings*
 permission and is recorded in the [audit log](../install/audit-log.md#ai-billing-accounts). Through
 the API it is the project's `ai_usage_payer_default` (`employer`, `employee` or `none`).
 
@@ -302,3 +305,17 @@ From here you typically branch out to:
 - [Sprints](sprints.md) — plan and run time-boxed iterations.
 - [Recurring tasks](recurring-tasks.md) — patterns that generate issues automatically on a schedule.
 - [Time tracking](time-tracking.md) — log hours and read reports.
+
+
+## Deleting a project
+
+Instance administrators can permanently delete a project through
+`DELETE /api/v1/projects/<key>/`. Move or delete its subprojects first,
+and clear every [legal hold](../install/configuration.md#legal-hold) on its chats and meetings.
+The project disappears from its pages, lists and search when the request
+succeeds. The worker removes its data in batches and releases the key when
+the purge finishes. In **Admin → Projects**, **Projects being deleted**
+shows when deletion was requested, the last attempt, how many attempts
+ran, how many rows the worker removed and the last error. The worker retries
+unfinished purges, starting with projects it has never tried or tried
+least recently. The audit log records who started the purge and the final counts.

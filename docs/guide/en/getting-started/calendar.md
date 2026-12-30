@@ -5,20 +5,28 @@ description: The calendar in Specivo — My calendar and each project's calendar
 # Calendar
 
 The calendar shows dated work: issue due dates and start dates, version dates, sprints, the next
-dates of recurring tasks and [meetings](../projects/meetings.md), as an agenda, a month or a week. There are two calendars:
+dates of recurring tasks, [meetings](../projects/meetings.md) and client request deadlines, as an agenda, a month or a week. There are two calendars:
 
 - **My calendar** (**Calendar** in the sidebar, or `/calendar/`): the issues assigned to you, with
   the versions and sprints of the projects those issues are in, the recurring tasks assigned to
-  you and the meetings you take part in.
+  you, the meetings you take part in and chat requests you are responsible for.
 - **A project's calendar** (**Calendar** in the project's sidebar): everything dated in that project
   that you can see.
 
 Both show only what you may see. A private issue appears only if you can read it, and a meeting
 only if you may open it.
 
-Meetings are the calendar's timed items: they show at their start and end time in your time zone,
+Meetings show at their start and end time in your time zone,
 with their own colour and icon. A [meeting series](../projects/meeting-series.md) shows each of its
 next meetings; cancelled ones disappear, and a moved or renamed one shows its own time and title.
+
+Client requests appear at their due time as **Reply due**, with the client name when available. Select one to
+open the [chat](../integrations/chats.md) at the first message of the request.
+You must be able to open the chat and be the assignee or someone who would receive the first
+reminder. This usually means the chat owners when the request has no eligible assignee.
+An answered request appears as **Issue due** while the project requires an issue and the request
+still counts for reminders. Linking or dismissing it removes its deadline. Projects can turn off
+these deadlines through the `requests_on_calendar` project setting.
 
 <!-- screenshot: My calendar, agenda with an Overdue group and an at-risk marker (ACME data) -->
 
@@ -50,7 +58,7 @@ it or come back to it with the browser's Back button. The calendar works without
 ### Filters
 
 - **Show** picks the kinds of items: **Due dates**, **Start dates**, **Versions**, **Sprints**,
-  **Recurring tasks** and **Meetings**. Tick the ones you want and select **Apply**. With every kind
+  **Recurring tasks**, **Meetings** and **Requests**. Tick the ones you want and select **Apply**. With every kind
   unticked the calendar shows nothing and asks you to tick at least one.
 - **Assignee** (project calendar only) narrows the issues and recurring tasks to one person. Start
   typing a name and pick it, or pick **Me**. Versions and sprints stay: they are the project's dates.
@@ -123,7 +131,7 @@ A marker is a badge on an item that says what is wrong and why:
 
 | Marker | Meaning |
 |---|---|
-| **Overdue** | The issue is open and its due date has passed. |
+| **Overdue** | The issue is open and its due date has passed, or the request is past its due time. |
 | **Due after version 1.4.0 (Dec 1)** | The issue is due after the date of the version it is planned for. |
 | **Due after Sprint 12 ends (Dec 4)** | The issue is due after its sprint ends. |
 | **Starts before ACME-12 is due (Dec 6)** | The issue starts before an issue that precedes it is due. Shown only when you can see that issue. |
@@ -136,12 +144,12 @@ due date, the version or sprint, or the predecessor. Closed issues never carry m
 
 **Subscribe** at the top of either calendar opens [Calendar feeds](calendar-feeds.md) with the form
 filled in for your items or for that project, so the same dates show up in Google Calendar, Apple
-Calendar, Outlook or Thunderbird.
+Calendar, Outlook or Thunderbird. Choose **Requests** in the feed settings to include your chat deadlines.
 
 ## When the calendar is empty
 
 "Nothing scheduled" means no item in the period has a date in it. Issues appear once they have a
-due date or a start date. A project with issue tracking turned off has no calendar items at all.
+due date or a start date. Turning off issue tracking hides issue dates.
 
 When a period holds more items than one page shows, a note says so: untick some kinds or look at a
 shorter period.

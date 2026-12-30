@@ -20,8 +20,8 @@ Open source. No per-seat pricing. Runs on your own servers.
   <a href="https://specivo.io/ai-usage/"><img src="docs/assets/readme/ai-spend-ledger.png" alt="AI spend flowing from each person into the features they worked on, with the company total (demo data)" width="640"></a>
 </p>
 
-Your team uses Claude Code, Codex, Cursor and other AI tools every day, on personal plans, company
-seats and API keys. The invoice says how much. Specivo shows who spent it, and on which feature.
+Your team uses Claude Code, Codex, Qwen Code and other AI tools every day, on personal plans,
+company seats and API keys. The invoice says how much. Specivo shows who spent it, and on which feature.
 
 - **Collected automatically.** The open-source [`ai-usage`](https://github.com/specivo/ai-usage-reporter)
   reporter reads the local logs of Claude Code, Codex, Gemini CLI, OpenCode and Hermes Agent and
@@ -127,7 +127,7 @@ Step-by-step self-hosting guide: [Self-host Specivo with Docker](https://specivo
 
 **Link graph** — every link between issues, wiki pages, commits and pull requests, drawn as a graph on each issue, each page and the whole project. **Possibly related** suggests issues and pages whose content is close but that nobody has linked yet; accept one to turn it into a relation or a typed link. Optional **concept extraction** lets the project's own AI provider (a local model works too) find the features, systems and decisions your issues and pages talk about, and joins them in the graph. Agents can walk the same graph over MCP.
 
-**MCP server** — about 90 Model Context Protocol tools. Works with Claude Code, Codex, Hermes Agent, or anything that speaks MCP. Issues, wiki pages, comments, and attachment descriptions become searchable context that agents can pull and update — automatically or on user confirmation. One config line to connect. Tools come in toolsets (`?toolsets=core,planning`) with short descriptions and full help on request, so they take little room in the agent's prompt. Ready-made agent instructions for Claude Code, Codex, and Cursor live in [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills).
+**MCP server** — about 100 Model Context Protocol tools. Works with Claude Code, Codex, Hermes Agent, or anything that speaks MCP. Issues, wiki pages, comments, and attachment descriptions become searchable context that agents can pull and update — automatically or on user confirmation. One config line to connect. Tools come in toolsets (`?toolsets=core,planning`) with short descriptions and full help on request, so they take little room in the agent's prompt. Ready-made agent instructions for Claude Code, Codex, and Cursor live in [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills).
 
 **Planning** — board, backlog, sprints with burndown, versions, roadmap and recurring tasks. A
 [calendar](https://specivo.io/docs/specivo/getting-started/calendar/) per person and per project (agenda, month and week) with

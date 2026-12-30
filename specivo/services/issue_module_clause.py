@@ -38,7 +38,7 @@ async def module_visible_issues_clause(session: AsyncSession, user: User) -> Col
 
 
 def module_off_projects(project_id: int | None = None) -> Select[int]:
-    """The ids of the projects whose issue tracking module is off (only *project_id*, when given)."""
+    """The ids of live projects whose issue tracking module is off (only *project_id*, when given)."""
     on = select(EnabledModule.id).where(EnabledModule.project_id == Project.id, EnabledModule.name == ISSUE_MODULE)
-    stmt = select(Project.id).where(~on.exists())
+    stmt = select(Project.id).where(Project.deleting_at.is_(None), ~on.exists())
     return stmt if project_id is None else stmt.where(Project.id == project_id)

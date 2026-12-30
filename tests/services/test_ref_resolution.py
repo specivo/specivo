@@ -195,7 +195,7 @@ async def test_texts_that_are_no_ref_answer_an_error_code(db_session: AsyncSessi
     reader = cast.world.user("author")
     cases = {
         "ACME": "malformed",
-        f"chat:{P}/7#p1": "unknown_type",
+        f"tag:{P}/backend": "unknown_type",
         f"meeting:{P}/1#3": "anchor_not_allowed",
         f"metric:{P}/clicks@2026-W48": "unsupported_time",
         "attachment:x": "malformed",

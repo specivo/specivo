@@ -63,6 +63,7 @@ from specivo.services.calendar_model import (
     MAX_WINDOW_DAYS,
     MEETING,
     RECURRING,
+    REQUEST,
     SCOPE_ME,
     SPRINT,
     VERSION,
@@ -76,14 +77,15 @@ from specivo.services.calendar_model import (
 )
 from specivo.services.calendar_plans import PlanItems
 from specivo.services.calendar_recurring import RecurringItems
+from specivo.services.calendar_requests import RequestItems
 
 #: Kinds left out unless asked for: a span repeats what ``issue_start`` and ``issue_due`` list.
 OPT_IN_KINDS = frozenset({ISSUE_SPAN})
 
 #: The order of kinds within one day (timed items come first, by time).
-_KIND_ORDER = {MEETING: 0, ISSUE_DUE: 1, ISSUE_START: 2, ISSUE_SPAN: 3, VERSION: 4, SPRINT: 5, RECURRING: 6}
+_KIND_ORDER = {MEETING: 0, ISSUE_DUE: 1, ISSUE_START: 2, ISSUE_SPAN: 3, VERSION: 4, SPRINT: 5, RECURRING: 6, REQUEST: 7}
 
-_PROVIDERS: list[CalendarProvider] = [IssueItems(), PlanItems(), RecurringItems(), MeetingItems()]
+_PROVIDERS: list[CalendarProvider] = [IssueItems(), PlanItems(), RecurringItems(), MeetingItems(), RequestItems()]
 
 
 def utc_now() -> datetime:

@@ -44,7 +44,7 @@ by one mechanism for every route under `/api/v1/`:
 
 | Event | Written | Details |
 |---|---|---|
-| `api_request` | once per write: `POST`, `PUT`, `PATCH` and `DELETE`, also when the request was refused | `method`, `route` (the route template such as `/api/v1/issues/{issue_ref}/`), `status` (the HTTP status code), `auth` (`api_key` or `token`), `api_key_id` and `api_key_name` for a key, and `params`: the path parameters that name an object (issue key, project key, wiki slug, ids). A write that succeeded always has a row of its own. Past 60 refused writes in a minute, the rest are summed into one `api_request` summary row (below) |
+| `api_request` | once per write: `POST`, `PUT`, `PATCH` and `DELETE`, also when the request was refused | `method`, `route` (the route template such as `/api/v1/issues/{issue_ref}/`), `status` (the HTTP status code), `auth` (`api_key` or `token`), `api_key_id` and `api_key_name` for a key, and `params`: the path parameters that name an object (issue key, project key, wiki slug, ids, and the number of a chat, meeting or decision). A write that succeeded always has a row of its own. Past 60 refused writes in a minute, the rest are summed into one `api_request` summary row (below) |
 | `api_key_used` | once per key (or token) and five minutes, for its reads: `GET` and `HEAD` | `reads` (how many), `routes` (each route template read in the window with its count), `statuses` (reads per HTTP status), `refused` (reads answered with an error status), `ips` and `user_agents` (every client address and user agent seen in the window, with counts, so a key used from a second place shows up even inside the first place's window), `window_seconds` |
 
 An `api_request` row names the account, the client address, user agent and request id like any other
@@ -349,15 +349,22 @@ the address the same way: it is stored only when it matches an account, otherwis
 
 A confirmation link that matches no request writes nothing. See [Your profile](../getting-started/your-profile.md#changing-your-email-address).
 
-### Repository provider changes
+### Repository integrations {#repository-provider-changes}
 
 | Event | Account | Details |
 |---|---|---|
 | `repository_provider_changed` | the person who saved the change | `old_provider`, `new_provider`, `old_repository`, `new_repository`, `secret_rotated`; the row names the project and the integration (`repository_integration` and its id) |
 
 Changing an integration's provider gives it a new webhook URL and a new secret; the secret itself is
-never logged. Other edits of a repository integration are not audit events. See
-[Repository integrations](../integrations/repositories.md#change-the-provider).
+never logged. See [Repository integrations](../integrations/repositories.md#change-the-provider).
+
+| Event | Account | Details |
+|---|---|---|
+| `issue_replay_key_created` | the person who made the key | `replaced`: whether another key stopped working |
+| `issue_replay_key_removed` | the person who removed it | none |
+
+The [replay key](../integrations/github-issue-mirror.md#issues-that-are-already-open) itself is never
+logged. The row names the project and the integration.
 
 ### Currencies
 
@@ -543,6 +550,11 @@ A request refused because the caller may not open the meeting, or the meeting ha
 writes neither event. An agent refused only because the person it works for may not open the
 meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
 
+A meeting write refused only because the person an agent works for cannot view the meeting
+also records a throttled `on_behalf_of_refused` event. This covers the case where the person
+lacks `view_meetings` in the project. The row carries the project, the requested permission,
+and the actor, API key and person IDs. The meeting and its contents stay private.
+
 While the cache server (Valkey) is unreachable, Specivo cannot tell repeated requests apart across
 its workers. Each worker then keeps the hour of `meeting_media_played` itself: at most one row per
 worker, account, API key, recording, address and hour, and never none. Download rows follow the
@@ -550,11 +562,66 @@ same rule: each worker keeps its own window (a minute for whole downloads, an ho
 ones) and counts the downloads it left out into its next row of the same key as `suppressed`. A
 count is lost if its worker stops first; that is logged as a warning.
 
+### Clients
+
+| Event | Who | Details |
+|---|---|---|
+| `client_created` | the person or agent who added a [client](../integrations/chat-sources.md#clients) | `project_ids`, `home_project_id` |
+| `client_updated` | whoever changed one, brought it back from the archive, moved its home or linked it to projects | `changed` (the names of the fields); `home_project_id` when the home moved; for links also `linked`, `unlinked` and `dedicated` (project ids) |
+| `client_archived` | whoever archived one | `changed` |
+
+The rows name the client by its id only, never by name, and never hold its notes.
+
+### Conversations
+
+| Event | Who | Details |
+|---|---|---|
+| `conversation_connected` | the person or agent who created the chat, or the bot that connected it | `kind`, `number`, `access`, `status`, `members` (how many); for a bot also `source_id`, `connect_code_id` and `connected_by` (the person who made the code) |
+| `conversation_updated` | whoever changed its title, access, status or client | the same without `members`, and `changed` (the names of the fields); for a new retention also `old_days` and `new_days` |
+| `conversation_members_changed` | whoever changed the member list; for a linked account the bot that sent the message or the code, the administrator who set the link, or whoever removed it | `added`, `removed` and `role_changed` (user ids), `origin` (`person`, or `verified_identity` for a [linked chat account](../integrations/chat-sources.md#link-your-own-chat-account)) |
+| `conversation_speaker_mapped` | the person or agent who said who a sender is | `number`, `speaker_id`, `target` (`user`, `external` or `none`), `target_id`, `mapped_by` |
+| `chat_account_linked` | the bot that passed on the code, or the administrator who set the link | `source_id`, `identity_id`, `user_id` (whose account it is), `by` (`code` or `administrator`) |
+| `chat_link_code_checked` | the bot that asked whose a link code is, before linking the account | `user_id` (who made the code) |
+| `chat_account_unlinked` | the user who removed the link, or an administrator | the same; `by` is `user` or `administrator` |
+| `conversation_deleted` | whoever deleted the chat | `kind`, `number`, `access`, `status` |
+| `chat_account_do_not_record_changed` | the bot that passed on what a person asked for, or an administrator | `identity_id`, `source_id`, `do_not_record`, `by` (`user` or `administrator`) |
+| `conversation_erasure_previewed` | the administrator who asked what an [erasure](configuration.md#erasure-requests) would change | the same as for the next one |
+| `conversation_erasure_requested` | the administrator who confirmed an [erasure](configuration.md#erasure-requests) | `accounts` (how many), `external_participant_ids`, `block`, `status`, `counts` |
+| `conversation_erasure_completed` | nobody: the job that erased the person, or gave up | the same, with the final `counts`, `status` (`done` or `failed`), `error`, `confirmed_by_id` and `autonomous` |
+| `conversation_legal_hold_set`, `conversation_legal_hold_cleared` | the person or agent who set a [legal hold](configuration.md#legal-hold) on a chat or a meeting's transcript, or cleared it | `kind`, `number`, `access`, `status` |
+| `conversation_retention_applied` | nobody: the daily [retention run](configuration.md#conversation-retention) | `autonomous`, `months_dropped`, `months_held` and `months_blocked` (kind and month), `partitions_dropped`, `conversations` and `conversation_ids` (those that lost messages one by one, the first 500), `messages_deleted` (from those), `requests_deleted`, `message_keys_deleted`, `ingest_batches_deleted`, `failures` (what was not finished, and the kind of error), `stopped_early` |
+| `conversation_passage_redacted` | the person who hid a message or a part of one, or the service account whose chat deleted a message that is hidden here | `number`, `passage_number`, `redaction_id`, `revision_id`, `whole`, `history_only`, `hidden_revisions` (a count), and `reason` (`source_deleted`) when the chat deleted it |
+| `conversation_passage_deleted` | the person or agent who deleted a message, or the service account whose chat deleted some | `number`, `numbers` (the messages), `mode` (`purge`: the text is gone; `hide`: administrators can still read it), `origin` (`person` or `source`); for a source also `source_id`; `replaced_by` instead of `mode` when somebody had hidden or deleted messages from [an imported file](../integrations/chat-sources.md#import-older-history) and the chat has other ones in their place (their numbers, in the same order) |
+| `conversation_request_dismissed` | the person or agent who said that a [client's request](../integrations/client-requests.md) needs nothing | `kind`, `number`, `request_id` |
+| `conversation_request_reopened` | the person or agent who opened it again | the same |
+| `conversation_request_reminded` | nobody: a scheduled task told people that requests wait too long | `autonomous`, `requests` (the new level of each request, 1 or 2, by its id), `notified` (how many people were told) |
+| `conversation_request_issue_created` | the person or agent who created an issue from it | the same, and `issue_id` |
+| `conversation_request_suggestions_asked` | the person or agent who had the project's AI provider asked for [suggestions](../integrations/client-requests.md#suggestions-of-an-ai) about a chat, which sends its latest messages there | `kind`, `number` (the chat); through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
+| `conversation_request_suggestion_decided` | the person or agent who accepted or rejected a [suggestion](../integrations/client-requests.md#suggestions-of-an-ai) | `suggestion_id`, `suggestion` (`request` or `no_reply_needed`), `decision`, `request_id`; through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
+| `conversation_source_created` | the administrator who added a [chat source](../integrations/chat-sources.md) | `kind`, `status`, `service_account_id`, `settings` |
+| `conversation_source_updated` | the administrator who changed one | the same, and `changed` (the names of the fields) |
+| `conversation_source_paused` | the administrator who paused one | the same as an update |
+| `conversation_connect_code_created` | the person or agent who made a connect code | `connect_code_id`, `access` |
+| `conversation_ingested` | the service account that sent messages | `source_id`, `kind`, `number`, `mode`, how many events of the call were `stored`, `updated`, `duplicate`, `stale`, `invalid` and `dropped`, and `totals` (the same counts since the chat was connected) |
+| `conversation_history_imported` | the person or agent who [imported older history](../integrations/chat-sources.md#import-older-history) from a file, when the import ended | `kind`, `number`, `import_id`, `state` (`done`, `failed` or `cancelled`), `error`, `counts`, and the range of the messages in the file (`first_at`, `last_at`); through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
+| `conversation_edit_suppressed` | the service account whose edits were not applied, because somebody hid text in the messages; or who sent messages that somebody had [imported from a file](../integrations/chat-sources.md#import-older-history) and deleted before | `source_id`, `kind`, `number`, `numbers` (the messages), and `deleted` (those of them that were deleted) |
+| `conversation_ingest_refused` | the account whose call was refused | `source_id`, `code` (`wrong_account`, `source_paused`, `module_off`, `ingest_not_permitted`, `conversation_paused`, `conversation_archived`, `connect_code_invalid`, `link_code_invalid`, `account_already_linked` or `notice_required`), and the chat's `kind` and `number` when known |
+| `conversation_notice_changed` | the administrator who published a text of the [recording notice](recording-chats.md), or changed the organisation or the contact in it | `language` and `version` of a new text; or `settings` (the names of the changed settings), followed by a row for each text that got a new version by it |
+| `conversation_notice_posted` | the service account that reported the notice in a chat, or that it is pinned or no longer pinned | `source_id`, `kind`, `number`, `language`, `version`, `pinned`, `posted_at`, `first_notice_at` (what was written before is not recorded), and `reported`: language, version and time of each notice the chat did not have yet. A change of `pinned` alone is written at most once a minute |
+
+`conversation_ingested` and `conversation_ingest_refused` are written at most once a minute per
+source, chat, account and code, `conversation_edit_suppressed` at most once a minute for the same
+messages. The next row counts the calls left out as `suppressed`; for sent messages the difference
+between the `totals` of two rows is everything stored between them.
+
+A change through an API key adds `api_key_id`, `agent_session_id`, and `on_behalf_of` or `autonomous`.
+No row holds a title, a name or a message.
+
 ### Meeting passage links
 
 | Event | Who acted | Details |
 |---|---|---|
-| `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's) and `conversation_id` (its transcript's), `trigger` (`delete` or `replace`), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
+| `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's) and `conversation_id` (its transcript's), `trigger` (`delete`, `replace`, or `retention`: the passage expired, and nobody acted), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
 | `meeting_passage_rule_links_added` | the person or agent whose transcript import or passage edit made the issue-key rule run | `number` (the meeting's) and `conversation_id` (its transcript's), and `links`: each link the rule made to an issue of another project, with its `id`, `issue_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous`. Keys the rule could not link are never named |
 | `meeting_proposal_decided` | the person or agent who accepted or rejected a meeting proposal | `number` (the meeting's), `proposal_id`, `kind` (`summary`, `decision`, `action_item` or `link`), `decision` (`accepted` or `rejected`), the proposal's `origin` (`agent` or `llm`); an accept adds `edited` and the id of what it made (`decision_id`, `issue_id`, `action_item_id` or `passage_link_id`); through an API key `api_key_id`, and `on_behalf_of` or `autonomous`. The proposed text is never in the row |
 
@@ -649,6 +716,8 @@ See [Incoming mail](incoming-mail/index.md).
 | `mail_in_source_rejected` | none (an HTTP source refused a request; at most one a minute per address, reason and source) | `reason`: `disabled`, `unknown_source`, `inactive_source`, `missing_secret`, `invalid_secret`, `secret_unreadable` or `secret_changed`; `source_id` when known |
 | `mail_reply_accepted`, `mail_reply_rejected` | the person whose reply address was used | `inbound_message_id`, the comment's journal id when one was added, the `reason` of a refusal, the trust level and `sender_mismatch` |
 | `mail_reply_addresses_revoked` | the administrator | the person whose reply addresses were revoked |
+| `project_conversation_retention_changed` | the person who changed how many days the project's chats are kept | `project_key`, `old` and `new` (days, or `null`: as long as the instance); through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
+| `project_conversation_suggestions_changed` | the person who switched [suggestions after new messages](../integrations/client-requests.md#suggestions-of-an-ai) on or off | `project_key`, `old` and `new`; through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
 | `project_reply_by_email_changed` | the person who changed the project's **Replies by e-mail** choice | `project_key`, `old` and `new` (`true`, `false`, or `null`: follow the instance default) |
 | `inbound_message_raw_read` | the administrator who downloaded a raw message or opened someone's original message | `inbound_message_id`, `source_id` |
 | `inbound_message_reprocessed` | the administrator who clicked **Process again** | `inbound_message_id`, `previous_reason` |

@@ -68,8 +68,8 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import AsyncIterator, Iterable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterable, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -125,6 +125,9 @@ REASON_RANK: dict[str, int] = {
             NotificationReason.AUTHOR,
             NotificationReason.PARTICIPANT,
             NotificationReason.WATCHING,
+            NotificationReason.REQUEST_ESCALATED,
+            NotificationReason.REQUEST_OVERDUE,
+            NotificationReason.REQUEST_ASSIGNED,
         )
     )
 }
@@ -132,6 +135,8 @@ _KIND_RANK: dict[str, int] = {kind: rank for rank, kind in enumerate(KINDS)}
 
 #: ``session.info`` key of the open :func:`batched` block: the update events it holds back.
 _BATCH_KEY = "notification_writer_batch"
+#: ``session.info`` key set inside a :func:`muted` block.
+_MUTED_KEY = "notification_writer_muted"
 
 _ATTR = "attr"
 _STATUS = "status_id"
@@ -172,10 +177,15 @@ class RowSpec:
     meeting_id: int | None = None
     #: What a ``system`` row is about, ``(type, id)``: kept as ``data["subject"]``.
     subject: tuple[str, int] | None = None
+    #: The chat of a ``conversation`` row, and the ids of its requests the row is about, by ``data`` key.
+    conversation_id: int | None = None
+    requests: dict[str, list[int]] = field(default_factory=dict)
 
     @property
     def group_key(self) -> str:
-        return group_key(self.kind, self.issue_id, self.meeting_id, subject=self.subject)
+        return group_key(
+            self.kind, self.issue_id, self.meeting_id, conversation_id=self.conversation_id, subject=self.subject
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,7 +251,7 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
     statements per event and a failed write here means a bug, not a state
     to recover from.)
     """
-    if event.kind not in ("created", "updated", "commented"):
+    if event.kind not in ("created", "updated", "commented") or session.info.get(_MUTED_KEY):
         return
     batch = session.info.get(_BATCH_KEY)
     if batch is not None and event.kind == "updated":
@@ -258,6 +268,17 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
             getattr(event.issue, "id", None),
             describe_error(exc),
         )
+
+
+@contextmanager
+def muted(session: AsyncSession) -> Iterator[None]:
+    """Write no notifications for the issue events inside the block; the changes themselves are written."""
+    before = session.info.get(_MUTED_KEY, False)
+    session.info[_MUTED_KEY] = True
+    try:
+        yield
+    finally:
+        session.info[_MUTED_KEY] = before
 
 
 @asynccontextmanager
@@ -334,7 +355,7 @@ async def _rows(session: AsyncSession, event: IssueEvent) -> list[RowSpec]:
     )
     automation = is_automation(actor)
     named = set(event.direct_recipient_ids)
-    rows = [_row_for(template, user, chosen[user.id], channels, automation and user.id not in named) for user in users]
+    rows = [row_for(template, user, chosen[user.id], channels, automation and user.id not in named) for user in users]
     return [row for row in rows if row is not None]
 
 
@@ -354,7 +375,7 @@ async def _recipients(session: AsyncSession, event: IssueEvent, candidates: dict
     return users
 
 
-def _row_for(
+def row_for(
     template: RowSpec,
     user: User,
     candidate: Candidate,
@@ -384,7 +405,7 @@ def _row_for(
 
 
 async def store(session: AsyncSession, rows: Sequence[RowSpec]) -> None:
-    """Write *rows* built outside the issue rules (meeting notifications), exactly as an event's rows are."""
+    """Write *rows* built outside the issue rules (meetings, requests of chats), exactly as an event's rows are."""
     await _store(session, rows)
 
 
@@ -483,7 +504,8 @@ async def _updated(session: AsyncSession, event: IssueEvent, found: _Candidates)
     if follower_kind is not None:
         found.followers(await _followers(session, issue), follower_kind)
     logins: list[str] = []
-    if _DESCRIPTION in attrs:
+    if _DESCRIPTION in attrs and not _is_git(event.actor):
+        # An edit $git mirrored is an outsider's text too: it never mentions anyone.
         # The full texts: the journal detail is cut at 500 characters, which
         # would miss later mentions and cut a login in two at the boundary.
         old_text = event.before.description if event.before is not None else attrs[_DESCRIPTION][0]
@@ -630,7 +652,7 @@ def _row_data(row: RowSpec) -> dict[str, Any]:
         data[EMAIL_ONLY_KEY] = True
     if row.subject is not None:
         data["subject"] = {"type": row.subject[0], "id": row.subject[1]}
-    return data
+    return data | row.requests
 
 
 async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[WrittenRow]:
@@ -656,6 +678,7 @@ async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[Wr
             "project_id": row.project_id,
             "issue_id": row.issue_id,
             "meeting_id": row.meeting_id,
+            "conversation_id": row.conversation_id,
             "journal_id": row.journal_id,
             "actor_id": row.actor_id,
             "group_key": row.group_key,

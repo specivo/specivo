@@ -65,9 +65,10 @@ Each action opens a small dialog that repeats the **Selected passages**:
   `wiki:ACME/page-name`. **The passages** either **discuss it** or **ask for work on it**.
 - **Create an issue from the passages**: **Tracker**, **Subject** and **Assignee (optional)**. The new
   issue links back to the passages either way. **Copy the quote into the issue** puts the words in its
-  description too. It is not ticked when the meeting is open only to its participants or the project
-  is public, because everyone who can see the new issue would read the copied words; the dialog says
-  why. In a meeting with a [redaction](meeting-review.md#redacted-text) the words are never copied:
+  description too, and only while it is ticked does the dialog offer them as the subject: untick it, and
+  the offered subject goes (one you typed or changed stays). It is not ticked when the meeting is open only to its participants or the project
+  is public, because more people may read the issue than the transcript; the dialog says why. Beside the box
+  it also says: "Everyone who can see the new issue will read the copied words." In a meeting with a [redaction](meeting-review.md#redacted-text) the words are never copied:
   the box cannot be ticked, and the issue gets only the link to the passages (and, in the meeting's
   own project, a `meeting:ACME/12#p34` reference in its description). The same holds over the API
   and for AI agents, whatever they ask for; the answer says the quote was not copied because the
@@ -150,8 +151,9 @@ Agents can list a project's open action items that no issue tracks with the know
 
 ## Quotes on issues and pages
 
-An issue or a wiki page that passages are linked to shows a **Meetings** block, with the number of
-quotes:
+An issue or a wiki page that passages are linked to shows a **Conversations** block, with the number of
+quotes. Messages linked from [chats](../integrations/chats.md) stand there too, and each quote says whether
+it is from a meeting or a chat. For a quote of a meeting:
 
 - each quote shows its parts in time order, with "…" marking the words left out between them;
 - the speaker and the time of each passage; the time plays the recording from there (or opens the
@@ -159,9 +161,10 @@ quotes:
 - a **Not verified** badge when the transcript is not [verified](meeting-review.md#marking-a-transcript-verified);
 - **Show more** opens a long quote, and **Read the rest in the meeting** follows a quote that was cut.
 
-Readers who may not open the meeting do not see the block at all, not even that it exists.
+Readers see only quotes of meetings and chats they may open. When there are none, the block is not on the
+page at all.
 
-![The Meetings block on an issue](../../assets/img/issue-meeting-quotes.webp)
+![The Conversations block on an issue](../../assets/img/issue-conversations.webp)
 
 ## Meetings in the link graph
 
@@ -169,13 +172,14 @@ Meetings are part of the project's [link graph](../wiki/history-linking.md#seein
 
 - A meeting is drawn as a rounded square in its own colour, named **Meeting** in the legend.
 - The issues and pages it is attached to, and those its passages are linked to, connect to it
-  ("discussed in"), and so do its version and sprint ("meeting for"). **Meetings**, under **Show
-  links**, shows or hides these lines.
+  ("discussed in"), and so do its version and sprint ("meeting for"). **Meetings and chats**, under
+  **Show links**, shows or hides these lines.
 
 For AI agents, `specivo_get_links` takes a meeting (`meeting:ACME/12`) and returns the passage, the
 excerpt and the quote of each link. The **context pack** of an issue or a page
 (`specivo_context_pack`) lists the passages linked to it, verified transcripts and recent meetings
-first. `specivo_show_issue` and `specivo_read_wiki` add a **Meetings** line with up to five quotes.
+first. `specivo_show_issue` and `specivo_read_wiki` add a **Conversations** line with up to five
+quotes, from meetings and chats together.
 
 The people who spoke in a meeting can count in **who knows about it** (`specivo_who_knows`) when the
 project adds `meeting_speaker` to its people in the link graph. It is off by default; there is no box

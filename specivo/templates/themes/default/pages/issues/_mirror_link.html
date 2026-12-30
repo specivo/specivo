@@ -10,19 +10,37 @@
   <h3 class="sidebar-field-label sp-mirror-link-title" id="sp-mirror-link-title">{% trans forge=forge_name %}On %(forge)s{% endtrans %}</h3>
   <div class="sp-mirror-link-row">
     {{ forge_icon(mirror_link.provider) }}
-    {% if mirror_link.state == 'linked' %}
+    {% if mirror_link.state in ('linked', 'transferred') %}
     <a class="sp-mirror-link-ref" href="{{ mirror_link.url }}" target="_blank" rel="noopener noreferrer" data-testid="issue-mirror-link-ref">{{ ref }}<span class="sp-visually-hidden"> {% trans %}(opens in a new tab){% endtrans %}</span></a>
     {% else %}
     <span class="sp-mirror-link-ref" data-testid="issue-mirror-link-ref">{{ ref }}</span>
     {% endif %}
   </div>
   {% if mirror_link.state != 'linked' %}
-  <p class="sp-mirror-link-note" data-testid="issue-mirror-link-note">{% trans %}No longer linked to this issue.{% endtrans %}</p>
+  <p class="sp-mirror-link-note" data-testid="issue-mirror-link-note">
+    {%- if mirror_link.state == 'transferred' -%}
+    {% trans forge=forge_name %}Transferred on %(forge)s to a repository not connected here. Later changes are not followed.{% endtrans %}
+    {%- elif mirror_link.state == 'deleted_on_forge' -%}
+    {% trans forge=forge_name %}Deleted on %(forge)s. This issue stays.{% endtrans %}
+    {%- else -%}
+    {% trans %}No longer linked to this issue.{% endtrans %}
+    {%- endif -%}
+  </p>
+  {% endif %}
+  {% if mirror_link.differs and mirror_link.state == 'linked' %}
+  {% set field_names = {
+    "subject": _("Subject"), "description": _("Description"), "tracker": _("Tracker"), "priority": _("Priority"),
+    "status": _("Status"), "assignee": _("Assignee"), "version": _("Version"),
+  } %}
+  <p class="sp-mirror-link-note sp-mirror-link-differs" data-testid="issue-mirror-differs">
+    <strong>{% trans forge=forge_name %}Different on %(forge)s:{% endtrans %}</strong>
+    {% for name in mirror_link.differs %}{{ field_names[name] }}{{ ", " if not loop.last }}{% endfor %}
+  </p>
   {% endif %}
   {% if mirror_link.reporter_login %}
   <p class="sp-mirror-link-reporter" data-testid="issue-mirror-reporter">
     {%- trans %}Reported by{% endtrans %}
-    {% if mirror_link.reporter_url and mirror_link.state == 'linked' -%}
+    {% if mirror_link.reporter_url and mirror_link.state != 'issue_deleted' -%}
     <a href="{{ mirror_link.reporter_url }}" target="_blank" rel="noopener noreferrer">{{ mirror_link.reporter_login }}<span class="sp-visually-hidden"> {% trans %}(opens in a new tab){% endtrans %}</span></a>
     {%- else -%}
     <span>{{ mirror_link.reporter_login }}</span>

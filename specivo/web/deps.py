@@ -22,6 +22,7 @@ from specivo.core.app_url import base_path, prefixed, redirect_destination, stri
 from specivo.core.app_url import safe_next_path as safe_next_path
 from specivo.core.colour_contrast import readable_text_on
 from specivo.core.database import DB_SESSION
+from specivo.core.email_address import readable_email
 from specivo.core.middleware import (
     ANONYMOUS_READER_STATE_KEY,
     ROBOTS_INDEX,
@@ -369,7 +370,9 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
     if SHARED_DIR.exists():
         loaders.append(FileSystemLoader(str(SHARED_DIR)))
 
+    from specivo.web.clients_navigation import clients_navigation_context
     from specivo.web.project_navigation import project_navigation_context
+    from specivo.web.requests_navigation import requests_navigation_context
 
     templates = Jinja2Templates(
         directory=str(TEMPLATES_DIR / "default"),
@@ -378,6 +381,8 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
             _header_notifications_context,
             _search_engine_context,
             project_navigation_context,
+            clients_navigation_context,
+            requests_navigation_context,
         ],
     )
     templates.env.loader = ChoiceLoader(loaders)
@@ -475,6 +480,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
 
     # Text colour (dark or white) that reads best on a user-chosen fill
     templates.env.filters["text_on"] = readable_text_on
+    templates.env.filters["readable_email"] = readable_email
 
     # Timezone-aware datetime filters
     templates.env.filters["localtime"] = _localtime
@@ -706,6 +712,12 @@ async def get_current_user_optional(
     from specivo.web.project_navigation import load_project_navigation_for_path
 
     await load_project_navigation_for_path(request, db, user_obj)
+    from specivo.web.clients_navigation import load_clients_navigation
+
+    await load_clients_navigation(request, db, user_obj)
+    from specivo.web.requests_navigation import load_requests_navigation
+
+    await load_requests_navigation(request, db, user_obj)
     return user_obj
 
 
@@ -715,7 +727,8 @@ def renders_full_page(request: Request) -> bool:
     Everything the page frame needs (the timer, the bell, the project
     sidebar) is loaded only then; other methods and htmx partials skip the
     queries. A form that answers a ``POST`` with the page again (a 422
-    re-render) shows the frame without them.
+    re-render) shows the frame without them, unless it asks for them with
+    ``page_frame.load_for_answer``.
     """
     return request.method == "GET" and not request.headers.get("hx-request")
 
@@ -729,16 +742,16 @@ def renders_full_page(request: Request) -> bool:
 ACTIVE_TIMER_STATE_KEY = "active_timer"
 
 
-async def load_active_timer(request: Request, db: AsyncSession, user: object) -> None:
+async def load_active_timer(request: Request, db: AsyncSession, user: object, *, answer: bool = False) -> None:
     """Load *user*'s running timer for the page header, once per request.
 
     Called from ``get_current_user_optional``, which every signed-in page goes
     through. Only full page loads need it: other methods and htmx partials do
     not render the header, so they skip the query. The context processor
     ``_active_timer_context`` hands the result to every template as
-    ``active_timer``.
+    ``active_timer``. *answer*: a ``POST`` that answers with a page (``page_frame.load_for_answer``).
     """
-    if not renders_full_page(request):
+    if not (answer or renders_full_page(request)):
         return
     if hasattr(request.state, ACTIVE_TIMER_STATE_KEY):
         return
@@ -765,7 +778,7 @@ class HeaderNotifications:
     live_announcements: bool
 
 
-async def load_header_notifications(request: Request, db: AsyncSession, user: object) -> None:
+async def load_header_notifications(request: Request, db: AsyncSession, user: object, *, answer: bool = False) -> None:
     """Count *user*'s unread notifications for the header bell, once per full page load.
 
     The same guard as ``load_active_timer``: only a ``GET`` that is not an htmx
@@ -773,9 +786,9 @@ async def load_header_notifications(request: Request, db: AsyncSession, user: ob
     grouped ``count`` on the user's own rows; the meetings rule costs more only
     when some unread row is about a meeting, ``NotificationStore.counts``). The bell's badge is therefore right
     without JavaScript on every signed-in page; the component keeps it current
-    from there.
+    from there. *answer*: as for ``load_active_timer``.
     """
-    if not renders_full_page(request):
+    if not (answer or renders_full_page(request)):
         return
     if hasattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY):
         return

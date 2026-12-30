@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.time_window import TIME_WINDOW
 from specivo.core.constants import ENTITY_LINKS_DEFAULT_LIMIT, ENTITY_LINKS_MAX_LIMIT
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.security import get_current_user
 from specivo.core.time_window import TimeWindow
@@ -20,7 +22,7 @@ from specivo.schemas.links import (
     TypedLinkIn,
     TypedLinkOut,
 )
-from specivo.services.entity_link_kinds import KIND_SIMILAR
+from specivo.services.entity_link_kinds import with_suggestions
 from specivo.services.entity_link_model import NodeKey
 from specivo.services.entity_link_nodes import HubReader
 from specivo.services.entity_link_service import (
@@ -41,6 +43,28 @@ _DIRECTION = Query(
     description="in (backlinks, relations towards it, parent and children), out, or both",
 )
 _DEPTH = Query(1, ge=1, le=2, description="1, or 2 to expand issue and wiki-page neighbours once more")
+_EXPAND_CHATS = Query(
+    True,
+    description=(
+        "With depth=2 and kinds naming a kind of the chats (discussed_in, requested_in, with_client, wrote_in): "
+        "also read the chats met on the way. false keeps each a leaf, with its client when with_client is read; "
+        "a chat as the root still lists its links"
+    ),
+)
+
+
+class _Hops(NamedTuple):
+    """How far a read goes from its root."""
+
+    depth: int
+    expand_chats: bool
+
+
+def _hops(depth: int = _DEPTH, expand_chats: bool = _EXPAND_CHATS) -> _Hops:
+    return _Hops(depth, expand_chats)
+
+
+_HOPS = Depends(_hops)
 _KINDS = Query(
     None,
     description=(
@@ -48,8 +72,9 @@ _KINDS = Query(
         + ", ".join(sorted(ALL_KINDS))
         + ". When omitted, every kind except the structured-node ones (tagged, in_component, in_metadata, "
         "targets_version, in_sprint, assigned_to, mentions, and the people edges authored, commented, edited, "
-        "logged_time that a project switches on in graph_people_edges), which add tag, component, metadata, "
-        "version, sprint, user and concept nodes with their degree, and except similar (suggested links), which "
+        "logged_time, spoke_in and wrote_in that a project switches on in graph_people_edges, and the client "
+        "ones with_client and client_of), which add tag, component, metadata, version, sprint, user, concept "
+        "and client nodes with their degree, and except similar (suggested links), which "
         "comes only when named or with include_suggestions=true"
     ),
 )
@@ -79,26 +104,25 @@ async def _graph(
     user: User,
     root: NodeKey,
     direction: str,
-    depth: int,
+    hops: _Hops,
     kinds: str | None,
     limit: int,
     include_suggestions: bool,
     window: TimeWindow,
 ) -> LinkGraphOut:
-    parsed = _parse_kinds(kinds)
-    if include_suggestions:
-        parsed = sorted(set(parsed or ITEM_KINDS) | {KIND_SIMILAR})
+    parsed, defaults = with_suggestions(_parse_kinds(kinds), ITEM_KINDS, include_suggestions)
     graph = await _service.get_links(
         db,
         user,
         root,
         direction=direction,
-        depth=depth,
+        depth=hops.depth,
         kinds=parsed,
         limit=limit,
-        default_kinds=ITEM_KINDS,
+        default_kinds=defaults,
         suggestions=include_suggestions,
         window=window,
+        expand_chats=hops.expand_chats,
     )
     return LinkGraphOut.model_validate(graph.as_dict())
 
@@ -107,13 +131,13 @@ async def _graph(
 async def get_issue_links(
     issue_ref: str,
     direction: str = _DIRECTION,
-    depth: int = _DEPTH,
+    hops: _Hops = _HOPS,
     kinds: str | None = _KINDS,
     limit: int = _LIMIT,
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
     window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> LinkGraphOut:
     """Links of an issue: what it links to (text links, relations, parent, children, attachments,
     commits, pull requests) and what links to it (backlinks from issues, comments and wiki pages).
@@ -124,7 +148,7 @@ async def get_issue_links(
     422 for ``since`` after ``until``, or ``as_of`` with either.
     """
     root = await resolve_root(db, current_user, issue_ref)
-    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions, window)
+    return await _graph(db, current_user, root, direction, hops, kinds, limit, include_suggestions, window)
 
 
 @router.get("/projects/{project_key}/wiki/{slug}/links/", response_model=LinkGraphOut)
@@ -132,20 +156,20 @@ async def get_wiki_page_links(
     project_key: str,
     slug: str,
     direction: str = _DIRECTION,
-    depth: int = _DEPTH,
+    hops: _Hops = _HOPS,
     kinds: str | None = _KINDS,
     limit: int = _LIMIT,
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
     window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> LinkGraphOut:
     """Links of a wiki page: what it links to and what links to it (backlinks), filtered for the caller.
 
     ``since``, ``until`` and ``as_of`` as on the issue route.
     """
     root = await resolve_root(db, current_user, wiki_ref(project_key, slug))
-    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions, window)
+    return await _graph(db, current_user, root, direction, hops, kinds, limit, include_suggestions, window)
 
 
 @router.get("/links/", response_model=LinkGraphOut)
@@ -156,20 +180,21 @@ async def get_links(
         max_length=600,
         description=(
             "The root: ACME-12, wiki:ACME/slug, decision:ACME/<number>, tag:ACME/<name>, component:ACME/<value>, "
-            "metadata:ACME/<key>/<value>, version:ACME/<name>, sprint:ACME/<name> or user:<login>"
+            "metadata:ACME/<key>/<value>, version:ACME/<name>, sprint:ACME/<name>, user:<login>, "
+            "meeting:ACME/<number>, chat:ACME/<number> or client:<key>"
         ),
     ),
     direction: str = _DIRECTION,
-    depth: int = _DEPTH,
+    hops: _Hops = _HOPS,
     kinds: str | None = _KINDS,
     limit: int = _LIMIT,
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
     window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> LinkGraphOut:
     """Links of any node the link graph can start from: an issue, a wiki page, or a tag, component, metadata
-    value, version, sprint or user (whose members are listed). The graph view uses it to expand a hub node.
+    value, version, sprint, user or client (whose members are listed). The graph view uses it to expand a hub node.
 
     A root the caller may not see is not found, as on the issue and wiki page routes.
     """
@@ -177,7 +202,7 @@ async def get_links(
         root = await resolve_root(db, current_user, ref, hubs=True)
     except ValueError as exc:
         raise ValidationError(str(exc), field="ref") from None
-    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions, window)
+    return await _graph(db, current_user, root, direction, hops, kinds, limit, include_suggestions, window)
 
 
 @router.get("/projects/{project_key}/links/", response_model=LinkGraphOut)
@@ -188,7 +213,7 @@ async def get_project_links(
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
     window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> LinkGraphOut:
     """The project's link graph: its most linked issues and wiki pages with their links, filtered for the caller.
 
@@ -203,11 +228,9 @@ async def get_project_links(
     hubs = HubReader(db, current_user)
     if not (await hubs.issues_readable(project.id) or await hubs.wiki_readable(project.id)):
         raise NotFoundError("Project not found")
-    parsed = _parse_kinds(kinds)
-    if include_suggestions:
-        parsed = sorted(set(parsed or ITEM_KINDS) | {KIND_SIMILAR})
+    parsed, defaults = with_suggestions(_parse_kinds(kinds), ITEM_KINDS, include_suggestions)
     graph = await _service.get_project_graph(
-        db, current_user, project.id, kinds=parsed, limit=limit, default_kinds=ITEM_KINDS, window=window
+        db, current_user, project.id, kinds=parsed, limit=limit, default_kinds=defaults, window=window
     )
     return LinkGraphOut.model_validate(graph.as_dict())
 

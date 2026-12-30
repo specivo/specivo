@@ -137,7 +137,7 @@ Send JSON. Specivo uses these events:
 
 | Forge | Events |
 |---|---|
-| GitHub | Pushes (branches and tags), Pull requests, Pull request reviews, Check runs, Check suites, Workflow runs, Workflow jobs, Deployments, Deployment statuses, Branch or tag creation, Releases; Issues when you [mirror issues](github-issue-mirror.md) |
+| GitHub | Pushes (branches and tags), Pull requests, Pull request reviews, Check runs, Check suites, Workflow runs, Workflow jobs, Deployments, Deployment statuses, Branch or tag creation, Releases; Issues and Issue comments when you [mirror issues](github-issue-mirror.md) |
 | GitLab | Push events, Tag push events, Merge request events (approvals included), Pipeline events, Job events, Deployment events, Releases events |
 | Gitea, Forgejo | Push, Create, Release, Pull request, Pull request reviewed (approved, rejected, comment), Workflow run and Workflow job (Actions) where the server offers them |
 
@@ -644,7 +644,7 @@ id. Entries are kept for 30 days.
 
 | Status | Meaning |
 |---|---|
-| **Accepted** | Received and queued; processing is still to come. A delivery that is still here after five minutes is queued again automatically (the check runs every five minutes), for example after the task queue was down. |
+| **Accepted** | Received and queued; processing is still to come. A delivery that is still here after five minutes is queued again automatically (the check runs every minute), for example after the task queue was down. |
 | **Processed** | Handled. The details say what was linked and what each command did. |
 | **Ignored** | Received but nothing to do; the details say why. |
 | **Failed** | Could not be handled. A delivery that failed while being processed is accepted again when the forge redelivers it; one whose body was not a JSON object stays failed. |

@@ -15,6 +15,8 @@ current permissions:
   reader may see it now (``notification_render_patterns``), with the same
   fallback; an incoming mail alert only while the reader is an administrator
   (``notification_render_inbound``);
+* for a ``conversation`` row, the chat, only when the reader may open it now
+  (``notification_render_chats``), with the same fallback;
 * the journal, with the private note rule (``view_private_notes`` in the
   project, or the reader wrote it); an unreadable journal gives no excerpt
   and no anchor;
@@ -53,11 +55,12 @@ from specivo.models.meeting import Meeting
 from specivo.models.notification import Notification, NotificationKind, NotificationReason
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import notification_render_chats as render_chats
 from specivo.services import notification_render_inbound as render_inbound
 from specivo.services import notification_render_patterns as render_patterns
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, is_parent_change, lookup_key
 from specivo.services.metadata_fields import humanise
-from specivo.services.permission_service import Permission, projects_granting
+from specivo.services.private_note_access import batch_grants
 from specivo.services.user_listing import visible_users_clause
 
 logger = logging.getLogger(__name__)
@@ -232,6 +235,7 @@ class NotificationRenderer:
         changes = {r.id: _combined_changes(r.data or {}) for r in accessible}
         names = await self._lookups(session, reader, accessible, changes)
         views = [self._view(r, issues, journals, actors.get(r.id, {}), changes.get(r.id, []), names) for r in rows]
+        views = await render_chats.complete(session, reader, views, rows)
         views = render_patterns.with_patterns(_with_meetings(views, rows, meetings), rows, patterns)
         return render_inbound.with_inbound(views, rows, reader, await render_inbound.source_names(session, rows))
 
@@ -265,16 +269,10 @@ class NotificationRenderer:
             return {}
         stmt = select(Journal).where(id_in(Journal.id, wanted))
         found = {j.id: j for j in (await session.execute(stmt)).scalars() if wanted.get(j.id) == j.issue_id}
-        private_projects = {
-            j.project_id for j in found.values() if j.is_private and j.user_id != reader.id and j.issue_id in issues
-        }
-        allowed: set[int] = set()
-        if private_projects:
-            projects = {p.id: p for _, p in issues.values() if p.id in private_projects}
-            allowed = await projects_granting(session, reader, projects.values(), Permission.VIEW_PRIVATE_NOTES)
-        return {
-            jid: j for jid, j in found.items() if not j.is_private or j.user_id == reader.id or j.project_id in allowed
-        }
+        private_projects = {j.project_id for j in found.values() if j.is_private}
+        projects = {p.id: p for _, p in issues.values() if p.id in private_projects}
+        grants = await batch_grants(session, reader, projects.values())
+        return {jid: j for jid, j in found.items() if grants.allows(j)}
 
     async def _row_actors(
         self, session: AsyncSession, reader: User, rows: Sequence[Notification]

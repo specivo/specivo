@@ -13,8 +13,30 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 # Kept equal to the constants in ``specivo.models.notification`` (a unit test checks).
-Kind = Literal["mention", "assignment", "new_issue", "comment", "status_change", "issue_change", "meeting", "system"]
-Reason = Literal["mentioned", "assigned", "mirrored", "reply", "author", "watching", "participant", "administrator"]
+Kind = Literal[
+    "mention",
+    "assignment",
+    "new_issue",
+    "comment",
+    "status_change",
+    "issue_change",
+    "meeting",
+    "conversation",
+    "system",
+]
+Reason = Literal[
+    "mentioned",
+    "assigned",
+    "mirrored",
+    "reply",
+    "author",
+    "watching",
+    "participant",
+    "request_escalated",
+    "request_overdue",
+    "request_assigned",
+    "administrator",
+]
 Category = Literal["direct", "comments", "changes", "system"]
 State = Literal["inbox", "unread", "done", "all"]
 Action = Literal["read", "unread", "done", "undone"]
@@ -37,10 +59,11 @@ class NotificationProjectOut(_FromView):
 
 
 class NotificationSubjectOut(_FromView):
-    """What the notification is about: an issue, a meeting (``ref`` ``meeting:ACME/12``), a recurring pattern,
+    """What the notification is about: an issue, a meeting (``ref`` ``meeting:ACME/12``), a chat
+    (``conversation``, ``chat:ACME/7``), a recurring pattern,
     or an administration page (``admin``, an incoming mail alert)."""
 
-    type: Literal["issue", "meeting", "recurring_pattern", "admin"] = "issue"
+    type: Literal["issue", "meeting", "conversation", "recurring_pattern", "admin"] = "issue"
     ref: str
     title: str
     url: str

@@ -158,16 +158,19 @@ async def test_ai_usage_on_such_an_issue_is_hidden_from_an_administrator(
     assert await service.visible_entries_clause(db_session, world.admin, world.on) is None
 
 
-async def test_with_no_project_s_issue_tracking_off_an_administrator_gets_no_clause(
+async def test_with_no_project_s_issue_tracking_off_an_administrator_keeps_the_rollup(
     db_session: AsyncSession, world: World
 ) -> None:
-    """No clause means the spend reports and budgets read the daily rollup (0.19.0), not the raw entries."""
+    """The spend reports and budgets read the daily rollup, not the raw entries: only deleted projects are left out."""
     from specivo.models.project import EnabledModule
+    from specivo.services.ai_usage_rollup import usage_source
 
     db_session.add(EnabledModule(project_id=world.off.id, name="issue_tracking"))
     await db_session.flush()
     service = AiUsageService()
-    assert await service.visible_entries_clause_any(db_session, world.admin) is None
+    clause = await service.visible_entries_clause_any(db_session, world.admin)
+    assert clause is not None and usage_source([clause]).rollup is True
+    assert set(await db_session.scalars(select(AiUsageEntry.id).where(clause))) >= set(world.usage.values())
     assert await service.visible_entries_clause(db_session, world.admin, world.off) is None
 
 
@@ -189,7 +192,7 @@ async def test_project_counts_files_and_the_dashboard_leave_such_an_issue_out(
 async def test_with_no_entry_on_a_hidden_issue_the_administrator_keeps_the_rollup(
     db_session: AsyncSession, world: World
 ) -> None:
-    """MOB's module stays off, but once no entry sits on one of its issues nothing is hidden: no clause."""
+    """MOB's module stays off, but once no entry sits on one of its issues nothing is hidden."""
     from sqlalchemy import delete
 
     from specivo.services.ai_usage_rollup import usage_source
@@ -199,7 +202,8 @@ async def test_with_no_entry_on_a_hidden_issue_the_administrator_keeps_the_rollu
     assert hidden is not None and usage_source([hidden]).rollup is False
     await db_session.execute(delete(AiUsageEntry).where(AiUsageEntry.id == world.usage["off"]))
     await db_session.flush()
-    assert await service.visible_entries_clause_any(db_session, world.admin) is None
+    clause = await service.visible_entries_clause_any(db_session, world.admin)
+    assert clause is not None and usage_source([clause]).rollup is True
     assert await service.visible_entries_clause(db_session, world.admin, world.off) is None
 
 

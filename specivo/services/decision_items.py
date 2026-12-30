@@ -39,7 +39,7 @@ from specivo.models.journal import Journal
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.project import Project
 from specivo.schemas.excerpt import parts_out
-from specivo.services import acting_principal
+from specivo.services import acting_principal, private_note_access
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
 from specivo.services.entity_link_types import (
     ISSUE,
@@ -50,7 +50,6 @@ from specivo.services.entity_link_types import (
     parse_item_ref,
     resolve_item_ref,
 )
-from specivo.services.permission_service import Permission, check_permission, projects_granting
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -159,9 +158,8 @@ async def resolve_source(session: AsyncSession, actor: User, ref: str) -> Source
     journal = await session.scalar(
         select(Journal).where(parent == item[1], Journal.sequence == parsed.anchor.number, Journal.notes.is_not(None))
     )
-    if journal is None or not await note_readable(session, actor, journal):
+    if journal is None or not await _note_readable(session, actor, journal):
         raise _missing(CODE_SOURCE_NOT_FOUND, "source", ref)
-    await _person_reads_note(session, actor, journal)
     return Source(journal_id=journal.id, item=item)
 
 
@@ -270,31 +268,12 @@ async def materialize(
     return replace(source, excerpt_id=excerpt.id, passage=None)
 
 
-async def note_readable(session: AsyncSession, user: User, journal: Journal) -> bool:
-    """Whether *user* may read the comment *journal*: not private, their own, or ``view_private_notes``."""
-    if not journal.is_private or journal.user_id == user.id:
+async def _note_readable(session: AsyncSession, user: User, journal: Journal) -> bool:
+    """Whether *user* may read *journal*, given access to its parent item."""
+    if not journal.is_private:
         return True
-    return await check_permission(user, journal.project_id, Permission.VIEW_PRIVATE_NOTES, session)
-
-
-async def _person_reads_note(session: AsyncSession, actor: User, journal: Journal) -> None:
-    """An agent acting for a person names a private comment only when the person may read it too (403, audited)."""
-    from specivo.models.user import User as UserModel
-
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or not principal.acts_for_someone_else or not journal.is_private:
-        return
-    person = await session.get(UserModel, principal.on_behalf_of_id)
-    if person is not None and await note_readable(session, person, journal):
-        return
-    await acting_principal.refuse(
-        session,
-        actor,
-        principal,
-        Permission.MANAGE_DECISIONS,
-        journal.project_id,
-        acting_principal.CODE_NOT_PERMITTED,
-    )
+    grant = await private_note_access.project_grant(session, user, journal.project_id)
+    return grant.allows(journal.is_private, journal.user_id == user.id)
 
 
 # ---------------------------------------------------------------------------
@@ -484,15 +463,8 @@ def _journal_parent(journal: Journal) -> NodeKey:
 
 
 async def readable_notes(session: AsyncSession, reader: User, journals: list[Journal]) -> set[int]:
-    """The ids of the comments among *journals* *reader* may read (see :func:`note_readable`), in one query at most."""
-    allowed = await _private_note_projects(session, reader, journals)
-    return {j.id for j in journals if not j.is_private or j.user_id == reader.id or j.project_id in allowed}
-
-
-async def _private_note_projects(session: AsyncSession, reader: User, journals: list[Journal]) -> set[int]:
-    """The projects of the others' private comments among *journals* in which *reader* may read them."""
-    wanted = {j.project_id for j in journals if j.is_private and j.user_id != reader.id}
-    if not wanted:
-        return set()
-    projects = (await session.execute(select(Project).where(Project.id.in_(wanted)))).scalars()
-    return await projects_granting(session, reader, list(projects), Permission.VIEW_PRIVATE_NOTES)
+    """The readable comments among *journals*, with permissions resolved in batches."""
+    grants = await private_note_access.grants_for_projects(
+        session, reader, {j.project_id for j in journals if j.is_private}
+    )
+    return {j.id for j in journals if grants.allows(j)}

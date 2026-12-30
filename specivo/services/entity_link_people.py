@@ -14,11 +14,13 @@ Setting value       Edge kind        From       Read from
 ``wiki_editor``     ``edited``       wiki page  ``wiki_contents.author_id`` (every version)
 ``time_logger``     ``logged_time``  issue      ``time_entries`` the reader may read
 ``meeting_speaker`` ``spoke_in``     meeting    ``speakers.user_id`` of meetings the reader may open
+``conversation_speaker`` ``wrote_in`` chat      ``speakers.user_id`` of chats the reader may open
 ==================  ===============  =========  =========================================
 
 Each edge points from the item at the ``user`` hub; its ``at`` is the newest
 contribution it counts (for ``spoke_in``, the meeting's start;
-``entity_link_speakers``, which also says who may see it). With a time window only the contributions inside it
+``entity_link_speakers``, which also says who may see it;
+``wrote_in`` is ``entity_link_writers``). With a time window only the contributions inside it
 count (with ``as_of``, those made by then), so the count, ``at`` and whether
 the edge exists at all follow the window.
 
@@ -49,7 +51,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Select, false, func, literal, or_, select, true, union
+from sqlalchemy import Select, false, func, literal, select, true, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
@@ -58,8 +60,11 @@ from specivo.models.project import Project
 from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
-from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
+from specivo.services import private_note_access
+from specivo.services.entity_link_conversation_type import CONVERSATION
+from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge, ids_of
 from specivo.services.entity_link_speakers import KIND_SPOKE_IN, SpeakerReader
+from specivo.services.entity_link_writers import KIND_WROTE_IN, WriterReader
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
@@ -74,8 +79,16 @@ COMMENTER = "commenter"
 WIKI_EDITOR = "wiki_editor"
 TIME_LOGGER = "time_logger"
 MEETING_SPEAKER = "meeting_speaker"
+CONVERSATION_SPEAKER = "conversation_speaker"
 #: Every value the setting takes, in the order the form and the API list them.
-PEOPLE_EDGE_VALUES: tuple[str, ...] = (AUTHOR, COMMENTER, WIKI_EDITOR, TIME_LOGGER, MEETING_SPEAKER)
+PEOPLE_EDGE_VALUES: tuple[str, ...] = (
+    AUTHOR,
+    COMMENTER,
+    WIKI_EDITOR,
+    TIME_LOGGER,
+    MEETING_SPEAKER,
+    CONVERSATION_SPEAKER,
+)
 
 KIND_AUTHORED = "authored"
 KIND_COMMENTED = "commented"
@@ -88,11 +101,12 @@ KIND_OF_VALUE: dict[str, str] = {
     WIKI_EDITOR: KIND_EDITED,
     TIME_LOGGER: KIND_LOGGED_TIME,
     MEETING_SPEAKER: KIND_SPOKE_IN,
+    CONVERSATION_SPEAKER: KIND_WROTE_IN,
 }
 VALUE_OF_KIND = {kind: value for value, kind in KIND_OF_VALUE.items()}
 PEOPLE_KINDS = frozenset(KIND_OF_VALUE.values())
-#: The kinds read from core tables in one statement each (``spoke_in`` is ``entity_link_speakers``).
-_ROW_KINDS = PEOPLE_KINDS - {KIND_SPOKE_IN}
+#: The kinds read from core tables in one statement each; the others are read from what was said.
+_ROW_KINDS = PEOPLE_KINDS - {KIND_SPOKE_IN, KIND_WROTE_IN}
 
 _ISSUE = "issue"
 _WIKI_PAGE = "wiki_page"
@@ -105,6 +119,7 @@ ITEM_TYPE_OF_KIND = {
     KIND_EDITED: _WIKI_PAGE,
     KIND_LOGGED_TIME: _ISSUE,
     KIND_SPOKE_IN: _MEETING,
+    KIND_WROTE_IN: CONVERSATION,
 }
 
 
@@ -204,17 +219,13 @@ async def describe_people(
 async def frontier_people_edges(
     hubs: HubReader, nodes: Iterable[NodeKey], direction: str, kinds: frozenset[str], cap: int
 ) -> list[_RawEdge]:
-    """The people edges of the issues, wiki pages and meetings among *nodes*, one query per kind for all of them.
+    """The people edges of the items among *nodes*, one query per kind for all of them.
 
     People edges point out of an item, so a read of ``direction="in"`` has none.
     """
     if direction == "in" or not kinds & PEOPLE_KINDS:
         return []
-    nodes = list(nodes)
-    issues = {node[1] for node in nodes if node[0] == _ISSUE}
-    pages = {node[1] for node in nodes if node[0] == _WIKI_PAGE}
-    meetings = {node[1] for node in nodes if node[0] == _MEETING}
-    edges, hit = await hubs.people.item_edges(issues, pages, kinds, cap, meetings=meetings)
+    edges, hit = await hubs.people.item_edges(nodes, kinds, cap)
     hubs.capped = hubs.capped or hit
     return edges
 
@@ -298,11 +309,13 @@ class PeopleReader:
         self.session: AsyncSession = hubs.session
         self.user: User = hubs.user
         self._enabled: dict[str, list[int]] = {}
-        self._private_notes: list[int] | None = None
+        self._settings: dict[int, list[Any]] | None = None
+        self._private_notes: ColumnElement[bool] | None = None
         self._entries_loaded = False
         self._entries: ColumnElement[bool] | None = None
         self._statuses: bool | None = None
         self.speakers = SpeakerReader(self)
+        self.writers = WriterReader(self)
 
     # -- what the reader may count ----------------------------------------------
 
@@ -312,17 +325,30 @@ class PeopleReader:
         Logged time counts only where the time tracking module is on too.
         """
         if kind not in self._enabled:
-            value = VALUE_OF_KIND[kind]
-            rows = await self.session.execute(
-                select(Project.id).where(Project.settings.contains({PEOPLE_EDGES_SETTING: [value]}))
-            )
-            ids = set(rows.scalars())
+            ids = {project for project, values in (await self._switched_on()).items() if VALUE_OF_KIND[kind] in values}
             if kind == KIND_LOGGED_TIME and ids:
                 from specivo.services.permission_service import projects_with_module
 
                 ids = await projects_with_module(self.session, ids, "time_tracking")
             self._enabled[kind] = sorted(ids)
         return self._enabled[kind]
+
+    async def _switched_on(self) -> dict[int, list[Any]]:
+        """The people edges of every project that shows any, read once for all kinds."""
+        if self._settings is None:
+            setting = Project.settings[PEOPLE_EDGES_SETTING]
+            rows = await self.session.execute(
+                select(Project.id, setting).where(Project.settings.has_key(PEOPLE_EDGES_SETTING))
+            )
+            self._settings = {project: values for project, values in rows if isinstance(values, list)}
+        return self._settings
+
+    async def named(self, user_ids: Iterable[int]) -> set[int]:
+        """The real people among *user_ids* that every viewer may list (no anonymous user)."""
+        from specivo.services.nameable_users import listable_by_viewers
+
+        listed = await listable_by_viewers(self.session, self.user, set(user_ids))
+        return {uid for uid, person in listed.items() if not person.is_anonymous}
 
     async def statuses_visible(self) -> bool:
         """Whether the reader is shown who can no longer sign in (:func:`shows_status`), read once."""
@@ -338,19 +364,12 @@ class PeopleReader:
         return await describe_people(self.session, ids, statuses=await self.statuses_visible())
 
     async def _readable_notes(self) -> ColumnElement[bool]:
-        """Journals the reader may read: not private, their own, or in a project granting *View private notes*."""
+        """Journals the reader may count, with note rights loaded for the enabled projects in one batch."""
         if self._private_notes is None:
-            from specivo.services.permission_service import Permission, projects_granting
-
             ids = await self.enabled_projects(KIND_COMMENTED)
-            projects = list((await self.session.execute(select(Project).where(Project.id.in_(ids)))).scalars())
-            granted = await projects_granting(self.session, self.user, projects, Permission.VIEW_PRIVATE_NOTES)
-            self._private_notes = sorted(granted)
-        return or_(
-            Journal.is_private.is_(False),
-            Journal.user_id == self.user.id,
-            Journal.project_id.in_(self._private_notes),
-        )
+            grants = await private_note_access.grants_for_projects(self.session, self.user, ids)
+            self._private_notes = grants.clause()
+        return self._private_notes
 
     async def _readable_entries(self) -> ColumnElement[bool] | None:
         """The time entries the reader may read (``view_time_entries``); None: every one."""
@@ -387,33 +406,32 @@ class PeopleReader:
     # -- reads ----------------------------------------------------------------------
 
     async def item_edges(
-        self,
-        issues: set[int],
-        pages: set[int],
-        kinds: Iterable[str],
-        limit: int,
-        *,
-        meetings: Iterable[int] = (),
+        self, nodes: Iterable[NodeKey], kinds: Iterable[str], limit: int
     ) -> tuple[list[_RawEdge], bool]:
-        """The people edges of many issues, pages and meetings (the reader filters the items), one read per kind.
+        """The people edges of the issues, pages, meetings and chats among *nodes* (the reader filters the items).
 
-        At most *limit* people per item and kind, those with the most
+        One read per kind. At most *limit* people per item and kind, those with the most
         contributions first. Returns the edges and whether an item had more.
         """
         if not shows_people(self.user):
             return [], False
         edges: list[_RawEdge] = []
         hit = False
-        meeting_ids = set(meetings)
-        if KIND_SPOKE_IN in kinds and meeting_ids:
-            edges, hit = await self.speakers.item_edges(meeting_ids, limit)
-        for kind in sorted(set(kinds) & _ROW_KINDS):
-            ids = issues if ITEM_TYPE_OF_KIND[kind] == _ISSUE else pages
+        nodes = list(nodes)
+        for kind in sorted(set(kinds) & PEOPLE_KINDS):
+            ids = ids_of(nodes, ITEM_TYPE_OF_KIND[kind])
             if ids:
-                found, kind_hit = await self._kind_edges(kind, ids, limit)
+                found, kind_hit = await self._edges_of_kind(kind, ids, limit)
                 edges.extend(found)
                 hit = hit or kind_hit
         return edges, hit
+
+    async def _edges_of_kind(self, kind: str, ids: set[int], limit: int) -> tuple[list[_RawEdge], bool]:
+        if kind == KIND_SPOKE_IN:
+            return await self.speakers.item_edges(ids, limit)
+        if kind == KIND_WROTE_IN:
+            return await self.writers.item_edges(ids, limit)
+        return await self._kind_edges(kind, ids, limit)
 
     async def _kind_edges(self, kind: str, ids: set[int], limit: int) -> tuple[list[_RawEdge], bool]:
         """The people edges of one *kind* from the items *ids*: at most *limit* per item, most contributions first."""
@@ -452,6 +470,8 @@ class PeopleReader:
         edges: list[_RawEdge] = []
         if KIND_SPOKE_IN in kinds:
             edges.extend(await self.speakers.member_edges(person_id, cap))
+        if KIND_WROTE_IN in kinds:
+            edges.extend(await self.writers.member_edges(person_id, cap))
         for kind in sorted(set(kinds) & _ROW_KINDS):
             rows = (await self.contributions(kind)).subquery()
             found = (
@@ -480,6 +500,9 @@ class PeopleReader:
         if KIND_SPOKE_IN in kinds:
             # Meetings are items of their own type: their count adds to the union's.
             counts.update(await self.speakers.degrees(ids))
+        if KIND_WROTE_IN in kinds:
+            for person, chats in (await self.writers.degrees(ids)).items():
+                counts[person] += chats
         parts: list[Any] = []
         for kind in sorted(set(kinds) & _ROW_KINDS):
             rows = (await self.contributions(kind)).subquery()

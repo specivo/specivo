@@ -259,6 +259,7 @@
 .sp-mirror-link-row { display: flex; align-items: center; gap: var(--sp-space-xs); min-width: 0; }
 .sp-forge-icon { flex: none; width: 1rem; height: 1rem; color: var(--sp-text-primary); }
 .sp-mirror-link-ref { font-weight: 600; overflow-wrap: anywhere; }
+.sp-mirror-link-differs strong { font-weight: 600; color: var(--sp-text-primary); }
 .sp-mirror-link-note,
 .sp-mirror-link-reporter { margin: var(--sp-space-xs) 0 0; color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); overflow-wrap: anywhere; }
 .sp-badge-forge { display: inline-block; margin-left: var(--sp-space-xs); padding: 0 6px; border: 1px solid var(--sp-border); border-radius: 4px; color: var(--sp-text-secondary); font-size: 0.72rem; font-weight: 500; white-space: nowrap; }

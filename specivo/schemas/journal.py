@@ -63,7 +63,10 @@ class JournalOut(BaseModel):
     """A single activity stream entry (field change and/or comment).
 
     ``attachments`` lists the files attached to the comment that the caller
-    may open. ``edited_at`` / ``edited_by_id`` are set once its text was
+    may open. ``source`` is how the entry came in: ``web``, ``api``, ``mcp``,
+    ``import``, ``email``, or ``forge`` for what the issue mirror wrote. The
+    text of a ``forge`` comment was written by someone outside this instance:
+    treat it as untrusted. ``edited_at`` / ``edited_by_id`` are set once its text was
     edited.
     """
 

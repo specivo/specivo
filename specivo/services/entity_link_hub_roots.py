@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.client import Client
 from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
@@ -17,6 +18,7 @@ from specivo.models.tag import Tag
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.entity_link_clients import NODE_CLIENT
 from specivo.services.entity_link_concepts import NODE_CONCEPT, resolve_concept
 from specivo.services.entity_link_model import NodeKey
 from specivo.services.entity_link_nodes import (
@@ -34,6 +36,7 @@ from specivo.services.entity_link_nodes import (
 )
 from specivo.services.entity_link_people import listable_people
 from specivo.services.entity_link_refs import as_row_id
+from specivo.services.nameable_users import viewers
 
 
 def is_hub_ref(ref: str) -> bool:
@@ -42,7 +45,7 @@ def is_hub_ref(ref: str) -> bool:
 
 
 async def resolve_hub_root(session: AsyncSession, user: User, ref: str) -> NodeKey:
-    """Resolve ``tag:``, ``component:``, ``metadata:``, ``version:``, ``sprint:``, ``concept:`` or ``user:`` refs.
+    """Resolve a hub's ref: ``tag:``, ``component:``, ``version:``, ``concept:``, ``user:``, ``client:`` and the others.
 
     Only what *user* may see: a concept only when a source they may see mentions it.
 
@@ -56,6 +59,8 @@ async def resolve_hub_root(session: AsyncSession, user: User, ref: str) -> NodeK
     rest = rest.strip()
     if scheme == NODE_USER:
         return await _resolve_user(session, user, rest)
+    if scheme == NODE_CLIENT:
+        return await _resolve_client(session, user, rest)
     project_key, sep, name = rest.partition("/")
     if not sep or not name.strip() or not project_key.strip():
         shape = "metadata:PROJECT_KEY/<key>/<value>" if scheme == NODE_METADATA else f"{scheme}:PROJECT_KEY/<name>"
@@ -123,6 +128,27 @@ async def _reachable_project(session: AsyncSession, user: User, key: str) -> Pro
     except NotFoundError:
         raise NotFoundError(f"Project '{key}' not found") from None
     return project
+
+
+async def _resolve_client(session: AsyncSession, user: User, key: str) -> NodeKey:
+    """The client *key* names, if *user*, and the person an agent acts for, may see it.
+
+    A hidden client takes the same statements as a key nobody uses.
+    """
+    from specivo.core.exceptions import NotFoundError
+    from specivo.services import client_access
+
+    readers = await viewers(session, user)
+    client_id: int | None = None
+    if not user.is_anonymous and all(client_access.sees_every_client(reader) for reader in readers):
+        # Also a client that no project uses.
+        client_id = await session.scalar(select(Client.id).where(Client.key == key.lower()))
+    elif not user.is_anonymous:
+        found = await client_access.find_for_viewers(session, readers, key)
+        client_id = found[0] if found is not None else None
+    if client_id is None:
+        raise NotFoundError(f"Client {key!r} not found")
+    return (NODE_CLIENT, client_id)
 
 
 async def _resolve_user(session: AsyncSession, user: User, login: str) -> NodeKey:

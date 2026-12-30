@@ -1,6 +1,6 @@
 [project]
 name = "specivo"
-version = "0.22.1"
+version = "0.23.0"
 description = "Your team's knowledge, finally findable. Self-hosted project tracking, wiki, and search that understands what you wrote."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -108,6 +108,10 @@ filterwarnings = [
 target-version = "py314"
 line-length = 120
 extend-exclude = ["alembic/versions"]
+
+[tool.ruff.per-file-target-version]
+# Runs on any machine with Python 3.10 or later.
+"scripts/replay_github_issues.py" = "py310"
 
 [tool.ruff.format]
 # Code samples in Markdown docs are laid out by hand.
@@ -240,11 +244,18 @@ allowed_importers = ["specivo.search.vectors"]
 ignore_imports = ["specivo.models -> specivo.models.vectors"]
 
 [[tool.importlinter.contracts]]
-name = "Transcript parsers stay pure (no ORM, no database)"
+name = "Transcript and chat export parsers stay pure (no ORM, no database)"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["specivo.conversations.transcripts"]
+source_modules = ["specivo.conversations.transcripts", "specivo.conversations.exports"]
 forbidden_modules = ["specivo.models", "specivo.core.database"]
+
+[[tool.importlinter.contracts]]
+name = "Working hours stay pure (no ORM, no database)"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["specivo.services.working_hours"]
+forbidden_modules = ["specivo.models", "specivo.core", "specivo.conversations", "specivo.schemas"]
 
 # The conversations boundary (wiki conversations-design-storage-and-scaling, "What option B enforces now").
 # Core reaches conversations through the facade and the schemas only; tests/unit/test_conversations_import_contracts.py
@@ -253,7 +264,11 @@ forbidden_modules = ["specivo.models", "specivo.core.database"]
 name = "Core reaches conversations only through its facade and schemas"
 type = "protected"
 protected_modules = [
+    "specivo.conversations.access",
+    "specivo.conversations.search",
+    "specivo.conversations.chat_policy",
     "specivo.conversations.cross_schema_allowlist",
+    "specivo.conversations.exports",
     "specivo.conversations.ids",
     "specivo.conversations.models",
     "specivo.conversations.policy",

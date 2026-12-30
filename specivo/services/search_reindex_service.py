@@ -3,7 +3,9 @@
 Re-fires the per-table ``*_search_vector_update`` triggers (installed by
 migration 0025) by touching the source column, in id-range batches committed
 one by one, so no transaction outlives a batch and an interrupted run resumes
-where it stopped. Scoped to one project or the whole instance.
+where it stopped. The chunks of meetings and chats come last, project by
+project: they are the conversations package's, which writes their vectors
+itself. Scoped to one project or the whole instance.
 
 Used by the admin/project reindex Celery task and the ``reindex_fts`` CLI.
 """
@@ -12,12 +14,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.core.task_limits import raise_if_soft_limit_reached
 from specivo.services import maintenance_jobs as jobs
 
@@ -42,6 +46,10 @@ _TARGETS = [
     ),
 ]
 
+#: The last step, which is no table of core.
+_CONVERSATIONS = "conversation_chunks"
+_KEYS = [*(target[0] for target in _TARGETS), _CONVERSATIONS]
+
 ProgressCb = Callable[[dict[str, int]], Awaitable[None] | None]
 
 #: Rows re-tokenised per committed batch: a fraction of a second of trigger work each.
@@ -58,7 +66,7 @@ async def reindex_fts(
     task_id: str | None = None,
     requested_by_id: int | None = None,
 ) -> dict[str, int]:
-    """Rebuild ``search_vector`` for issues, wiki_contents and search_chunks.
+    """Rebuild ``search_vector`` for issues, wiki_contents, search_chunks and the chunks of conversations.
 
     Touches the trigger source column in ascending-id batches and commits each
     batch on its own, with the job's cursor (``maintenance_jobs``, job
@@ -82,11 +90,12 @@ async def reindex_fts(
         requested=jobs.Requested(by_id=requested_by_id),
     )
     await session.commit()
-    counts: dict[str, int] = {key: int(run.stats.get(key, 0)) for key, _, _, _ in _TARGETS}
+    counts: dict[str, int] = {key: int(run.stats.get(key, 0)) for key in _KEYS}
 
     try:
         for target in _remaining_targets(run.cursor):
             await _reindex_target(session, run, target, project_id, batch_size, counts, progress_cb)
+        await _reindex_conversations(session, run, project_id, batch_size, counts, progress_cb)
     except jobs.STOPPED as exc:
         await jobs.record_failure(session, run, exc)
         raise
@@ -100,8 +109,7 @@ async def reindex_fts(
 
 def _remaining_targets(cursor: dict[str, Any]) -> list[tuple[str, str, str, str]]:
     """The targets still to do: from the cursor's one on, or all of them."""
-    keys = [key for key, _, _, _ in _TARGETS]
-    first = keys.index(cursor["target"]) if cursor.get("target") in keys else 0
+    first = _KEYS.index(cursor["target"]) if cursor.get("target") in _KEYS else 0
     return _TARGETS[first:]
 
 
@@ -141,12 +149,49 @@ async def _reindex_target(
         last_id = max(rows)
         counts[key] += len(rows)
         await jobs.advance(session, run, {"target": key, "last_id": last_id}, len(rows), dict(counts))
-        await session.commit()
-        if progress_cb is not None:
-            report = {**counts, "total": sum(counts.values()), "estimated_total": run.total or 0}
-            result = progress_cb(report)
-            if result is not None:
-                await result
+        await _commit_batch(session, run, counts, progress_cb)
+
+
+async def _commit_batch(
+    session: AsyncSession, run: jobs.JobRun, counts: dict[str, int], progress_cb: ProgressCb | None
+) -> None:
+    await session.commit()
+    if progress_cb is not None:
+        done = sum(counts.values())
+        # The chunks of conversations are not in the estimate: it must not read as less than what is done.
+        result = progress_cb({**counts, "total": done, "estimated_total": max(run.total or 0, done)})
+        if result is not None:
+            await result
+
+
+async def _reindex_conversations(
+    session: AsyncSession,
+    run: jobs.JobRun,
+    project_id: int | None,
+    batch_size: int,
+    counts: dict[str, int],
+    progress_cb: ProgressCb | None,
+) -> None:
+    """The last step: the chunks of meetings and chats, project by project, a committed batch at a time."""
+    cursor = run.cursor if run.cursor.get("target") == _CONVERSATIONS else {}
+    current = int(cursor.get("project_id", 0))
+    after = (str(cursor["kind"]), uuid.UUID(cursor["last_id"])) if cursor else None
+    projects: list[int] = [] if project_id is None else [project_id]
+    if project_id is None:
+        rows = await session.execute(text("SELECT id FROM projects WHERE id >= :first ORDER BY id"), {"first": current})
+        projects = list(rows.scalars())
+    for one in projects:
+        after = after if one == current else None
+        while True:
+            raise_if_soft_limit_reached()
+            done = await conversations.reindex_search_language(session, one, after, batch_size)
+            if not done:
+                break
+            after = done[-1]
+            counts[_CONVERSATIONS] += len(done)
+            place = {"target": _CONVERSATIONS, "project_id": one, "kind": after[0], "last_id": str(after[1])}
+            await jobs.advance(session, run, place, len(done), dict(counts))
+            await _commit_batch(session, run, counts, progress_cb)
 
 
 async def _expected_rows(session: AsyncSession, project_id: int | None) -> tuple[int | None, bool]:

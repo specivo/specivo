@@ -99,7 +99,9 @@ class SettingsService:
             await session.execute(select(func.count()).select_from(User).where(real_users_clause()))
         ).scalar_one()
         active_projects = (
-            await session.execute(select(func.count()).select_from(Project).where(Project.status == 1))
+            await session.execute(
+                select(func.count()).select_from(Project).where(Project.status == 1, Project.deleting_at.is_(None))
+            )
         ).scalar_one()
 
         return {

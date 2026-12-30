@@ -1,8 +1,8 @@
 """The status line of issue mirroring per repository, for the Repositories tab and the API.
 
 :func:`mirror_status_for` computes it for every repository of a page in one
-statement: the latest mirrored issue its reader may see, the latest failed ``issues`` delivery
-(its reason code, never payload text), how many ``issues`` deliveries wait,
+statement: the latest mirrored issue its reader may see, the latest failed ``issues`` or
+``issue_comment`` delivery (its reason code, never payload text), how many of them wait,
 and how many were dropped for a full backlog in the last 30 days.
 """
 
@@ -21,7 +21,7 @@ from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     DELIVERY_FAILED,
     DELIVERY_IGNORED,
-    ISSUES_EVENT,
+    MIRROR_EVENTS,
     RepositoryDelivery,
     RepositoryIntegration,
 )
@@ -76,7 +76,7 @@ async def mirror_status_for(
         select(func.json_build_object("at", delivery.c.processed_at, "reason", delivery.c.reason))
         .where(
             delivery.c.integration_id == integration.c.id,
-            delivery.c.event == ISSUES_EVENT,
+            delivery.c.event.in_(MIRROR_EVENTS),
             delivery.c.status == DELIVERY_FAILED,
         )
         .order_by(delivery.c.processed_at.desc().nulls_last(), delivery.c.id.desc())
@@ -99,7 +99,7 @@ async def mirror_status_for(
                 ),
             )
         )
-        .where(d2.c.integration_id == integration.c.id, d2.c.event == ISSUES_EVENT)
+        .where(d2.c.integration_id == integration.c.id, d2.c.event.in_(MIRROR_EVENTS))
         .scalar_subquery()
     )
     rows = await session.execute(

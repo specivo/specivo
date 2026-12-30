@@ -7,7 +7,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,9 +28,10 @@ from specivo.models.search_impression import CHANNEL_API
 from specivo.models.user import User
 from specivo.schemas.links import LinkGraphOut
 from specivo.schemas.search import SearchFilters, SearchResponse, SearchResult, count_is_lower_bound
-from specivo.services import search_impressions, search_projects, search_trace
+from specivo.services import search_impressions, search_projects, search_trace, search_unified
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.entity_link_query import expand_hits
+from specivo.services.search_passages import KINDS_OF_SCOPE, PassageFilters, parse_filters
 from specivo.services.search_service import SearchService
 from specivo.services.security_audit_service import SecurityAuditService
 
@@ -154,21 +155,27 @@ class _SearchRequest:
     offset: int
     limit: int
     filters: SearchFilters | None
+    #: What narrows it to some passages of meetings and chats.
+    passages: PassageFilters
     #: Whether a tag filter is given (a tag-only listing when there is no query).
     tagged: bool
 
 
-async def _run_search(
-    db: AsyncSession, user: User, req: _SearchRequest
-) -> tuple[list[SearchResult], int, dict[str, int], bool]:
+async def _run_search(db: AsyncSession, user: User, req: _SearchRequest) -> search_unified.SearchPage:
     """Run *req* in the service method its query and mode call for.
 
-    ``(items, total, counts per type, whether the total is a lower bound)``.
     Without a query it is a filter listing (tagged items, else issues);
     with one, the mode picks keyword, semantic or hybrid search. Semantic
     search reports no counts per type. Semantic and hybrid search report a
     lower-bound total when they stopped before they saw every match.
     """
+    search_unified.check_filters(req.scope, req.passages, req.filters)
+    if req.query.strip():
+        project_ids = [req.project_id] if req.project_id is not None else req.project_ids
+        wanted = search_unified.SearchRequest(
+            req.query, req.mode, req.scope, project_ids, req.offset, req.limit, req.filters, req.passages
+        )
+        return await search_unified.search(db, user, wanted)
     common: dict[str, Any] = {
         "session": db,
         "user": user,
@@ -178,18 +185,11 @@ async def _run_search(
         "limit": req.limit,
         "filters": req.filters,
     }
-    if not req.query.strip():
-        if req.tagged:
-            # Tag-only listing — issues + wiki, ordered by recency.
-            return *await _service.filter_tagged(**common, scope=req.scope), False
-        # Metadata/attribute-only listing — no full-text term.
-        return *await _service.filter_issues(**common), False
-    if req.mode == "semantic":
-        page = await _service.semantic_search(**common, query=req.query, scope=req.scope)
-        return page.results, page.total, {}, page.total_is_lower_bound
-    if req.mode == "hybrid":
-        return await _service.hybrid_page(**common, query=req.query, scope=req.scope)
-    return *await _service.search(**common, query=req.query, scope=req.scope), False
+    if req.tagged:
+        # Tag-only listing — issues + wiki, ordered by recency.
+        return search_unified.SearchPage(*await _service.filter_tagged(**common, scope=req.scope))
+    # Metadata/attribute-only listing — no full-text term.
+    return search_unified.SearchPage(*await _service.filter_issues(**common))
 
 
 async def _audit_search(
@@ -268,6 +268,7 @@ async def _log_search(db: AsyncSession, request: Request, user: User, req: _Sear
             offset=req.offset,
             project_id=_single_project(req),
             filters=search_impressions.filter_names(req.filters)
+            + req.passages.names()
             + (["projects"] if len(req.project_ids or ()) > 1 else []),
             trace=ran.trace,
         )
@@ -311,7 +312,11 @@ async def search(  # noqa: PLR0913
             "Overrides project_key."
         ),
     ),
-    scope: str = Query("all", pattern="^(all|issues|wiki|comments|attachments|decisions)$", description="Search scope"),
+    scope: str = Query(
+        "all",
+        pattern="^(all|issues|wiki|comments|attachments|decisions|conversations|meetings|chats)$",
+        description="Search scope; `conversations` is meetings and chats",
+    ),
     mode: str = Query("keyword", pattern="^(keyword|semantic|hybrid)$", description="Search mode"),
     offset: int = Query(0, ge=0, le=MAX_SEARCH_OFFSET, description="Pagination offset"),
     limit: int = Query(25, ge=1, le=100, description="Pagination limit"),
@@ -329,6 +334,27 @@ async def search(  # noqa: PLR0913
     updated_before: datetime | None = Query(None, description="Issues updated before"),
     metadata: str | None = Query(None, description="JSONB containment filter (JSON string)"),
     tag: list[str] = Query(default=[], description="Real-tag name(s) to filter by (AND logic)"),
+    # Filters of meetings and chats: any of them leaves only passages in the results
+    kind: Literal["meeting", "chat"] | None = Query(None, description="Only passages of meetings, or of chats"),
+    speaker: str | None = Query(
+        None, max_length=200, description="Who said it: a login, a name in the conversation, or `me`"
+    ),
+    client: str | None = Query(None, max_length=100, description="Only this client's chats and meetings, by its key"),
+    conversation: str | None = Query(
+        None, max_length=200, description="Only this conversation: `chat:ACME/7` or `meeting:ACME/12`"
+    ),
+    thread: int | None = Query(None, gt=0, le=2**63 - 1, description="Only this thread of a chat (its id)"),
+    date_from: str | None = Query(
+        None,
+        max_length=64,
+        description=(
+            "Said or written from this ISO date or date-time on, in your time zone. Without date_from and date_to, "
+            "meetings and chats are searched for the last 12 months (`window` in the answer)"
+        ),
+    ),
+    date_to: str | None = Query(
+        None, max_length=64, description="Said or written up to this ISO date (all of that day) or date-time"
+    ),
     expand: int = Query(
         0,
         ge=0,
@@ -342,7 +368,7 @@ async def search(  # noqa: PLR0913
     _budget: None = Depends(_search_budget),
     db: AsyncSession = DB_SESSION,
 ) -> SearchResponse:
-    """Search across issues and wiki pages.
+    """Search across issues, wiki pages, comments, attachments, decisions, meetings and chats.
 
     Supports three modes:
     - keyword: Full-text search using PostgreSQL tsvector (default)
@@ -354,7 +380,8 @@ async def search(  # noqa: PLR0913
     what each is linked to and from in the link graph, one hop (the shape of
     ``GET /issues/{ref}/links/``, at most 10 neighbours, tags, versions and
     other structured nodes as leaves), filtered for the caller.
-    Access control enforces per-project visibility rules.
+    Access control enforces per-project visibility rules; what was said in a
+    meeting or a chat is found only by those who may open it.
 
     Every caller is metered per client address, in every mode (429 with
     ``Retry-After`` over the limit). A visitor without an account may use
@@ -406,7 +433,7 @@ async def search(  # noqa: PLR0913
     ) or bool(tag_names)
 
     # Tags attach only to issues and wiki pages; coerce non-taggable scopes.
-    if tag_names and scope not in ("issues", "wiki"):
+    if tag_names and scope not in ("issues", "wiki", *KINDS_OF_SCOPE):
         scope = "all"
 
     if not q.strip() and not has_filters:
@@ -425,9 +452,20 @@ async def search(  # noqa: PLR0913
         limit=limit,
         filters=filters if has_filters else None,
         tagged=bool(tag_names),
+        passages=parse_filters(
+            kind=kind,
+            speaker=speaker,
+            client=client,
+            conversation=conversation,
+            thread=thread,
+            date_from=date_from,
+            date_to=date_to,
+            time_zone=user.timezone,
+        ),
     )
     with search_trace.tracing() as trace:
-        items, total_count, type_counts, lower_bound = await _run_search(db, user, search_request)
+        page = await _run_search(db, user, search_request)
+    items, total_count, type_counts = page.results, page.total, page.type_counts
 
     # Audit log the search query. Skipped for anonymous visitors, and this is
     # the guard that matters most: unlike ``log_event``, ``log_search_query``
@@ -442,11 +480,12 @@ async def search(  # noqa: PLR0913
         for index, graph in (await expand_hits(db, user, items)).items():
             items[index].links = LinkGraphOut.model_validate(graph.as_dict())
 
-    total_count, lower_bound = _reported_total(q, mode, total_count, lower_bound)
+    total_count, lower_bound = _reported_total(q, mode, total_count, page.total_is_lower_bound)
     return SearchResponse(
         total_count=total_count,
         total_is_lower_bound=lower_bound,
         offset=offset,
         limit=limit,
         items=items,
+        window=page.window,
     )

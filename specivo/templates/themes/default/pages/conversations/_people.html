@@ -1,0 +1,12 @@
+{# The People tab: who wrote in the chat and who they are. #}
+{% from "components/macros.html" import pagination %}
+<h2 class="sp-meeting-panel-title">{% trans %}People in the chat{% endtrans %} <span class="sp-meeting-count">{{ people_total }}</span></h2>
+<p class="sp-chat-lead">{% trans %}Everyone chooses their own name in a chat app. Say who each person is: messages of the project's members count as staff, all others as a client's.{% endtrans %}</p>
+{% if people %}
+<ul class="sp-chat-people" role="list" data-testid="people-list">
+  {% for person in people %}{% include "pages/conversations/_person.html" %}{% endfor %}
+</ul>
+{{ pagination(people_total, paging, chat_url, query="tab=people") }}
+{% else %}
+<p class="sp-meeting-none" data-testid="people-empty">{% trans %}Nobody has written in the chat yet.{% endtrans %}</p>
+{% endif %}

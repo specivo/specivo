@@ -15,7 +15,8 @@ from typing import Any, Literal
 
 from tests.integration.leak_world import CanaryWorld
 
-Args = Callable[[CanaryWorld], dict[str, Any]]
+#: The arguments, from the world the suite built (the canary world, or the chats of ``chat_leak_world``).
+Args = Callable[[Any], dict[str, Any]]
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,8 @@ class McpRead:
     skip_readers: tuple[str, ...] = ()
     #: The call names the meeting's ref itself: its refusal may echo it, and must equal a missing meeting's.
     echoes_ref: bool = False
+    #: The answer to somebody outside is the one they get once the restricted items are gone.
+    like_without: bool = False
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,13 @@ MCP_READS: tuple[McpRead, ...] = (
         "meeting_speakers.list", "specivo_meeting_speakers", lambda cw: {"ref": _ref(cw)}, ("speaker",), echoes_ref=True
     ),
     McpRead(
+        "read_conversation",
+        "specivo_read_conversation",
+        lambda cw: {"ref": _ref(cw)},
+        ("passage", "decision"),
+        echoes_ref=True,
+    ),
+    McpRead(
         "meeting_speech.status",
         "specivo_meeting_speech",
         lambda cw: {"ref": _ref(cw), "op": "status"},
@@ -144,7 +154,7 @@ MCP_READS: tuple[McpRead, ...] = (
         "search.canary",
         "specivo_search",
         lambda cw: {"query": "CANARY", "project_key": cw.key, "mode": "keyword"},
-        absent_for_all=True,
+        ("title",),
     ),
     McpRead(
         "search.semantic",
@@ -167,7 +177,7 @@ MCP_READS: tuple[McpRead, ...] = (
     McpRead(
         "agenda",
         "specivo_agenda",
-        lambda cw: {"since": "2026-11-29", "until": "2026-12-02", "kinds": ["meeting"]},
+        lambda cw: {"since": "2026-11-29", "until": "2026-12-02", "kinds": ["meeting", "request"]},
         ("title",),
     ),
     McpRead(
@@ -328,7 +338,13 @@ MCP_RESOURCES: tuple[McpResource, ...] = (
 )
 
 #: Tools near the area that serve no meeting content or write nothing in it, with the reason.
+_CHATS = "chats, not meetings: swept with members and outsiders in "
 MCP_EXEMPT: dict[str, str] = {
+    "specivo_list_conversations": f"{_CHATS}test_mcp_conversations.py",
+    "specivo_conversation_people": f"{_CHATS}test_mcp_conversations.py",
+    "specivo_conversation_requests": f"{_CHATS}test_mcp_conversation_requests.py",
+    "specivo_conversation_report": f"{_CHATS}test_mcp_conversation_requests.py",
+    "specivo_ingest_messages": f"{_CHATS}test_mcp_conversation_ingest.py",
     "specivo_link": "writes graph edges between issues and pages; a meeting is not a target (refused as not found, see MCP_WRITES link_passage)",  # noqa: E501
     "specivo_link_suggestion": "needs an embedding model; no meeting feature uses one in 0.18",
 }

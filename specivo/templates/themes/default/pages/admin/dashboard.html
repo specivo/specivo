@@ -123,49 +123,18 @@
 <div class="flash flash-error" role="status" data-testid="admin-audit-retention-failing">{% trans count=audit_retention_failures %}Audit log retention has failed {{ count }} day in a row: old months stay in the database. Look for audit_retention_failed in the audit log and the worker log; a long query on the audit log usually holds the lock it needs.{% pluralize %}Audit log retention has failed {{ count }} days in a row: old months stay in the database. Look for audit_retention_failed in the audit log and the worker log; a long query on the audit log usually holds the lock it needs.{% endtrans %}</div>
 {% endif %}
 
-{# Conversation partitions: per kind, its months with row estimates and sizes #}
-{% if conversation_partitions %}
-<section class="sp-partitions" data-testid="admin-partitions" aria-labelledby="admin-partitions-heading">
-  <h2 id="admin-partitions-heading" class="sp-partitions__heading">{% trans %}Conversation storage{% endtrans %}</h2>
-  <p class="sp-stat-note">{% trans %}Month partitions of the conversation tables, per kind. Rows are the database's estimate, sizes include indexes.{% endtrans %}</p>
-  {% for entry in conversation_partitions %}
-  <div class="sp-partitions__kind" data-testid="admin-partitions-{{ entry.kind }}">
-    <h3 class="sp-partitions__kind-name">{{ entry.kind }}{% if not entry.in_use %} <span class="sp-stat-note">({% trans %}not in use{% endtrans %})</span>{% endif %}</h3>
-    {% if entry.missing_next_month %}
-    <p class="sp-stat-note sp-stat-note--warning" role="status" data-testid="admin-partitions-missing">{% trans %}Next month's partitions are missing. The daily partition task, or a restart of the Celery worker, creates them.{% endtrans %}</p>
-    {% endif %}
-    {% if entry.blocked_months %}
-    <p class="sp-stat-note sp-stat-note--warning" role="status" data-testid="admin-partitions-blocked">{% trans %}History rows of another month point into these months, so they stay in the default partition and retention keeps them:{% endtrans %} {% for month in entry.blocked_months %}{{ month.strftime("%Y-%m") }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
-    {% endif %}
-    <div class="sp-table-scroll">
-      <table class="issue-table">
-        <thead>
-          <tr>
-            <th scope="col">{% trans %}Month{% endtrans %}</th>
-            <th scope="col">{% trans %}Rows (estimate){% endtrans %}</th>
-            <th scope="col">{% trans %}Size{% endtrans %}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for usage in entry.months %}
-          <tr data-testid="admin-partitions-month">
-            <td>{{ usage.month.strftime("%Y-%m") }}</td>
-            <td>{% if usage.rows is none %}&mdash;{% else %}{{ "{:,}".format(usage.rows) }}{% endif %}</td>
-            <td>{{ usage.bytes | filesizeformat }}</td>
-          </tr>
-          {% endfor %}
-          <tr data-testid="admin-partitions-default">
-            <td>{% trans %}Other months (default){% endtrans %}</td>
-            <td>{% if entry.default.rows is none %}&mdash;{% else %}{{ "{:,}".format(entry.default.rows) }}{% endif %}</td>
-            <td>{{ entry.default.bytes | filesizeformat }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-  {% endfor %}
-</section>
+{% if replica_status %}
+<p class="sp-stat-note" data-testid="admin-replica-status">
+  {% trans %}Read replica{% endtrans %} ·
+  {% if replica_status == "ok" %}{% trans %}Available{% endtrans %}
+  {% elif replica_status == "lagging" %}{% trans %}Lagging{% endtrans %}
+  {% elif replica_status == "unreachable" %}{% trans %}Unavailable{% endtrans %}
+  {% elif replica_status in ("starting", "recovering") %}{% trans %}Checking{% endtrans %}
+  {% else %}{% trans %}Status unknown{% endtrans %}{% endif %}
+</p>
 {% endif %}
+
+{% include "pages/admin/_conversation_partitions.html" %}
 
 {# Admin sections #}
 <h2 style="font-family:var(--sp-font-display);font-size:var(--sp-font-size-lg);font-weight:600;margin-bottom:var(--sp-space-lg);">{% trans %}Administration{% endtrans %}</h2>
@@ -368,6 +337,16 @@
     <div class="admin-card-body">
       <h3>{% trans %}Incoming mail{% endtrans %}</h3>
       <p>{% trans %}Replies by e-mail, the mail sources and the log of every message received.{% endtrans %}</p>
+      <span class="manage-link">{% trans %}Manage{% endtrans %} &rarr;</span>
+    </div>
+  </a>
+  <a href="{{ base }}/admin/conversations/" class="admin-card" style="text-decoration:none;color:inherit;" data-testid="admin-conversations-card">
+    <div class="admin-card-icon gold">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 01-8 8H4l2-3a8 8 0 1115-5z"/><path d="M9 11h8M9 14h5"/></svg>
+    </div>
+    <div class="admin-card-body">
+      <h3>{% trans %}Conversations{% endtrans %}</h3>
+      <p>{% trans %}Bots that record chats, the recording notice, retention and erasure requests.{% endtrans %}</p>
       <span class="manage-link">{% trans %}Manage{% endtrans %} &rarr;</span>
     </div>
   </a>

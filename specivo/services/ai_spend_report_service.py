@@ -186,7 +186,7 @@ from specivo.services.ai_spend_planning import (
     planning_visibility,
 )
 from specivo.services.ai_usage_rollup import grouped_sums, usage_source
-from specivo.services.ai_usage_service import AiUsageService, issue_subtree_clause, unpriced_models
+from specivo.services.ai_usage_service import AiUsageService, issue_subtree_clause, live_usage_projects, unpriced_models
 from specivo.services.api_key_scope import is_global_admin
 
 if TYPE_CHECKING:
@@ -315,6 +315,7 @@ def system_conditions(date_from: date, date_to: date, filters: ReportFilters) ->
         AiUsageEntry.usage_date >= date_from,
         AiUsageEntry.usage_date <= date_to,
         AiUsageEntry.excluded_at.is_(None),
+        live_usage_projects(),
         *filters.conditions(),
     ]
 

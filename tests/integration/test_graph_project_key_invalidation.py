@@ -16,6 +16,7 @@ from specivo.services.entity_link_key_refresh import (
 )
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.link_graph_admin_service import run_full_rebuild, unindexed_project_ids
+from specivo.services.project_purge import request_purge
 from specivo.services.project_service import ProjectService
 from tests.integration.link_graph_helpers import build_world, page, rebuild
 
@@ -47,7 +48,7 @@ async def test_key_change_rebuilds_an_unchanged_source(db_session, operation):
         elif operation == "rename":
             await service.rename(db_session, target, written, None, world.admin)
         else:
-            await service.delete(db_session, target)
+            await request_purge(db_session, target, world.admin, None)
         dispatched.assert_not_called()
         await db_session.commit()
     # The backfill task is queued once the key change commits.

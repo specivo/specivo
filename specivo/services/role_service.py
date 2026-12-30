@@ -13,8 +13,11 @@ Worth knowing before reading further:
 - **Builtin roles** (Non member) keep their name and are never assignable;
   the database refuses to delete them. Their permissions are editable up to
   the ``NON_MEMBER_ALLOWED`` ceiling, refused with 422 rather than stripped.
-- **System roles** (``system_key`` set: the Automation and Issue mirror roles) can be renamed
-  and edited but not deleted, and the key is never copied.
+- **System roles** (``system_key`` set) cannot be deleted, and the key is never copied. The
+  Automation and Issue mirror roles can be renamed and edited. The Conversation bot role is
+  locked (:data:`LOCKED`, 409 ``role_protected``): every bot holds it, so a right added there
+  would go to all of them. A copy of it is a role like any other. Whatever an older version let
+  somebody change is set back by ``specivo.cli.seed`` at the next start (:meth:`RoleService.restore_locked`).
 - **Edits** carry ``lock_version``. Reordering writes ``position`` with Core
   ``UPDATE`` statements, so it never bumps the version and never breaks an
   editor someone has open.
@@ -38,9 +41,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
+from specivo.core.i18n import gettext as _
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
-from specivo.models.role import Role, RoleBuiltin
+from specivo.models.role import ROLE_SYSTEM_KEY_CONVERSATION_BOT, Role, RoleBuiltin
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 from specivo.realtime.control import access_changed
 from specivo.schemas.role import RoleCreate, RoleUpdate
@@ -50,6 +54,24 @@ from specivo.services.workflow_service import WorkflowService
 
 _VISIBILITY_FIELDS: tuple[str, ...] = ("users_visibility", "time_entries_visibility", "ai_usage_visibility")
 _COPIED_VISIBILITY: tuple[str, ...] = ("issues_visibility", *_VISIBILITY_FIELDS)
+
+#: The system roles nobody can change, with what each of them is.
+LOCKED: dict[str, dict[str, Any]] = {
+    ROLE_SYSTEM_KEY_CONVERSATION_BOT: {
+        "name": "Conversation bot",
+        "assignable": False,
+        "permissions": ["ingest_conversations"],
+        "issues_visibility": "own",
+        "users_visibility": "members_of_visible_projects",
+        "time_entries_visibility": "own",
+        "ai_usage_visibility": "own",
+    }
+}
+
+
+def is_locked(role: Role) -> bool:
+    """Whether nobody can change the role (:data:`LOCKED`)."""
+    return role.system_key in LOCKED
 
 
 class RoleNameTakenError(AppError):
@@ -130,13 +152,17 @@ class RoleService:
 
     async def usage(self, session: AsyncSession, role_id: int, limit: int = 50) -> RoleUsage:
         """Return how many memberships hold the role and the projects they are on, by key (at most *limit*)."""
-        count = await session.scalar(
-            select(func.count(func.distinct(MemberRole.member_id))).where(MemberRole.role_id == role_id)
+        memberships = (
+            select(Member.id, Member.project_id)
+            .join(Project, Project.id == Member.project_id)
+            .where(Member.id.in_(_usage_rows(role_id)), Project.deleting_at.is_(None))
+            .subquery()
         )
+        count = await session.scalar(select(func.count()).select_from(memberships))
         rows = (
             await session.execute(
                 select(Project.id, Project.key, Project.name)
-                .where(Project.id.in_(select(Member.project_id).where(Member.id.in_(_usage_rows(role_id)))))
+                .where(Project.id.in_(select(memberships.c.project_id)))
                 .order_by(Project.key)
                 .limit(limit)
             )
@@ -162,13 +188,15 @@ class RoleService:
 
     async def _require_name_free(self, session: AsyncSession, name: str, exclude_id: int | None = None) -> None:
         """Raise :class:`RoleNameTakenError` if *name* is taken (ignoring case) or is the anonymous role's name."""
-        if name.lower() == ANONYMOUS_ROLE_NAME.lower():
+        if name.lower() == ANONYMOUS_ROLE_NAME.lower() or not await self._is_name_free(session, name, exclude_id):
             raise RoleNameTakenError(name)
+
+    @staticmethod
+    async def _is_name_free(session: AsyncSession, name: str, exclude_id: int | None = None) -> bool:
         stmt = select(Role.id).where(func.lower(Role.name) == name.lower())
         if exclude_id is not None:
             stmt = stmt.where(Role.id != exclude_id)
-        if (await session.execute(stmt.limit(1))).scalar_one_or_none() is not None:
-            raise RoleNameTakenError(name)
+        return (await session.execute(stmt.limit(1))).scalar_one_or_none() is None
 
     async def create(self, session: AsyncSession, data: RoleCreate) -> tuple[Role, dict[str, Any]]:
         """Create a custom role, blank or as a copy of ``data.copy_from_role_id``.
@@ -242,9 +270,12 @@ class RoleService:
         changed (``name``, ``assignable`` and the visibility settings as
         ``{old, new}``; ``permissions`` as ``{added, removed}``;
         ``full_access`` as ``{old, new}``), and is empty for a no-op, which
-        writes nothing.
+        writes nothing. A locked role takes no change (409 ``role_protected``).
         """
         role = await self.get(session, role_id)
+        if is_locked(role):
+            message = _("This role can't be changed: every chat bot holds it. Make a role of its own for a bot.")
+            raise RoleProtectedError(str(role.system_key), message)
         if data.lock_version != role.lock_version:
             raise ConflictError("Someone else changed this role; reload to see their changes")
         fields = data.model_fields_set
@@ -267,6 +298,33 @@ class RoleService:
         # Permissions or visibility of every holder may have changed.
         access_changed(session)
         return role, changes
+
+    async def restore_locked(self, session: AsyncSession) -> list[tuple[Role, dict[str, Any]]]:
+        """Set the locked roles back to what they are, for an instance where one was changed before it was locked.
+
+        Returns each role that differed with what changed, as :meth:`update` does. A role renamed meanwhile
+        keeps its name when another role took the old one.
+        """
+        restored = []
+        roles = await session.scalars(select(Role).where(Role.system_key.in_(LOCKED)).with_for_update())
+        for role in roles.all():
+            wanted = dict(LOCKED[str(role.system_key)])
+            changes: dict[str, Any] = {}
+            self._apply_permissions(role, wanted.pop("permissions"), changes)
+            name = wanted.pop("name")
+            # The migration that made the role called it so where the name was taken.
+            if role.name != f"{name} (system)" and await self._is_name_free(session, name, exclude_id=role.id):
+                wanted["name"] = name
+            for field_name, value in wanted.items():
+                if getattr(role, field_name) != value:
+                    changes[field_name] = {"old": getattr(role, field_name), "new": value}
+                    setattr(role, field_name, value)
+            if changes:
+                restored.append((role, changes))
+        if restored:
+            await session.flush()
+            clear_role_cache(session)
+        return restored
 
     async def _apply_name(self, session: AsyncSession, role: Role, name: str, changes: dict[str, Any]) -> None:
         if name == role.name:
@@ -375,7 +433,7 @@ class RoleService:
         if role.builtin != RoleBuiltin.CUSTOM:
             raise RoleProtectedError("builtin", "A built-in role cannot be deleted")
         if role.system_key is not None:
-            raise RoleProtectedError(role.system_key, "This role is used by a repository feature and cannot be deleted")
+            raise RoleProtectedError(role.system_key, "This is a system role and cannot be deleted")
         usage = await self.usage(session, role_id)
         if usage.membership_count:
             raise RoleInUseError(usage)

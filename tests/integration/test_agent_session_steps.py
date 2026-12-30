@@ -24,16 +24,19 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_activity import AgentWorkActivity
-from specivo.models.agent_work_session import AgentWorkSession
+from specivo.models.agent_work_session import AgentWorkSession, AgentWorkSessionIssue
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
+from specivo.models.project import EnabledModule
+from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.services.agent_session_steps import StepWindows, read_step_rows
 from specivo.services.agent_work_session_service import AgentWorkSessionService
@@ -41,6 +44,8 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import bounded_log
+from specivo.testing.factories.meeting import MeetingFactory
+from specivo.testing.factories.user import UserFactory
 from tests.integration.agent_tree_world import TreeWorld, build_tree_world
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -478,8 +483,6 @@ async def test_steps_naming_a_wiki_page_the_reader_may_not_read_are_left_out(
     client: AsyncClient, db_session: AsyncSession, sw: StepsWorld
 ) -> None:
     """The lead manages P but may not read its wiki: the page's read and attachment steps are not shown to it."""
-    from specivo.models.project import EnabledModule
-
     db_session.add(EnabledModule(project_id=sw.tw.p.id, name="wiki"))
     for tool, details in (
         ("read_wiki", {"project_key": sw.tw.p.key, "slug": "zebra-payroll", "title": "Payroll"}),
@@ -508,3 +511,136 @@ async def test_steps_naming_a_wiki_page_the_reader_may_not_read_are_left_out(
     assert "read_wiki" not in hidden and "attach_file" not in hidden and "list_issues" in hidden
     events = await _api(client, f"/api/v1{sw.base}{sw.main.id}/events/", sw.tw.lead)
     assert not {"read_wiki", "attach_file"} & {item["details"].get("tool") for item in events["items"]}
+
+
+async def test_steps_in_a_restricted_meeting_are_neither_listed_nor_counted(
+    client: AsyncClient, db_session: AsyncSession, sw: StepsWorld
+) -> None:
+    """The lead manages P and reads its meetings, but is no participant of one: only the other one's step shows."""
+    project, author = sw.tw.p, sw.tw.manager
+    db_session.add(EnabledModule(project_id=project.id, name="meetings"))
+    lead_role = await db_session.scalar(select(Role).where(Role.name == f"{sw.tw.prefix} Lead"))
+    lead_role.permissions = [*lead_role.permissions, "view_meetings"]
+    await db_session.commit()
+    clear_role_cache(db_session)
+    session = f"{sw.base}{sw.main.id}/"
+
+    async def _totals(user: User) -> tuple[int, int]:
+        events = await _api(client, f"/api/v1{session}events/", user)
+        return events["total_count"], (await _api(client, f"/api/v1{session}", user))["tool_call_count"]
+
+    before = {user.id: await _totals(user) for user in (sw.tw.lead, author)}
+    for number, visibility in ((41, "project"), (42, "participants")):
+        talk = await conversations.create(
+            db_session, kind=conversations.KIND_MEETING, project_id=project.id, number=number, author_id=author.id
+        )
+        db_session.add(
+            MeetingFactory.build(
+                project_id=project.id,
+                number=number,
+                author_id=author.id,
+                conversation_id=talk.id,
+                visibility=visibility,
+            )
+        )
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": "resource_access",
+                    "user_id": sw.tw.agent.id,
+                    "project_id": project.id,
+                    "agent_session_id": sw.window.id,
+                    "details": {"tool": "show_meeting", "source": "mcp", "ref": f"meeting:{project.key}/{number}"},
+                    "created_at": sw.now - timedelta(minutes=56),
+                }
+            )
+        )
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    for user, added in ((sw.tw.lead, 1), (author, 2)):
+        listed, counted = before[user.id]
+        assert await _totals(user) == (listed + added, counted + added)
+        for page in (f"{session}timeline/", session):
+            html = await _get(client, page, user, thread="main")
+            assert (f"meeting:{project.key}/42" in html) <= (user is author), page
+        events = await _api(client, f"/api/v1{session}events/", user)
+        refs = {item["details"].get("ref") for item in events["items"]} - {None}
+        assert (f"meeting:{project.key}/42" in refs) == (user is author)
+        assert f"meeting:{project.key}/41" in refs
+
+
+async def test_a_typed_query_shows_to_the_agents_person_and_administrators_only(
+    client: AsyncClient, db_session: AsyncSession, sw: StepsWorld
+) -> None:
+    """Both manage P; the agent worked for ``manager`` when it asked. ``lead`` sees that it asked, not what."""
+    admin = UserFactory.build(login="ast_admin", status="active", is_admin=True)
+    db_session.add(admin)
+    typed = "who runs the otter merger"
+    for details in ({"query": typed, "on_behalf_of": sw.tw.manager.id}, {"query": "an older question"}):
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": "search_query",
+                    "user_id": sw.tw.agent.id,
+                    "project_id": sw.tw.p.id,
+                    "agent_session_id": sw.window.id,
+                    "details": {"tool": "who_knows", "source": "mcp", **details},
+                    "created_at": sw.now - timedelta(minutes=56),
+                }
+            )
+        )
+    await db_session.commit()
+    session = f"{sw.base}{sw.main.id}/"
+    # A row that does not say whom the agent worked for keeps its text for administrators.
+    seen = {sw.tw.lead: set(), sw.tw.manager: {typed}, admin: {typed, "an older question"}}
+    for user, queries in seen.items():
+        events = await _api(client, f"/api/v1{session}events/", user)
+        asked = [item["details"] for item in events["items"] if item["details"].get("tool") == "who_knows"]
+        assert len(asked) == 2, user.login  # the step itself stays
+        assert {details["query"] for details in asked if "query" in details} == queries, user.login
+        for page in (f"{session}timeline/", session):
+            html = await _get(client, page, user, thread="main")
+            assert "who_knows" in html
+            assert {text for text in (typed, "an older question") if text in html} == queries, user.login
+
+
+async def test_the_stored_step_count_of_an_issue_takes_in_a_step_that_also_names_a_closed_meeting(
+    db_session: AsyncSession, sw: StepsWorld
+) -> None:
+    """The limit named in ``audit_hidden_conversations``: one count for all readers, by the issue alone."""
+
+    async def _count() -> int:
+        await AgentWorkSessionService().rebuild(db_session, sw.tw.agent.id, EXTERNAL)
+        await db_session.commit()
+        return int(
+            await db_session.scalar(
+                select(func.sum(AgentWorkSessionIssue.step_count))
+                .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionIssue.work_session_id)
+                .where(
+                    AgentWorkSession.external_session_id == EXTERNAL,
+                    AgentWorkSessionIssue.issue_id == sw.tw.issues[0].id,
+                )
+            )
+            or 0
+        )
+
+    before = await _count()
+    for details in (
+        {"issue_ref": sw.tw.issues[0].display_key, "ref": f"meeting:{sw.tw.p.key}/42"},
+        {"ref": f"meeting:{sw.tw.p.key}/42"},  # names no issue: on no link
+    ):
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": "resource_access",
+                    "user_id": sw.tw.agent.id,
+                    "project_id": sw.tw.p.id,
+                    "agent_session_id": sw.window.id,
+                    "details": {"tool": "link_passage", "source": "mcp", **details},
+                    "created_at": sw.now - timedelta(minutes=44),
+                }
+            )
+        )
+    await db_session.commit()
+    assert await _count() == before + 1

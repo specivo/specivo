@@ -314,8 +314,13 @@ class MirrorLinkOut(BaseModel):
     """Where a mirrored issue came from. Its subject and description were written by an outside user.
 
     ``url`` and ``reporter_url`` are built by Specivo from the repository's
-    host, never taken from the forge's payload. ``state`` is ``linked`` or
-    ``issue_deleted`` (later also ``transferred``, ``deleted_on_forge``).
+    host, never taken from the forge's payload. ``state`` is ``linked``,
+    ``transferred`` (the forge issue went to a repository not connected to the
+    project), ``deleted_on_forge`` or ``issue_deleted``. ``differs`` names the
+    fields whose latest forge value is not the issue's: someone changed them
+    here, and the team's value stays. ``subject``, ``description``, and of the
+    ones a mirror rule sets ``tracker``, ``priority``, ``status``,
+    ``assignee`` and ``version``.
     """
 
     provider: str
@@ -326,6 +331,7 @@ class MirrorLinkOut(BaseModel):
     reporter_login: str | None = None
     reporter_url: str | None = None
     state: str
+    differs: list[str] = Field(default_factory=list)
 
 
 class IssueWithChildren(IssueOut):

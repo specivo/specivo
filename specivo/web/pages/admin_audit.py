@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import AUDIT_LOG_DEFAULT_DAYS
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.models.user import User
 from specivo.services.audit_actor import QuickFilter, parse_quick_filter, quick_filter_clause, resolve_actors
 from specivo.services.security_audit_service import (
@@ -237,8 +237,8 @@ async def admin_audit_log(
     request: Request,
     user: Annotated[User, Depends(require_admin)],
     params: Annotated[AuditFilterParams, Depends()],
-    db: AsyncSession = DB_SESSION,
     paging: Paging = Depends(LIST_PAGING),
+    db: AsyncSession = READ_DB_SESSION,
 ) -> Response:
     """Render the security audit log with its filters (a plain GET form).
 

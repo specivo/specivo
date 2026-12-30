@@ -18,12 +18,16 @@ import re
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.models.agent_work_session import AgentWorkSessionConnection
 from specivo.models.user import User
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
+from specivo.services.security_audit_service import bounded_log
+from specivo.testing.factories.user import UserFactory
 from tests.integration.agent_tree_world import thread_id
 from tests.integration.issue_agents_world import IssueAgentsWorld, build_issue_agents_world
 
@@ -178,3 +182,36 @@ async def test_more_members_than_shown_link_to_the_session_page(
     html = (await client.get(f"/partials/issues/{w.b.display_key}/agents/", cookies=_cookie(tw.manager))).text
     assert 'data-testid="agent-members-beyond"' in html
     assert "and 3 more on this issue" in html
+
+
+async def test_a_typed_query_shows_to_the_agents_person_and_administrators_only(
+    client: AsyncClient, db_session: AsyncSession, world: IssueAgentsWorld
+) -> None:
+    """The step itself stays; the tab's other reader is told neither the text nor for whom it was."""
+    w, tw = world, world.tw
+    admin = UserFactory.build(login="aiw_admin", status="active", is_admin=True)
+    db_session.add(admin)
+    window_id = await db_session.scalar(
+        select(AgentWorkSessionConnection.agent_session_id)
+        .where(AgentWorkSessionConnection.work_session_id == w.big.main.id)
+        .limit(1)
+    )
+    typed = "who runs the otter merger"
+    db_session.add(
+        bounded_log(
+            {
+                "event_type": "search_query",
+                "user_id": tw.agent.id,
+                "project_id": tw.p.id,
+                "agent_session_id": window_id,
+                "details": {"tool": "who_knows", "source": "mcp", "query": typed, "on_behalf_of": tw.manager.id},
+            }
+        )
+    )
+    await db_session.commit()
+    for user, shown in ((tw.lead, False), (tw.manager, True), (admin, True)):
+        for url in (f"/partials/issues/{w.a.display_key}/agents/", f"/issue/{w.a.display_key}/agents/"):
+            html = (await client.get(url, cookies=_cookie(user))).text
+            assert "who_knows" in html, (user.login, url)
+            assert (typed in html) is shown, (user.login, url)
+            assert ("on_behalf_of" in html) is shown, (user.login, url)

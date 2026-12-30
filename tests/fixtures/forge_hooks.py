@@ -180,8 +180,11 @@ def issues_payload(
     repo_id: int | None = 186853002,
     private: bool = False,
     html_url: str | None = None,
+    changes: dict[str, Any] | None = None,
+    repo_updated_at: str | None = None,
+    **issue: Any,
 ) -> dict[str, Any]:
-    """A GitHub ``issues`` payload, built on its fixture."""
+    """A GitHub ``issues`` payload, built on its fixture; *issue* sets more of its issue (``state``, ``updated_at``)."""
     payload = copy.deepcopy(fixture_payload("github_issues.json"))
     payload["action"] = action
     payload["repository"].update(full_name=repo, private=private)
@@ -196,7 +199,41 @@ def issues_payload(
         body=body,
         html_url=html_url or f"https://forge.example.com/{repo}/issues/{number}",
         user={"login": login, "id": 58010001, "type": user_type},
+        **issue,
     )
+    if changes is not None:
+        payload["changes"] = changes
+    if repo_updated_at is not None:
+        payload["repository"]["updated_at"] = repo_updated_at
+    return payload
+
+
+def comment_payload(
+    *,
+    action: str = "created",
+    comment_id: int = 11,
+    text: str | None = "It happens in Firefox as well.",
+    author: str = "robin-example",
+    author_type: str = "User",
+    author_id: int = 58010002,
+    written_at: str = "2026-12-20T10:01:00Z",
+    changed_at: str | None = None,
+    text_before: str | None = None,
+    **issue: Any,
+) -> dict[str, Any]:
+    """A GitHub ``issue_comment`` payload; *issue* goes to :func:`issues_payload`."""
+    payload = issues_payload(action=action, **issue)
+    payload["comment"] = {
+        "id": comment_id,
+        "html_url": "https://forge.example.com/elsewhere",
+        "user": {"login": author, "id": author_id, "type": author_type},
+        "body": text,
+        "created_at": written_at,
+        "updated_at": changed_at or written_at,
+        "author_association": "NONE",
+    }
+    if text_before is not None:
+        payload["changes"] = {"body": {"from": text_before}}
     return payload
 
 

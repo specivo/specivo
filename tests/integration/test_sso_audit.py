@@ -384,6 +384,7 @@ async def test_provider_crud_is_audited_with_the_admin_as_actor(
 ) -> None:
     secret = "audit-provider-secret-0001"
     caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="specivo.sso")
     created = await admin_browser_client.post(
         "/api/v1/admin/sso/providers/",
         json={
@@ -441,6 +442,7 @@ async def test_full_cycle_never_leaks_secrets(
     sso_provider.backchannel_logout_enabled = True
     await db_session.flush()
     caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="specivo.sso")
 
     # JIT login, RP logout.
     cookies = await _sso_login(client, sso_login, claims={"email": "audit-cycle@example.com"})

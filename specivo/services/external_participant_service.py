@@ -16,7 +16,8 @@ participant list may name). A person is "in" a meeting as its participant or
 as the person a speaker of its transcript is mapped to; a meeting series
 counts like a meeting for its default participants, under the series' own
 visibility; a person only its speaker memory names is in use (kept, not
-editable by someone who may not open the series) but shown by no series. Changing or deleting
+editable by someone who may not open the series) but shown by no series. A chat
+one of whose speakers is mapped to the person counts like a meeting. Changing or deleting
 a person also needs every meeting they are in to be one the actor may open
 (:func:`editable_clause`); anything else is 404, like the meetings themselves.
 
@@ -25,6 +26,10 @@ A person who only ever appeared in restricted meetings must not become
 goes: :meth:`ExternalParticipantService.prune_orphans` deletes them when a
 restricted meeting is deleted or drops them from its participants, unless
 another meeting still names them.
+
+A person may belong to a client of the project. It is shown with the person in
+the directory only (:func:`directory_out`), to readers who may see the
+project's clients (``client_access``).
 """
 
 from __future__ import annotations
@@ -36,14 +41,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
-from specivo.core.exceptions import AppError, NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant, MeetingSeriesSpeaker
 from specivo.models.user import User
-from specivo.schemas.meeting import ExternalParticipantCreate, ExternalParticipantUpdate
+from specivo.schemas.meeting import (
+    ClientRefOut,
+    ExternalParticipantCreate,
+    ExternalParticipantOut,
+    ExternalParticipantUpdate,
+    ExternalPersonOut,
+)
+from specivo.services import client_access
 from specivo.services.meeting_series_access import visible_series_clause
 from specivo.services.meeting_visibility import visible_meetings_clause
+from specivo.services.permission_service import Permission, check_module_permission
 from specivo.services.provenance import stamp
 
 #: The most rows one autocomplete answer lists.
@@ -102,6 +115,13 @@ def key_share_locked[*Ts](stmt: Select[*Ts]) -> Select[*Ts]:
     return stmt.with_for_update(read=True, key_share=True, of=ExternalParticipant)
 
 
+async def _require_client(
+    session: AsyncSession, project_id: int, client_id: int, actor: User, current: int | None = None
+) -> None:
+    if not await client_access.may_choose(session, actor, project_id, client_id, current):
+        raise ValidationError(_("This is not a client of the project"), field="client_id")
+
+
 def _name_taken(field: str = "name") -> AppError:
     return AppError(
         code="name_exists",
@@ -151,15 +171,15 @@ def _series_uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
 
 
 def _in_use() -> ColumnElement[bool]:
-    """Whether any meeting or meeting series names the person."""
-    return or_(_uses(), _series_uses())
+    """Whether any meeting, meeting series or chat names the person."""
+    return or_(_uses(), _series_uses(), conversations.chat_speakers_naming(ExternalParticipant.id))
 
 
 async def visible_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """The people *reader* may see: in no meeting or series, or in a meeting or as a series participant they may open.
+    """The people *reader* may see: named nowhere, or in a meeting, a chat or as a series participant they may open.
 
-    Someone listed only in meetings (or series) the reader may not open would
-    tell them who attends those, so they are left out like the meetings. A
+    Someone listed only in meetings, chats or series the reader may not open would
+    tell them who takes part in those, so they are left out like them. A
     series' speaker memory hides a person but never shows one: the label was
     mapped in a meeting that may be more restricted than the series, and the
     meeting's own rule decides who sees that mapping.
@@ -168,15 +188,41 @@ async def visible_clause(session: AsyncSession, reader: User) -> ColumnElement[b
         ~_in_use(),
         _uses(await visible_meetings_clause(session, reader)),
         _series_participant(await visible_series_clause(session, reader)),
+        conversations.chat_speakers_naming(ExternalParticipant.id, await _open_chats(session, reader)),
     )
 
 
 async def editable_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """The people *reader* may change: in no meeting or series (participant or memory) they may not open."""
+    """The people *reader* may change: in no meeting, chat or series (participant or memory) they may not open."""
     return and_(
         ~_uses(~await visible_meetings_clause(session, reader)),
         ~_series_uses(~await visible_series_clause(session, reader)),
+        ~conversations.chat_speakers_naming(ExternalParticipant.id, ~await _open_chats(session, reader)),
     )
+
+
+async def _open_chats(session: AsyncSession, reader: User) -> ColumnElement[bool]:
+    """The chats and mail conversations *reader* may open."""
+    return await conversations.visible_conversations_clause(
+        session, reader, kinds=(conversations.KIND_CHAT, conversations.KIND_EMAIL)
+    )
+
+
+async def directory_out(
+    session: AsyncSession, project_id: int, rows: Sequence[ExternalParticipant], reader: User
+) -> list[ExternalPersonOut]:
+    """*rows*, people of the project *reader* may see, with their clients if *reader* may see those."""
+    clients: dict[int, ClientRefOut] = {}
+    if await check_module_permission(session, reader, project_id, Permission.VIEW_ISSUES):
+        named = {row.client_id for row in rows if row.client_id is not None}
+        clients = await client_access.client_refs(session, project_id, named)
+    return [
+        ExternalPersonOut(
+            **ExternalParticipantOut.model_validate(row).model_dump(),
+            client=clients.get(row.client_id) if row.client_id is not None else None,
+        )
+        for row in rows
+    ]
 
 
 class ExternalParticipantService:
@@ -335,11 +381,14 @@ class ExternalParticipantService:
         await _lock_name(session, project_id, name)
         if await self.find_visible_by_name(session, project_id, name, (actor,)) is not None:
             raise _name_taken()
+        if data.client_id is not None:
+            await _require_client(session, project_id, data.client_id, actor)
         row = ExternalParticipant(
             project_id=project_id,
             name=name,
             email=data.email,
             organisation=data.organisation,
+            client_id=data.client_id,
             **stamp(actor).columns(),
         )
         session.add(row)
@@ -382,20 +431,22 @@ class ExternalParticipantService:
         locks first; a rename from a row locked any other way can deadlock.
         """
         fields = data.model_dump(exclude_unset=True)
+        if fields.get("client_id") is not None:
+            await _require_client(session, row.project_id, fields["client_id"], actor, row.client_id)
         if "name" in fields:
             name = _normal(str(fields["name"]))
             await _lock_name(session, row.project_id, name)
             if await self.find_visible_by_name(session, row.project_id, name, (actor,), other_than=row.id):
                 raise _name_taken()
             row.name = name
-        for key in ("email", "organisation"):
+        for key in ("email", "organisation", "client_id"):
             if key in fields:
                 setattr(row, key, fields[key])
         await session.flush()
         return row
 
     async def delete(self, session: AsyncSession, row: ExternalParticipant) -> None:
-        """Delete a person in no meeting (participant or mapped speaker); else 409 ``external_participant_in_use``.
+        """Delete a person no meeting or chat names (participant, mapped speaker); 409 ``external_participant_in_use``.
 
         Refused rather than cascading, so deleting never changes meetings the
         actor may not open; the refusal names no meeting.
@@ -405,14 +456,14 @@ class ExternalParticipantService:
         if used:
             raise AppError(
                 code="external_participant_in_use",
-                message=_("This person takes part in meetings; remove them from those meetings first."),
+                message=_("This person takes part in meetings or conversations; remove them from those first."),
                 status_code=409,
             )
         await session.delete(row)
         await session.flush()
 
     async def prune_orphans(self, session: AsyncSession, project_id: int, ids: Sequence[int]) -> int:
-        """Delete those of *ids* that no meeting names any more; how many went.
+        """Delete those of *ids* that no meeting, series or chat names any more; how many went.
 
         Called when a restricted meeting is deleted or drops people from its
         participants (``MeetingService``), after that change is flushed: a

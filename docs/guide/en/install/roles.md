@@ -22,7 +22,7 @@ Each row shows:
 |---|---|
 | **Role** | The name; click it to open the role page |
 | **Memberships** | How many project memberships hold the role. A group's membership counts once, and memberships a subproject inherits from its parent count too. |
-| **Permissions** | **Full access**, or how many of the permissions the role has, such as "13 of 25". Permissions marked **Not used yet** count in neither number. |
+| **Permissions** | **Full access**, or how many of the permissions the role has, such as "17 of 36". Permissions marked **Not used yet** count in neither number. |
 | **Offered when adding members** | Whether the role appears in the role picker when someone adds a member |
 
 The arrows on each row move a role up or down. The order here is the order of the role pickers on
@@ -79,6 +79,7 @@ that ticks or unticks the whole group.
 | | **Make issues private** | Mark issues as private, so only their author and assignee (and administrators) can see them |
 | | **View private issues of others** | See private issues you do not own. It works only while the role shows all issues: a role that shows only your own issues still sees only those. The Manager role has it; the Non member role cannot get it. Anyone who can manage members can give it, by giving a member a role that has it |
 | | **Manage issue relations** | Add and remove links between issues, such as blocks or relates to |
+| | **Manage clients** | Add [clients](../integrations/chat-sources.md#clients). Change, archive and link those whose [home](../integrations/chat-sources.md#who-changes-a-client) is this project, and read their notes. Also needed here to link a client of another project to this one. Anyone who can view the project's issues sees the names of its clients |
 | | **Manage subtasks** | Not used yet; changing an issue's parent is covered by *Edit issues* |
 | Comments | **Add comments** | Write comments on issues |
 | | **Edit own comments** | Edit your own comments, and add and remove their attachments |
@@ -92,6 +93,10 @@ that ticks or unticks the whole group.
 | Meetings | **View meetings** | Open the project's [meetings](../projects/meetings.md). A meeting restricted to its participants stays hidden from everyone but its participants, its author and administrators |
 | | **Create and edit meetings** | Create and edit meetings, their participants and what they are attached to; import and review transcripts, map speakers, upload recordings, link passages |
 | | **Delete meetings** | Delete meetings permanently |
+| Conversations | **View conversations** | Open the project's chats. A chat for its members only stays hidden from everyone but its members, its author and administrators |
+| | **Manage conversations** | Create chats, change their title and status, add and remove members, say who the people in a chat are, work with [clients' requests](../integrations/client-requests.md), link messages to issues and pages, hide text in messages, delete messages (one with hidden text only as an administrator). Only a chat's owners and administrators may change who its owners are, and whether it is open to its members or to the whole project |
+| | **Send messages to conversations** | For the account of a chat bot: send the messages of connected chats, see [Chat sources](../integrations/chat-sources.md). Gives no right to read them |
+| | **Delete conversations** | Delete chats with their messages permanently. A chat with hidden text needs an administrator of the project or of Specivo, signed in in a browser |
 | Planning | **Manage versions** | Create, edit, close and delete versions |
 | | **Manage sprints** | Create, start, complete, edit and delete sprints |
 | | **Manage recurring tasks** | Create, edit, skip and delete [recurring tasks](../projects/recurring-tasks.md) |
@@ -109,8 +114,8 @@ Permissions marked **Not used yet** are kept for roles that carry them (for exam
 import) but nothing in Specivo checks them today.
 
 The Issues, Comments and Planning groups only matter in projects with the **Issue tracking** module
-on, the Wiki group with the **Wiki** module, the Meetings group with **Meetings**, and the Time group
-with **Time tracking**. A role can
+on, the Wiki group with the **Wiki** module, the Meetings group with **Meetings**, the
+Conversations group with **Conversations**, and the Time group with **Time tracking**. A role can
 hold these permissions anyway; they take effect in projects where the module is on.
 
 #### Permissions that need others
@@ -128,6 +133,8 @@ one, the permissions that need it are unticked. Saving through the API applies t
 | *Delete wiki pages* | **Create and edit wiki pages** |
 | *Create and edit meetings* | **View meetings** |
 | *Delete meetings* | **Create and edit meetings** |
+| *Manage conversations* | **View conversations** |
+| *Delete conversations* | **Manage conversations** |
 | *Log time*, *Edit any time entry* | **View time entries** |
 | *Edit any AI usage entry* | **View AI usage** |
 | *Log AI usage for others* | **Log AI usage** |
@@ -175,13 +182,26 @@ its permissions and transitions, and merge automation keeps using it under its n
 be deleted. A new installation lists it after the default roles; it is not offered when adding
 members, so its place in the list changes no role picker.
 
+## The Conversation bot role
+
+**Conversation bot** is meant for the account of a chat bot: it may send messages to conversations
+and read none (see [Chat sources](../integrations/chat-sources.md)). An account that Specivo makes for a
+bot gets this role by itself. The role is not offered when adding members, so for an account you add by
+hand, make a role of your own with only **Send messages to conversations**.
+
+Nobody can change, rename or delete the built-in role, because every bot would get what is added to it. If a
+bot has to do more, make a role for that bot and give it to its account.
+
+If the role was changed before it was locked, the next start of Specivo sets it back and writes a
+`role_updated` row to the [audit log](audit-log.md).
+
 ## Deleting a role
 
 The **Delete role** button is at the bottom of the role page. It is greyed out, with the reason,
 when the role:
 
 - is built-in (Non member);
-- is the Automation role;
+- is the Automation, the Issue mirror or the Conversation bot role;
 - is held by any project membership. The page lists those projects with links to their settings;
   give the members another role (or remove them) first.
 

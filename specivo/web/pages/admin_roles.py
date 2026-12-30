@@ -18,10 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
-from specivo.models.role import ROLE_SYSTEM_KEY_AUTOMATION, ROLE_SYSTEM_KEY_ISSUE_MIRROR, Role, RoleBuiltin
+from specivo.models.role import (
+    ROLE_SYSTEM_KEY_AUTOMATION,
+    ROLE_SYSTEM_KEY_ISSUE_MIRROR,
+    Role,
+    RoleBuiltin,
+)
 from specivo.models.user import User
 from specivo.services.permission_catalogue import ENFORCED_KEYS, FULL_ACCESS, catalogue_payload
-from specivo.services.role_service import RoleService
+from specivo.services.role_service import RoleService, is_locked
 from specivo.web.deps import get_templates
 from specivo.web.pages.admin import require_admin
 
@@ -36,6 +41,7 @@ def _module_hints() -> dict[str, str]:
         "wiki": _("Only applies in projects with the Wiki module enabled."),
         "time_tracking": _("Only applies in projects with the Time tracking module enabled."),
         "meetings": _("Only applies in projects with the Meetings module enabled."),
+        "conversations": _("Only applies in projects with the Conversations module enabled."),
     }
 
 
@@ -153,6 +159,14 @@ def _delete_block(role: Role, membership_count: int) -> str | None:
     return None
 
 
+def _locked_role_page(request: Request, user: User, role: Role) -> Response:
+    """A role nobody can change: what it may do, and why it stays as it is."""
+    held = set(role.permissions or [])
+    permissions = [p for group in catalogue_payload()["groups"] for p in group["permissions"] if p["key"] in held]
+    context = {"user": user, "active_page": "admin", "role": role, "permissions": permissions}
+    return get_templates().TemplateResponse(request, "pages/admin/role_locked.html", context=context)
+
+
 @router.get("/admin/roles/{role_id}/", response_class=HTMLResponse)
 async def admin_role_detail(
     request: Request,
@@ -160,12 +174,14 @@ async def admin_role_detail(
     user: Annotated[User, Depends(require_admin)],
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """The role editor: name, permissions, visibility, and delete."""
+    """The role editor: name, permissions, visibility, and delete; a locked role is only shown."""
     try:
         role = await _service.get(db, role_id)
     except NotFoundError:
         raise HTTPException(status_code=404, detail="Role not found")  # noqa: B904
 
+    if is_locked(role):
+        return _locked_role_page(request, user, role)
     usage = await _service.usage(db, role_id)
     transitions, field_rules = await _service.workflow_counts(db, role_id)
     is_custom = role.builtin == RoleBuiltin.CUSTOM

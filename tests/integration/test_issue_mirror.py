@@ -17,7 +17,7 @@ from specivo.models.repository import RepositoryDelivery, RepositoryIntegration
 from specivo.models.user import User
 from specivo.models.watcher import Watcher
 from specivo.services import repository_delivery_retry as retry
-from specivo.services.issue_mirror import processing
+from specivo.services.issue_mirror import budget, processing
 from specivo.services.repository_delivery_retry import claim_due
 from specivo.services.repository_hooks import process_delivery
 from specivo.testing.sql_recorder import recorded_statements
@@ -193,12 +193,12 @@ class TestEndpoint:
     ):
         spent: list[int] = []
 
-        async def _spend(_request, _response, integration):
+        async def _spend(_request, _response, integration, _bucket):
             spent.append(integration.id)
 
         monkeypatch.setattr("specivo.hooks.router._spend_integration_budget", _spend)
         integration = await connect(client, db_session, mirror)
-        resp = await post_issue(client, mirror, integration, issues_payload(action="edited"))
+        resp = await post_issue(client, mirror, integration, issues_payload(action="pinned"))
         assert resp.status_code == 200 and resp.json()["status"] == "ignored"
         row = (await db_session.execute(select(RepositoryDelivery))).scalar_one()
         assert (row.status, row.reason, row.payload) == ("ignored", "action_not_mirrored", None)
@@ -242,7 +242,11 @@ class TestRepositoryChange:
         await db_session.execute(
             update(RepositoryIntegration)
             .where(RepositoryIntegration.id == integration.id)
-            .values(repo_full_name="example-org/gadgets", repo_url="https://forge.example.com/example-org/gadgets")
+            .values(
+                repo_full_name="example-org/gadgets",
+                repo_url="https://forge.example.com/example-org/gadgets",
+                external_repo_id=None,
+            )
         )
         await db_session.commit()
         await db_session.refresh(integration)
@@ -571,7 +575,7 @@ class TestHourlyLimit:
         self, client, db_session, mirror, queued, monkeypatch
     ):
         integration = await connect(client, db_session, mirror)
-        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 1)
+        monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 1)
 
         async def _spent(_integration_id):
             raise retry.DeliveryDeferred(utcnow() + timedelta(minutes=30), "Hourly limit.")
@@ -589,7 +593,7 @@ class TestHourlyLimit:
         async def _free(_integration_id):
             return None
 
-        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 50)
+        monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 50)
         monkeypatch.setattr(processing, "_spend_budget", _free)
         result = await deliver(client, db_session, mirror, integration, later, queued, delivery="ghm-backlog-9")
         assert queued[-1] == second.id
@@ -693,7 +697,7 @@ class TestHourlyLimit:
 class TestQueries:
     """Statements per mirrored issue: fixed whatever the notify list, and little over a plain create."""
 
-    _STATEMENTS = 44
+    _STATEMENTS = 43
     # Over a plain create: the delivery row (lock, the committed start, the lock again, the result: 4),
     # lock_timeout (1), $git and its roles (2), the link (claim, issue id, source ref: 3), the assignee
     # check (1), the notify list as watchers (visibility: 3, insert: 1).
@@ -726,6 +730,22 @@ class TestQueries:
         await db_session.commit()
         assert result is not None and result.status == "processed"
         assert len(statements) == self._STATEMENTS, f"{len(statements)}\n" + "\n".join(statements)
+
+    @pytest.mark.usefixtures("queued")
+    async def test_the_hook_answers_an_issue_with_the_statements_of_a_push(self, client, db_session, mirror):
+        integration = await connect(client, db_session, mirror)
+        counts = []
+        push = push_payload("github", [commit("a", "No refs")])
+        for event, payload in (("push", push), ("issues", issues_payload())):
+            await db_session.commit()
+            db_session.expire_all()
+            await db_session.refresh(integration)
+            with recorded_statements(db_session) as statements:
+                resp = await post_issue(client, mirror, integration, payload, event=event)
+            assert resp.status_code == 202, resp.text
+            counts.append(len(statements))
+        # The integration, the delivery row, the integration's facts.
+        assert counts == [3, 3]
 
     @pytest.mark.usefixtures("pinned_lookup_cache")
     async def test_mirroring_costs_little_over_a_plain_create(self, client, db_session, mirror, queued):

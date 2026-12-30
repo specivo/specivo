@@ -270,6 +270,7 @@ class TestStatusAndReading:
             "reporter_login": "casey-example",
             "reporter_url": "https://forge.example.com/casey-example",
             "state": "linked",
+            "differs": [],
         }
         from specivo.mcp.tools.issues import _show_issue
 

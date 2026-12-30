@@ -1,4 +1,4 @@
-"""Request and response schemas of passage links, issues created from passages, and meeting quotes."""
+"""Request and response schemas of passage links, issues created from passages, and the quotes of conversations."""
 
 from __future__ import annotations
 
@@ -154,6 +154,10 @@ class QuotePassageOut(BaseModel):
     speaker: str | None
     start_ms: int | None
     text: str
+    #: A chat message: when it was sent (a meeting's passage has ``start_ms``).
+    said_at: datetime | None = None
+    #: Known only from an export file somebody imported: the chat itself has not confirmed it.
+    imported: bool = False
 
 
 class QuotePartOut(BaseModel):
@@ -197,3 +201,37 @@ class MeetingQuoteOut(BaseModel):
     verified: bool
     provenance: LinkProvenanceOut
     span_dropped_at: datetime | None = None
+
+
+class ConversationQuoteOut(BaseModel):
+    """One quote of a meeting or a chat on a linked issue or page; only for a reader who may open the conversation.
+
+    As ``MeetingQuoteOut``, for both kinds: ``ref`` is the conversation
+    (``meeting:ACME/12``, ``chat:ACME/7``), ``at`` the meeting's start or when the
+    chat's first quoted message was sent, ``anchor`` the first passage or
+    message. A chat's quote has one part per message, each with ``said_at``
+    and no ``start_ms``; ``verified`` is null for it, as only transcripts are
+    verified. ``request`` is the state of the client request the issue is
+    linked to in that chat (null: none).
+    """
+
+    kind: Literal["meeting", "chat"]
+    ref: str
+    title: str
+    at: datetime
+    link_id: int
+    link_type: LinkType
+    excerpt_id: int
+    passage_number: int
+    anchor: str
+    speaker: str | None
+    start_ms: int | None = None
+    parts: list[QuotePartOut]
+    text: str
+    truncated: bool
+    verified: bool | None = None
+    provenance: LinkProvenanceOut
+    span_dropped_at: datetime | None = None
+    request: str | None = None
+    #: Whether that is so of any message in it (``QuotePassageOut.imported``).
+    imported: bool = False

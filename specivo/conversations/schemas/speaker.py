@@ -23,24 +23,22 @@ MappedBy = Literal["auto", "series", "person", "agent"]
 LOGIN_MAX = 100
 
 
-class SpeakerMappingIn(BaseModel):
-    """``PATCH /projects/{key}/meetings/{n}/speakers/{id}/``: who the label is.
-
-    Give at most one of ``user_id``, ``user_login`` (a user), ``external_participant_id``
-    (an external participant of the project) and ``external_name`` (an external
-    participant found by name ignoring case among those the caller may see, or
-    created). Give none of them to map the label to nobody. ``add_participant``
-    also adds the mapped person to the meeting's participants when they are not
-    one yet; without it, a mapping never grants anyone access to the meeting.
-    """
+class PersonIn(BaseModel):
+    """A person, by at most one of four ways to name them; none of them: nobody."""
 
     model_config = ConfigDict(extra="forbid")
 
-    user_id: int | None = Field(default=None, gt=0)
+    user_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
     user_login: str | None = Field(default=None, min_length=1, max_length=LOGIN_MAX)
-    external_participant_id: int | None = Field(default=None, gt=0)
+    external_participant_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
     external_name: str | None = Field(default=None, max_length=EXTERNAL_NAME_MAX)
-    add_participant: bool = Field(default=False, description="Also make the mapped person a participant")
+
+    @property
+    def names_nobody(self) -> bool:
+        return not any(v is not None for v in self._named())
+
+    def _named(self) -> tuple[int | str | None, ...]:
+        return (self.user_id, self.user_login, self.external_participant_id, self.external_name)
 
     @field_validator("external_name", "user_login")
     @classmethod
@@ -54,14 +52,30 @@ class SpeakerMappingIn(BaseModel):
 
     @model_validator(mode="after")
     def _at_most_one(self) -> Self:
-        named = (self.user_id, self.user_login, self.external_participant_id, self.external_name)
-        given = [v for v in named if v is not None]
-        if len(given) > 1:
+        if len([v for v in self._named() if v is not None]) > 1:
             raise ValueError(
                 "Give at most one of user_id, user_login, external_participant_id and external_name "
                 "(none maps the label to nobody)"
             )
-        if self.add_participant and not given:
+        return self
+
+
+class SpeakerMappingIn(PersonIn):
+    """``PATCH /projects/{key}/meetings/{n}/speakers/{id}/``: who the label is.
+
+    Give at most one of ``user_id``, ``user_login`` (a user), ``external_participant_id``
+    (an external participant of the project) and ``external_name`` (an external
+    participant found by name ignoring case among those the caller may see, or
+    created). Give none of them to map the label to nobody. ``add_participant``
+    also adds the mapped person to the meeting's participants when they are not
+    one yet; without it, a mapping never grants anyone access to the meeting.
+    """
+
+    add_participant: bool = Field(default=False, description="Also make the mapped person a participant")
+
+    @model_validator(mode="after")
+    def _someone_to_add(self) -> Self:
+        if self.add_participant and self.names_nobody:
             raise ValueError("add_participant needs a user or an external participant")
         return self
 

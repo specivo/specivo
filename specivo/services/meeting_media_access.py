@@ -98,7 +98,7 @@ async def media_file(session: AsyncSession, user: User, meeting: Meeting, attach
     """
     if meeting.media_attachment_id is None or attachment_id != meeting.media_attachment_id:
         return None
-    if await conversations.has_redactions(
+    if await conversations.withholds_recording(
         session, meeting.conversation_id
     ) and not await conversations.can_see_redacted(session, user, meeting.project_id):
         return None

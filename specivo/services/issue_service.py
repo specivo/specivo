@@ -19,7 +19,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
-from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus
+from specivo.models.lookups import IssueCategory, IssueStatus
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
 from specivo.models.project import PROJECT_STATUS_ACTIVE, Project, ProjectKeyAlias
@@ -54,7 +54,7 @@ from specivo.services.issue_list_paging import (
     order_by,
 )
 from specivo.services.issue_metadata_filter import metadata_conditions
-from specivo.services.issue_priorities import require_priority
+from specivo.services.issue_priorities import default_priority_id, require_priority
 from specivo.services.issue_statuses import require_status, resolve_status_filter
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
@@ -267,27 +267,6 @@ class IssueService:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-
-    async def _resolve_default_priority(self, session: AsyncSession) -> int:
-        """Return the is_default=True priority, or the first active one."""
-        result = await session.execute(
-            select(IssuePriority).where(IssuePriority.is_default.is_(True), IssuePriority.active.is_(True)).limit(1)
-        )
-        priority = result.scalar_one_or_none()
-        if priority is not None:
-            return priority.id
-        # Fall back to first active priority by position
-        fallback = await session.execute(
-            select(IssuePriority).where(IssuePriority.active.is_(True)).order_by(IssuePriority.position).limit(1)
-        )
-        priority = fallback.scalar_one_or_none()
-        if priority is None:
-            raise AppError(
-                code="validation_error",
-                message=_("No issue priorities found; run seed data first"),
-                status_code=422,
-            )
-        return priority.id
 
     # ------------------------------------------------------------------
     # Version validation
@@ -833,7 +812,7 @@ class IssueService:
         # Resolve optional fields to defaults before writing anything
         priority_id = data.priority_id
         if priority_id is None:
-            priority_id = await self._resolve_default_priority(session)
+            priority_id = await default_priority_id(session)
         else:
             await require_priority(session, priority_id, active=checks.priority_active)
         values = {**data.model_dump(include=set(FIELD_RULE_FIELDS)), "priority_id": priority_id}
@@ -929,17 +908,14 @@ class IssueService:
 
         # Store initial description as version 0 so the first edit has a diff baseline
         if issue.description:
-            empty_attrs: dict[str, str | None] = {attr: None for attr, _ in _JOURNALIZED_ATTRS}
-            initial_attrs: dict[str, str | None] = {attr: None for attr, _ in _JOURNALIZED_ATTRS}
-            initial_attrs["description"] = issue.description
             await self._journal_service.record_change(
                 session=session,
                 issue=issue,
                 user=author,
-                old_attrs=empty_attrs,
-                new_attrs=initial_attrs,
-                notes=None,
+                old_attrs={},
+                new_attrs={"description": issue.description},
                 api_key_id=api_key_id,
+                description_baseline=True,
             )
 
         logger.info(
@@ -1655,11 +1631,14 @@ class IssueService:
                 % {"key": issue.display_key, "count": subtasks}
             )
 
+        from specivo.services import chat_links
+
         parent_id = issue.parent_id
         display_key = issue.display_key
         issue_id = issue.id
 
         await domain_events.issue_deleted(session, issue, actor)
+        await chat_links.forget_issue(session, issue.id, actor)
 
         await session.delete(issue)
         await session.flush()

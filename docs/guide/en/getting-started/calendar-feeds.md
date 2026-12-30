@@ -23,12 +23,16 @@ your items or for that project.
 When you create a feed you choose what it covers:
 
 - **My items**: the open issues and recurring tasks assigned to you and the meetings you take part
-  in, with the versions and sprints of their projects.
+  in, with the client requests you handle and related versions and sprints.
 - **One project**: everything in that project that you can see.
 
 You also choose which kinds of items to include (**Issues**, **Versions**, **Sprints**,
-**Recurring tasks**, **Meetings**) and how issues are shown: as one all-day event **on the due date**, or
+**Recurring tasks**, **Meetings**, **Requests**) and how issues are shown: as one all-day event **on the due date**, or
 **from the start date to the due date**.
+
+**Requests** is selected by default for new personal feeds. For new project feeds, select it
+explicitly if you want to share request deadlines. Anyone with the feed address can see the
+client names.
 
 Every feed covers the dates from 30 days ago to a year ahead. Specifically:
 
@@ -40,6 +44,9 @@ Every feed covers the dates from 30 days ago to a year ahead. Specifically:
 - A [meeting](../projects/meetings.md) is one event at its own time, with its location and a link;
   its agenda, notes and participants are never in a feed. A meeting series is one repeating event in
   the series' time zone, without its cancelled meetings and with moved ones at their new time.
+- A request deadline is one event at its due time, with its client name when available.
+  Its link opens the chat at the first message of the request.
+  It is visible only if the feed owner can open the chat and is responsible for the request.
 - A meeting restricted to its participants is in a feed only when the feed's owner takes part in it
   or created it, administrators included.
 

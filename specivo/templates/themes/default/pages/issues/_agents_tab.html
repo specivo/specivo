@@ -59,7 +59,7 @@
         <span class="sp-agent-block-client">
           {% if b.stub %}<span data-testid="agent-parent-stub">{% trans %}Parent session{% endtrans %}</span>
           {% else %}
-          {% if b.client %}{{ b.client }}{% else %}{% trans %}Unknown client{% endtrans %}{% endif %}
+          {% if b.client %}{{ b.client }}{% else %}{{ pgettext("agent session", "Unknown client") }}{% endif %}
           {% if b.client_types %}· {{ types_label(b.client_types) }}{% endif %}
           {% endif %}
           {% if b.cost and b.cost.profiles %}· <span data-testid="agent-profile">{% trans %}profile{% endtrans %} {{ b.cost.profiles | join(", ") }}</span>{% endif %}

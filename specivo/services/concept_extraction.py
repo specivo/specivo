@@ -48,14 +48,12 @@ readers who may see a source that mentions it (``entity_link_concepts``).
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import re
 import secrets
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -96,6 +94,7 @@ from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import acting_principal
 from specivo.services.concept_store import drop_orphan_concepts, source_columns, store_source
 from specivo.services.glossary_terms import TERM_MAX
+from specivo.services.llm_answers import AnswerRejectedError, UsageOf, json_body, record_usage
 from specivo.services.llm_client import ChatClient, LLMError
 from specivo.services.provenance import stamp
 
@@ -114,6 +113,7 @@ PROMPT_VERSION = "1"
 #: The AI tool the usage is recorded under, and the client name on the entry.
 USAGE_TOOL = "specivo-concepts"
 USAGE_CLIENT = "specivo-concept-extraction"
+_USAGE = UsageOf(USAGE_TOOL, USAGE_CLIENT, "concept-extraction")
 
 #: A glossary term's limit, so a curated term of any length can be found (stored names all stay valid).
 NAME_MAX = TERM_MAX
@@ -252,10 +252,6 @@ def build_messages(item_type: str, text: str) -> list[dict[str, str]]:
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
-class AnswerRejectedError(Exception):
-    """The answer is not one JSON object of the expected shape."""
-
-
 @dataclass(frozen=True, slots=True)
 class ExtractedConcept:
     name: str
@@ -267,18 +263,6 @@ class ExtractedConcept:
     confidence: float
 
 
-def _json_body(raw: str) -> Any:
-    text = raw.strip()
-    if text.startswith("```"):
-        # A fenced block: ```json ... ```
-        text = text.split("\n", 1)[1] if "\n" in text else ""
-        text = text.rsplit("```", 1)[0]
-    try:
-        return json.loads(text)
-    except ValueError, RecursionError:
-        raise AnswerRejectedError("The answer is not JSON") from None
-
-
 def parse_answer(raw: str, sent: str) -> list[ExtractedConcept]:
     """The concepts of an answer whose passages are literal excerpts of *sent*; at most one per normalised name.
 
@@ -286,7 +270,7 @@ def parse_answer(raw: str, sent: str) -> list[ExtractedConcept]:
     wrong shape. A single item that breaks :data:`ITEM_SCHEMA`, has no usable
     name or quotes a passage that is not in *sent* is dropped.
     """
-    body = _json_body(raw)
+    body = json_body(raw)
     if not _ANSWER_VALIDATOR.is_valid(body):
         raise AnswerRejectedError("The answer does not have the expected shape")
     found: dict[str, ExtractedConcept] = {}
@@ -481,41 +465,6 @@ async def _record_failure(session: AsyncSession, project_id: int, source: _Sourc
 
 
 # ---------------------------------------------------------------------------
-# Usage
-# ---------------------------------------------------------------------------
-
-
-async def _record_usage(
-    session: AsyncSession,
-    project_id: int,
-    user: User,
-    provider: ProjectAiProvider,
-    input_tokens: int,
-    output_tokens: int,
-) -> None:
-    """Add one call to the project's concept extraction usage of today (one entry per model and UTC day)."""
-    from specivo.services.ai_usage_service import SYSTEM_KEY_PREFIX, AiUsageInput, AiUsageService
-
-    now = datetime.now(UTC)
-    model_tag = hashlib.sha256(f"{provider.provider}/{provider.model}".encode()).hexdigest()[:16]
-    data = AiUsageInput(
-        tool=USAGE_TOOL,
-        model=provider.model,
-        provider=provider.provider,
-        usage_date=now.date(),
-        tokens={"input": input_tokens, "output": output_tokens},
-        request_count=1,
-        ended_at=now,
-        project_id=project_id,
-        attribution_method="explicit",
-        client_name=USAGE_CLIENT,
-        idempotency_key=f"{SYSTEM_KEY_PREFIX}concept-extraction:{project_id}:{model_tag}:{now.date().isoformat()}",
-        unattended=True,
-    )
-    await AiUsageService().record_system_usage(session, user, data)
-
-
-# ---------------------------------------------------------------------------
 # A run
 # ---------------------------------------------------------------------------
 
@@ -694,7 +643,9 @@ class _Run:
         return True
 
     async def _usage(self, input_tokens: int, output_tokens: int) -> None:
-        await _record_usage(self.session, self.project_id, self.owner, self.provider, input_tokens, output_tokens)
+        await record_usage(
+            self.session, _USAGE, self.project_id, self.owner, self.provider, input_tokens, output_tokens
+        )
 
 
 # ---------------------------------------------------------------------------

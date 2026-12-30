@@ -57,7 +57,7 @@ from specivo.services.api_key_scope import is_global_admin
 from specivo.services.browser_session import require_browser_session
 from specivo.services.calendar_access import resolve_scope
 from specivo.services.calendar_model import SCOPE_ME, CalendarScope
-from specivo.services.ics_service import FeedOptions, parse_feed_kinds
+from specivo.services.ics_service import FEED_REQUESTS, FeedOptions, feed_kinds, parse_feed_kinds
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.settings_service import SettingsService, lock_settings_writes
 
@@ -66,6 +66,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_PURGE_CACHE_GENERATION = "calendar_feed_purge_generation"
 ENABLED_SETTING_KEY = "calendar_feeds_enabled"
 TOKEN_BYTES = 32
 MAX_ACTIVE_FEEDS = 20
@@ -97,6 +98,12 @@ def feed_path(token: str) -> str:
     return f"/calendar/feeds/{token}.ics"
 
 
+def new_feed_kinds(scope: str) -> frozenset[str]:
+    """Default kinds for a newly created feed."""
+    kinds = feed_kinds()
+    return kinds - {FEED_REQUESTS} if scope == SCOPE_PROJECT else kinds
+
+
 def feed_url(token: str) -> str:
     """The feed's address to subscribe to: ``APP_URL`` + ``STEALTH_PREFIX`` + the path."""
     return absolute_url(feed_path(token))
@@ -109,6 +116,24 @@ def _is_on(value: str | None) -> bool:
 async def feeds_enabled(session: AsyncSession) -> bool:
     """The instance switch: on unless the setting says ``false``."""
     return _is_on(await SettingsService().get(session, ENABLED_SETTING_KEY))
+
+
+async def delivery_settings(session: AsyncSession) -> tuple[bool, str]:
+    """Read the feed switch and cache generation together."""
+    rows = await session.execute(
+        select(Setting.key, Setting.value).where(Setting.key.in_((ENABLED_SETTING_KEY, _PURGE_CACHE_GENERATION)))
+    )
+    values = {key: value for key, value in rows}
+    return _is_on(values.get(ENABLED_SETTING_KEY)), values.get(_PURGE_CACHE_GENERATION) or "0"
+
+
+async def invalidate_on_project_purge(session: AsyncSession) -> None:
+    """Reject feed bodies built before the deletion request, including in-flight cache writes."""
+    from uuid import uuid4
+
+    from specivo.services.settings_service import upsert_settings
+
+    await upsert_settings(session, {_PURGE_CACHE_GENERATION: uuid4().hex})
 
 
 async def set_feeds_enabled(session: AsyncSession, enabled: bool, actor: User, request: Request | None = None) -> bool:
@@ -197,7 +222,7 @@ class CalendarFeedService:
         rows = await session.execute(
             select(CalendarFeed, Project.key)
             .outerjoin(Project, Project.id == CalendarFeed.project_id)
-            .where(CalendarFeed.user_id == owner.id, CalendarFeed.revoked_at.is_(None))
+            .where(CalendarFeed.user_id == owner.id, CalendarFeed.revoked_at.is_(None), Project.deleting_at.is_(None))
             .order_by(CalendarFeed.created_at.desc(), CalendarFeed.id.desc())
         )
         return [(feed, key) for feed, key in rows.tuples()]
@@ -210,6 +235,7 @@ class CalendarFeedService:
                 .outerjoin(Project, Project.id == CalendarFeed.project_id)
                 .where(
                     CalendarFeed.id == feed_id,
+                    Project.deleting_at.is_(None),
                     CalendarFeed.user_id == owner.id,
                     CalendarFeed.revoked_at.is_(None),
                 )
@@ -234,7 +260,9 @@ class CalendarFeedService:
         )
         if not await feeds_enabled(session):
             raise feeds_disabled_error()
-        options = FeedOptions(kinds=parse_feed_kinds(data.kinds), issue_span=data.issue_span)
+        options = FeedOptions(
+            kinds=parse_feed_kinds(data.kinds, default=new_feed_kinds(data.scope)), issue_span=data.issue_span
+        )
         project = None
         if data.scope == SCOPE_PROJECT:
             resolved = await resolve_scope(session, owner, CalendarScope(SCOPE_PROJECT, (data.project or "").strip()))
@@ -267,7 +295,8 @@ class CalendarFeedService:
         active = await session.scalar(
             select(func.count())
             .select_from(CalendarFeed)
-            .where(CalendarFeed.user_id == owner.id, CalendarFeed.revoked_at.is_(None))
+            .outerjoin(Project, Project.id == CalendarFeed.project_id)
+            .where(CalendarFeed.user_id == owner.id, CalendarFeed.revoked_at.is_(None), Project.deleting_at.is_(None))
         )
         if int(active or 0) >= MAX_ACTIVE_FEEDS:
             raise AppError(
@@ -304,7 +333,9 @@ class CalendarFeedService:
         if data.kinds is not None or data.issue_span is not None:
             current = FeedOptions.from_stored(feed.options)
             feed.options = FeedOptions(
-                kinds=parse_feed_kinds(data.kinds) if data.kinds is not None else current.kinds,
+                kinds=current.kinds
+                if data.kinds is None
+                else parse_feed_kinds(data.kinds, default=new_feed_kinds(feed.scope)),
                 issue_span=data.issue_span or current.issue_span,
             ).stored()
         await session.flush()
@@ -350,7 +381,10 @@ class CalendarFeedService:
             await session.execute(
                 select(CalendarFeed, User)
                 .join(User, User.id == CalendarFeed.user_id)
-                .where(CalendarFeed.token_hash == digest, CalendarFeed.revoked_at.is_(None))
+                .outerjoin(Project, Project.id == CalendarFeed.project_id)
+                .where(
+                    CalendarFeed.token_hash == digest, CalendarFeed.revoked_at.is_(None), Project.deleting_at.is_(None)
+                )
             )
         ).first()
         if row is None:

@@ -180,6 +180,61 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.23.0
+
+Read routing stays as before unless you configure a [read replica](configuration.md#read-replica).
+
+### Comments of mirrored GitHub issues (migration `0242`)
+
+Repositories that mirror issues now copy new comments as well (see
+[Comments](../integrations/github-issue-mirror.md#comments)). This is on by default, but nothing
+arrives until the GitHub webhook also sends **Issue comments**: tick it under **Settings →
+Webhooks** of the repository on GitHub. To keep comments out, clear **Copy new comments from
+GitHub** in the mirror panel. One repository copies at most `ISSUE_MIRROR_COMMENTS_PER_HOUR`
+comments an hour (default 300). Restart `celery-worker` with the upgrade.
+
+### Rules for mirrored GitHub issues (migration `0244`)
+
+Mirrored issues can take their tracker, priority, tags, assignee, version and status from GitHub
+(see [Rules and filters](../integrations/github-issue-mirror.md#rules-and-filters)). Nothing changes
+until you add rules. If your instance has workflow rules, grant the **Issue mirror** role the
+transitions you want under **Administration → Workflows**. A downgrade removes the rules from the
+settings. Issues keep the values they have.
+
+### Search in meetings and chats (migration `0254`)
+
+Search now also finds what was said in [meetings and chats](../issues/finding.md#meetings-and-chats).
+Transcripts and chats you already have are indexed by `celery-worker` when it starts, in the
+background; there is nothing to run. With an embedding model, `celery-embeddings` then embeds what
+is not older than 12 months. To embed everything or nothing, set
+[`CONVERSATION_EMBEDDINGS`](semantic-search.md#what-gets-indexed) to `all` or `off` before the
+upgrade. Restart `celery-worker`, `celery-embeddings` and `celery-beat` with the upgrade. A
+downgrade removes the index; the transcripts and chats stay.
+
+### Conversations expire (migration `0259`)
+
+Once a day, chats older than 24 months and e-mail conversations older than 36 are now deleted for
+good. Meeting transcripts are kept unless you set a limit. To keep chats longer, set
+`CONVERSATION_RETENTION_CHAT_MONTHS` (`0` keeps everything) before the upgrade, and see
+[How long conversations are kept](configuration.md#conversation-retention). Restart `celery-worker`
+and `celery-beat` with the upgrade. A downgrade removes legal holds and the days set for single
+chats; what has expired stays deleted.
+
+### Erasure requests (migration `0260`)
+
+An administrator can [erase one person](configuration.md#erasure-requests) from chats and meetings.
+Restart `celery-worker` and `celery-beat` with the upgrade, because they do the work. A downgrade deletes the
+reports and the blocks, so erased people are recorded again; it brings no erased text back.
+
+### Edit history of replaced transcripts (migration `0264`)
+
+Replacing a meeting's transcript now deletes the edit history of the old one for good, and the
+upgrade does the same for transcripts that were replaced before. This includes text hidden by a
+redaction of the old transcript. The current transcript and its history stay, and so do import dates
+and authors. To keep the old history of a meeting, set a
+[legal hold](configuration.md#legal-hold) on it before the upgrade if your version has them, or take a
+backup: a downgrade does not bring the text back.
+
 ## Upgrading to 0.22.0
 
 ### Images from other sites are blocked

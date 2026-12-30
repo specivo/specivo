@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from specivo.core.constants import SEARCH_COUNT_CAP
 from specivo.schemas.common import PaginatedResponse
@@ -27,6 +28,8 @@ class SearchResultType(StrEnum):
     COMMENT = "comment"
     ATTACHMENT = "attachment"
     DECISION = "decision"
+    #: A turn of a meeting or a chat; it is no ``search_sources`` row but the conversations package's.
+    PASSAGE = "passage"
 
 
 class SearchSourceType(StrEnum):
@@ -64,6 +67,10 @@ class SearchResult(BaseModel):
     A decision's ``title`` is its ref (``decision:ACME/12``), ``subtitle`` its
     title, and ``status`` its status (``proposed``, ``accepted``,
     ``superseded`` or ``rejected``), read when the search runs.
+
+    A ``passage`` is a turn of a meeting or a chat: ``title`` is the title of
+    the conversation (blank for a chat without one), ``id`` the number of the
+    turn's first passage there, and ``ref`` names it on the whole instance.
     """
 
     result_type: str
@@ -74,6 +81,24 @@ class SearchResult(BaseModel):
     score: float
     project_key: str
     status: str | None = Field(default=None, description="A decision's status; null for the other result types.")
+    ref: str | None = Field(
+        default=None,
+        description="A passage's ref (`meeting:ACME/12#p41`, `chat:ACME/7#p1532`); null for the other result types.",
+    )
+    kind: str | None = Field(default=None, description="A passage's conversation: `meeting` or `chat`; else null.")
+    speaker: str | None = Field(
+        default=None, description="Who said or wrote a passage, as you may see them; null when unknown."
+    )
+    occurred_at: datetime | None = Field(default=None, description="When a passage was said or written.")
+    start_ms: int | None = Field(default=None, description="Where a meeting's passage starts in the recording.")
+    thread: int | None = Field(default=None, description="The id of a chat message's thread, if it is in one.")
+    imported: bool | None = Field(
+        default=None,
+        description=(
+            "Whether part of a passage is known only from an export file somebody imported: the chat itself has not "
+            "confirmed it. Null for the other result types."
+        ),
+    )
     fts_rank: int | None = None
     sem_rank: int | None = None
     links: LinkGraphOut | None = Field(
@@ -84,6 +109,8 @@ class SearchResult(BaseModel):
             "10, only what you may see. Tags, versions and other structured nodes are leaves with a degree."
         ),
     )
+    #: The query names it by reference, so it leads the results whatever its score.
+    pinned: SkipJsonSchema[bool] = Field(default=False, exclude=True)
 
 
 class SearchResponse(PaginatedResponse[SearchResult]):
@@ -98,6 +125,13 @@ class SearchResponse(PaginatedResponse[SearchResult]):
             "total_count is then the number of matches it saw, and there may be more. Semantic search "
             "counts the matches among the closest candidates the vector index returns (up to 10,000); "
             "hybrid search counts the fused results of its two prefetched lists."
+        ),
+    )
+    window: str | None = Field(
+        default=None,
+        description=(
+            "`12m` when meetings and chats were searched for the last 12 months only, because the search gave "
+            "neither `date_from` nor `date_to`; null when it did, or when they were not searched."
         ),
     )
 

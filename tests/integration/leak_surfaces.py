@@ -26,7 +26,7 @@ Glossary: ``glossary.list``, ``glossary.concept``, ``glossary.mentions``, ``glos
 Decisions and the knowledge report: ``decisions.list``, ``decisions.detail``, ``web.decisions.list``,
 ``web.decisions.detail``, ``knowledge_report``.
 Search: ``search.keyword``, ``search.semantic``, ``search.hybrid``, ``search.control``, ``search.expand``,
-``web.search``.
+``web.search``, ``search.conversations``, ``search.meetings``, ``search.kind``, ``search.in_meeting``, ``search.chats``.
 Calendar and time: ``agenda``, ``web.calendar.mine``, ``web.calendar.project``, ``ics.feed``,
 ``timeline``, ``web.timeline``.
 Notifications: ``notifications.list``, ``notifications.counts``, ``web.notifications``,
@@ -114,6 +114,15 @@ SURFACES: tuple[Surface, ...] = (
         shows=("lit:passage_count",),
         missing=True,
         soft_readers=("participant",),
+    ),
+    Surface(
+        "meetings.legal_hold",
+        "api",
+        MN + "/legal-hold/",
+        shows=("lit:legal_hold",),
+        missing=True,
+        # Needs manage_project, which nobody but administrators has here.
+        soft_readers=("author", "agent_admin", "participant", "agent_T", "autonomous"),
     ),
     Surface("meetings.speech", "api", MN + "/speech/", shows=("lit:availability",)),
     Surface("meetings.media.stream", "api", M + "/{mn}/media/stream/", binary=True, missing=True),
@@ -219,8 +228,25 @@ SURFACES: tuple[Surface, ...] = (
         count="total_count",
         hidden_count=0,
     ),
-    Surface("web.quotes.issue", "web", "/partials/issues/{issue}/meeting-quotes/", shows=("passage", "title")),
-    Surface("web.quotes.wiki", "web", "/partials/projects/{key}/wiki/{wiki}/meeting-quotes/", shows=("decision",)),
+    Surface(
+        "quotes.issue.all_kinds",
+        "api",
+        "/api/v1/issues/{issue}/conversation-quotes/",
+        shows=("passage", "title"),
+        count="total_count",
+        hidden_count=0,
+        note="chats in the same answer: test_conversation_quotes.py",
+    ),
+    Surface(
+        "quotes.wiki.all_kinds",
+        "api",
+        "/api/v1/projects/{key}/wiki/{wiki}/conversation-quotes/",
+        shows=("decision",),
+        count="total_count",
+        hidden_count=0,
+    ),
+    Surface("web.quotes.issue", "web", "/partials/issues/{issue}/conversation-quotes/", shows=("passage", "title")),
+    Surface("web.quotes.wiki", "web", "/partials/projects/{key}/wiki/{wiki}/conversation-quotes/", shows=("decision",)),
     Surface("web.issue_page", "web", "/issue/{issue}/", shows=("open",)),
     Surface("web.wiki_page", "web", "/projects/{key}/wiki/{wiki}/", shows=("open",)),
     Surface(
@@ -350,7 +376,9 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         "/api/v1/search/",
         params={"q": "CANARY", "mode": "keyword", "project_key": "{key}"},
-        absent_for_all=True,
+        shows=("title",),
+        count="total_count",
+        hidden_count=0,
     ),
     Surface(
         "search.semantic",
@@ -365,7 +393,9 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         "/api/v1/search/",
         params={"q": "CANARY", "mode": "hybrid", "project_key": "{key}"},
-        absent_for_all=True,
+        shows=("title",),
+        count="total_count",
+        hidden_count=0,
         lenient=True,
     ),
     Surface(
@@ -382,13 +412,42 @@ SURFACES: tuple[Surface, ...] = (
         params={"q": "OPENMARK-91c2", "mode": "keyword", "project_key": "{key}", "expand": "1"},
         shows=("open", "title"),
     ),
-    Surface("web.search", "web", "/search/", params={"q": "CANARY"}, absent_for_all=True),
+    Surface("web.search", "web", "/search/", params={"q": "CANARY"}, shows=("title",)),
+    # --- the transcript through the routes and filters of conversations ---
+    *(
+        Surface(
+            f"search.{name}",
+            "api",
+            "/api/v1/search/",
+            params={"q": "CANARY", "mode": "keyword", "project_key": "{key}", **only},
+            shows=("passage",),
+            count="total_count",
+            hidden_count=0,
+        )
+        for name, only in (
+            ("conversations", {"scope": "conversations"}),
+            ("meetings", {"scope": "meetings"}),
+            ("kind", {"kind": "meeting"}),
+        )
+    ),
+    Surface(
+        "search.in_meeting",
+        "api",
+        "/api/v1/search/",
+        params={"q": "CANARY", "mode": "keyword", "project_key": "{key}", "conversation": "meeting:{key}/{n}"},
+        shows=("passage",),
+        count="total_count",
+        hidden_count=0,
+        missing=True,
+        echoes_ref=True,
+    ),
+    Surface("search.chats", "api", "/api/v1/search/", params={"q": "CANARY", "scope": "chats"}, absent_for_all=True),
     # --- calendar and time ---
     Surface(
         "agenda",
         "api",
         "/api/v1/agenda/",
-        params={"since": "2026-11-29", "until": "2026-12-02", "scope": "me", "kinds": "meeting"},
+        params={"since": "2026-11-29", "until": "2026-12-02", "scope": "me", "kinds": "meeting,request"},
         shows=("title",),
         count="items",
         hidden_count=0,
@@ -466,9 +525,81 @@ SURFACE_IDS = frozenset(s.id for s in SURFACES)
 
 
 #: Read routes in or next to the meetings area that serve no meeting content, with the reason.
+#: Chats hold no meeting content; their own privacy tests read and write every route as each reader.
+PEOPLE_REASON = "the people of chats and their accounts: test_chat_people.py, test_chat_accounts.py"
+CHAT_REASON = "a chat, not a meeting: every route is swept in test_conversation_leaks.py"
+REQUEST_REASON = "requests and links of chats, not of meetings: every route is swept in test_conversation_leaks.py"
+SUGGESTION_REASON = (
+    "suggestions about chats, without their words: test_request_suggestions.py, test_request_suggested_issues.py"
+)
+ADMIN_PAGE_REASON = "administrators only: everybody else gets 403 (test_conversation_source_pages.py, PAGES)"
+SOURCE_REASON = (
+    "a bot service's own calls about chats, which return no message: test_chat_sources.py, test_chat_ingest.py"
+)
+REPORT_REASON = "counts of chats, not of meetings: swept in test_conversation_reports.py"
+PAGE_REASON = "pages and fragments of chats, not of meetings: every one is swept in test_conversation_leaks.py"
+REQUEST_PAGE_REASON = "pages about requests in chats, not in meetings: each is swept in test_conversation_leaks.py"
 EXEMPT_READS: dict[tuple[str, str], str] = {
+    ("GET", "/my/conversation-requests/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversation-requests/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversation-requests/chats/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversation-requests/{}/assignees/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversation-requests/{}/dialog/{}/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/requests/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/issue-copying/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/reports/client-activity/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/reports/conversation-requests/"): REQUEST_PAGE_REASON,
+    ("GET", "/projects/{}/conversations/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/clients/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/connect/{}/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/messages/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/people/choices/"): PAGE_REASON,
+    ("GET", "/projects/{}/conversations/chat/{}/members/choices/"): PAGE_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/passages/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/revisions/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/redactions/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/people/"): PEOPLE_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/links/"): REQUEST_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/quote-copies/"): REQUEST_REASON,
+    ("GET", "/api/v1/projects/{}/conversation-requests/"): REQUEST_REASON,
+    ("GET", "/api/v1/projects/{}/conversation-requests/{}/suggested-issues/"): SUGGESTION_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/"): SUGGESTION_REASON,
+    ("GET", "/api/v1/users/me/conversation-requests/"): REQUEST_REASON,
+    ("GET", "/api/v1/projects/{}/reports/conversation-requests/"): REPORT_REASON,
+    ("GET", "/api/v1/projects/{}/reports/client-activity/"): REPORT_REASON,
+    ("GET", "/api/v1/users/me/chat-accounts/"): PEOPLE_REASON,
+    ("GET", "/api/v1/conversation-sources/{}/links/"): PEOPLE_REASON,
+    ("GET", "/api/v1/conversation-sources/"): SOURCE_REASON,
+    ("GET", "/api/v1/conversation-sources/{}/"): SOURCE_REASON,
+    ("GET", "/api/v1/conversation-sources/{}/chats/"): SOURCE_REASON,
+    ("GET", "/api/v1/conversation-sources/{}/notice/"): "the recording notice: no content of anybody",
+    ("GET", "/admin/conversations/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/new/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/projects/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/accounts/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/sources/{}/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/notice/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/notice/add/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/notice/{}/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/retention/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/erasure/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/erasure/new/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/erasure/people/"): ADMIN_PAGE_REASON,
+    ("GET", "/admin/conversations/erasure/{}/"): ADMIN_PAGE_REASON,
+    ("GET", "/api/v1/admin/conversations/notice-texts/"): "administrators only; the texts of the recording notice",
+    ("GET", "/api/v1/admin/conversations/notice-settings/"): "administrators only; who the recording notice names",
+    ("GET", "/api/v1/conversation-sources/{}/chats/{}/cursor/"): SOURCE_REASON,
     ("GET", "/api/v1/projects/{project_key}/links/rebuild/status/"): "the same counts as links.stats, which is swept",
     ("GET", "/api/v1/admin/links/rebuild/status/"): "administrators only",
+    (
+        "GET",
+        "/api/v1/admin/conversations/erasure-requests/{}/",
+    ): "administrators only; refs and counts, no text",
+    ("GET", "/api/v1/admin/conversations/retention/"): "administrators only; settings and counts, no titles or text",
     ("GET", "/api/v1/admin/meeting-media/reprobe/"): "administrators only; an instance-wide count, no meeting data",
     (
         "GET",

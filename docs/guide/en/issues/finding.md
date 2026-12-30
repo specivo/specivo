@@ -1,5 +1,5 @@
 ---
-description: Finding issues in Specivo — the filterable issue list, the board view, and hybrid keyword-plus-semantic search across issues, wiki, comments, and attachment descriptions.
+description: Finding issues in Specivo — the filterable issue list, the board view, and hybrid keyword-plus-semantic search across issues, wiki, comments, attachment descriptions, meetings, and chats.
 ---
 
 # Finding issues
@@ -108,6 +108,9 @@ surface an issue you wrote about the "login sequence". It searches across:
 - wiki pages
 - comments
 - attachment descriptions
+- [decisions](../wiki/decisions.md)
+- what was said in [meetings](../projects/meetings.md) and written in recorded
+  [chats](../integrations/chat-sources.md)
 
 Administrators can also find files attached to issue comments under **Attachments**.
 The hit shows the filename and the parent issue's project.
@@ -119,14 +122,49 @@ Pick more than one project to see results from any of them. Search opened from a
 with that project selected. Remove a project's chip to drop it from the selection, or remove all
 project chips to search across everything you can read. The page address keeps the selection so
 you can bookmark or share it. Search uses the first 50 project keys in the page address.
-Tags apply to issues and wiki pages. Adding a tag from **Comments**, **Attachments**, or
-**Decisions** switches the search to **All**.
+Tags apply to issues and wiki pages. Adding a tag from **Comments**, **Attachments**, **Decisions**,
+**Meetings**, or **Chats** switches the search to **All**.
 
 For REST, use `project_key=ACME` for one project, or repeat the list parameter as
 `project_keys=ACME&project_keys=OPS`. A comma-separated value also works. In MCP, call
 `specivo_search(query="login", project_keys=["ACME", "OPS"])`. The project filter applies in each
 search mode and follows the same visibility rules as an unfiltered search. REST and MCP accept
 up to 50 project keys per search and return a validation error for longer lists.
+
+### Meetings and chats
+
+A result from a transcript or a chat shows who said it, when, and the words. Consecutive passages
+of one speaker count as one result; in a chat, a pause of more than five minutes starts a new one.
+**From an imported file** next to the time means that somebody
+[imported](../integrations/chat-sources.md#import-older-history) at least a part of it and the chat
+itself has not confirmed it.
+A meeting result opens the transcript at that passage, and a chat result opens the chat at
+that message.
+
+You find only what you may open: a chat that is limited to its members appears in nobody else's
+results or counts. Redacted and deleted words are gone from search at once. Visitors who are not
+signed in get no results from meetings and chats.
+
+The **Meetings** and **Chats** tabs of the search page show only those results. A tab has a count
+only when the current search looked for its type; **All** looks for every type.
+
+Without a date, search covers the **last 12 months** of meetings and chats. The search page says so,
+and the REST answer has `"window": "12m"`. To look further back, give a date over REST or MCP. Both
+take these filters, and any of them leaves only meetings and chats in the results:
+
+| Filter | Finds |
+|---|---|
+| `scope` | `conversations` (both), `meetings` or `chats`. `all` includes them |
+| `kind` | `meeting` or `chat` |
+| `speaker` | What one person said: a login, a name as the conversation shows it, or `me` |
+| `client` | Chats held with this client, by its key, and meetings one of its external participants took part in |
+| `conversation` | One conversation: `chat:ACME/7` or `meeting:ACME/12` |
+| `thread` | One thread of a chat, by the number a result gives as `thread` (REST only) |
+| `date_from`, `date_to` | When it was said: a date (`date_to` includes that day) or a date and time, in your time zone; UTC over MCP |
+
+For example, `GET /api/v1/search/?q=invoice&speaker=me&date_from=2026-01-01`. Issue and tag filters
+cannot be combined with them. A name, client or conversation you may not see gives an empty
+result, as one that does not exist does.
 
 !!! tip "Search by issue key"
     Type an issue key such as `ACME-42` (in any case) to put that issue at the top of the results, in

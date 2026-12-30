@@ -60,13 +60,12 @@ from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.decision import MAX_DECIDERS
-from specivo.services import decision_access, provenance, quote_copies
+from specivo.services import decision_access, private_note_access, provenance, quote_copies
 from specivo.services.decision_items import NO_SOURCE, Source, materialize, resolve_source
 from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.meeting_service import principal_details
 from specivo.services.nameable_users import viewers_users_clause
-from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -485,6 +484,17 @@ async def _decider_clause(session: AsyncSession, reader: User, decider: str) -> 
     )
 
 
+async def _issue_project_id(session: AsyncSession, issue_id: int) -> int | None:
+    """The project of an issue, without a query when the session holds the issue (as on the issue page)."""
+    from specivo.models.issue import Issue
+
+    loaded: Issue | None = session.identity_map.get(session.identity_key(Issue, issue_id))
+    # An expired attribute is not in the instance's dict: reading it here would load it outside await.
+    if loaded is not None and "project_id" in loaded.__dict__:
+        return loaded.project_id
+    return await session.scalar(select(Issue.project_id).where(Issue.id == issue_id))
+
+
 async def tied_clause(session: AsyncSession, reader: User, item: NodeKey) -> Any:
     """Decisions tied to issue or page *item* as *reader* may see the tie.
 
@@ -495,14 +505,13 @@ async def tied_clause(session: AsyncSession, reader: User, item: NodeKey) -> Any
     reader may see, so the source or link that ties a decision to it is
     visible too. Any other item type ties nothing.
     """
-    from specivo.models.issue import Issue
     from specivo.models.wiki import Wiki, WikiPage
 
     node_type, node_id = item
     if node_type == ISSUE:
         parent, direct = Journal.issue_id == node_id, Decision.source_issue_id == node_id
         linked = DecisionLink.target_issue_id == node_id
-        project_id = await session.scalar(select(Issue.project_id).where(Issue.id == node_id))
+        project_id = await _issue_project_id(session, node_id)
     elif node_type == WIKI_PAGE:
         parent, direct = Journal.wiki_page_id == node_id, Decision.source_wiki_page_id == node_id
         linked = DecisionLink.target_wiki_page_id == node_id
@@ -511,10 +520,10 @@ async def tied_clause(session: AsyncSession, reader: User, item: NodeKey) -> Any
         )
     else:
         return Decision.id.is_(None)
-    readable_note = or_(Journal.is_private.is_(False), Journal.user_id == reader.id)
-    if project_id is not None and await check_permission(reader, project_id, Permission.VIEW_PRIVATE_NOTES, session):
-        readable_note = true()
-    journals = select(Journal.id).where(parent, Journal.notes.is_not(None), readable_note)
+    grant = private_note_access.NoteGrant.HIDDEN
+    if project_id is not None:
+        grant = await private_note_access.project_grant(session, reader, project_id)
+    journals = select(Journal.id).where(parent, Journal.notes.is_not(None), grant.clause(reader.id))
     return or_(
         direct,
         Decision.source_journal_id.in_(journals),

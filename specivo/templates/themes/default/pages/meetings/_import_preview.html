@@ -127,6 +127,10 @@
   </fieldset>
   {% endif %}
 
+  {% if preview.report.deletes_history_on_replace and not preview.redactions_forbidden and (preview.existing or mode != "append") %}
+  <p class="form-hint" data-sp-import-when="replace" {{ 'hidden' if mode == 'append' }} data-testid="import-history-warning">{% trans %}Replacing this transcript permanently deletes its previous edit history.{% endtrans %}</p>
+  {% endif %}
+
   {# Each consequence of the import has its own confirmation, sent as its own flag; Import stays
      disabled until every one shown is ticked (transcript-import.js). The links one is shown, and
      sent, only for a replace. #}

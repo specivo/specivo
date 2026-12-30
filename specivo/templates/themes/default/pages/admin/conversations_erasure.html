@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import pagination %}
+{% from "pages/admin/_conversations_macros.html" import erasure_status %}
+
+{# Administration → Conversations → Erasure requests: ids, counts and who asked; no name of an erased person. #}
+
+{% block title %}{% trans %}Erasure requests{% endtrans %} - {% trans %}Conversations{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+<div class="sp-conv-lead-row">
+  <p class="sp-im-lead">{% trans %}When somebody asks you to delete what Specivo stores about them, erase their messages and what they said in meetings, in all projects at once. An erasure cannot be undone. Only administrators signed in here can start one; an API key cannot.{% endtrans %}</p>
+  <a class="sp-btn sp-btn-primary" href="{{ base }}/admin/conversations/erasure/new/" data-testid="erasure-new">{% trans %}New request{% endtrans %}</a>
+</div>
+{% if rows %}
+<div class="sp-table-scroll">
+  <table class="sp-table sp-im-table" data-testid="erasure-table">
+    <thead>
+      <tr>
+        <th scope="col">{% trans %}Request{% endtrans %}</th>
+        <th scope="col">{% trans %}Status{% endtrans %}</th>
+        <th scope="col">{% trans %}Accounts{% endtrans %}</th>
+        <th scope="col">{% trans %}People without an account{% endtrans %}</th>
+        <th scope="col">{% trans %}Made by{% endtrans %}</th>
+        <th scope="col">{% trans %}Made{% endtrans %}</th>
+        <th scope="col">{% trans %}Finished{% endtrans %}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}{% set one = row.request %}
+      <tr data-testid="erasure-row" data-request="{{ one.id }}">
+        <td class="sp-im-main"><a href="{{ base }}/admin/conversations/erasure/{{ one.id }}/">#{{ one.id }}</a></td>
+        <td data-label="{{ _('Status') }}">{{ erasure_status(one.status) }}</td>
+        <td data-label="{{ _('Accounts') }}">{{ row.accounts }}</td>
+        <td data-label="{{ _('People without an account') }}">{{ row.participants }}</td>
+        <td data-label="{{ _('Made by') }}">{{ row.requested_by or _("Deleted user") }}</td>
+        <td data-label="{{ _('Made') }}" class="sp-nowrap">{{ one.created_at | localdt(user.timezone) }}</td>
+        <td data-label="{{ _('Finished') }}" class="sp-nowrap">{% if one.finished_at %}{{ one.finished_at | localdt(user.timezone) }}{% else %}<span class="sp-text-muted">&ndash;</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ pagination(total, paging, section ~ "erasure/") }}
+{% else %}
+<p class="sp-im-empty" data-testid="erasure-empty">{% trans %}Nobody's data has been erased yet.{% endtrans %}</p>
+{% endif %}
+{% endblock %}

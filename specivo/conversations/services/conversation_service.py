@@ -9,7 +9,7 @@ already decided that, in the same transaction.
   kind (``project_counters``, for kinds without a core row).
 - :func:`lock` takes the conversation's row lock and reloads it: every writer
   of its passages holds it, after the owner's row lock.
-- :func:`delete` and :func:`purge_project` remove conversations; everything
+- :func:`delete_conversation` and :func:`project_purge_batches` remove conversations; everything
   in ``conv`` that belongs to them goes by cascade inside the schema.
 - :func:`replace_members` makes the members with one origin exactly the
   given set (an idempotent full replace) and sets ``access``.
@@ -19,7 +19,7 @@ already decided that, in the same transaction.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import timedelta
 from typing import cast
 
@@ -36,7 +36,11 @@ from specivo.conversations.models.conversation import (
     ConversationMember,
     ProjectCounter,
 )
+from specivo.conversations.models.identity import IdentityMemory
 from specivo.conversations.models.passage import Passage
+from specivo.conversations.models.source import ConnectCode
+from specivo.conversations.services import index
+from specivo.core.delete_batches import Batch, Cascade
 from specivo.core.exceptions import NotFoundError
 
 
@@ -82,6 +86,16 @@ async def get(session: AsyncSession, conversation_id: int) -> Conversation:
     return conversation
 
 
+async def by_ids(session: AsyncSession, ids: Collection[int]) -> dict[int, Conversation]:
+    """The conversations among *ids* that exist, read afresh, by id; no right to read them is checked."""
+    if not ids:
+        return {}
+    rows = await session.scalars(
+        select(Conversation).where(Conversation.id.in_(sorted(ids))).execution_options(populate_existing=True)
+    )
+    return {row.id: row for row in rows}
+
+
 async def lock(session: AsyncSession, conversation: Conversation) -> Conversation:
     """Take the conversation's row lock and reload it (its passage sequence is then current); 404 when gone.
 
@@ -101,6 +115,21 @@ async def lock(session: AsyncSession, conversation: Conversation) -> Conversatio
     if locked is None:
         raise NotFoundError("Conversation not found")
     return locked
+
+
+async def lock_many(session: AsyncSession, ids: Collection[int]) -> list[Conversation]:
+    """:func:`lock` for several conversations at once, in id order; those gone are left out."""
+    if not ids:
+        return []
+    await announce_write(session)
+    rows = await session.scalars(
+        select(Conversation)
+        .where(Conversation.id.in_(sorted(ids)))
+        .order_by(Conversation.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list(rows)
 
 
 async def announce_write(session: AsyncSession) -> None:
@@ -124,6 +153,23 @@ async def take_numbers(session: AsyncSession, conversation: Conversation, count:
     return last - count + 1
 
 
+#: Core deletes what it keeps about a conversation that is about to go: ``(session, conversation id)``.
+ConversationDeleted = Callable[[AsyncSession, int], Awaitable[None]]
+_deleted_hooks: list[ConversationDeleted] = []
+
+
+def register_deleted(hook: ConversationDeleted) -> None:
+    """Call *hook* before a chat is deleted by itself; who deletes a meeting or a project sees to it there."""
+    if hook not in _deleted_hooks:
+        _deleted_hooks.append(hook)
+
+
+async def tell_deleted(session: AsyncSession, conversation_id: int) -> None:
+    ports.ensure_core()
+    for hook in tuple(_deleted_hooks):
+        await hook(session, conversation_id)
+
+
 async def delete_conversation(session: AsyncSession, conversation_id: int) -> None:
     """Delete one conversation with everything in ``conv`` that belongs to it."""
     await session.execute(delete(Conversation).where(Conversation.id == conversation_id))
@@ -132,6 +178,43 @@ async def delete_conversation(session: AsyncSession, conversation_id: int) -> No
 async def ids_of_project(session: AsyncSession, project_id: int) -> list[int]:
     """The ids of every conversation of *project_id*."""
     return list(await session.scalars(select(Conversation.id).where(Conversation.project_id == project_id)))
+
+
+async def project_conversation_ids(session: AsyncSession, project_id: int, *, after: int, limit: int) -> list[int]:
+    """One page of ids for purging soft references held by the caller."""
+    return list(
+        await session.scalars(
+            select(Conversation.id)
+            .where(Conversation.project_id == project_id, Conversation.id > after)
+            .order_by(Conversation.id)
+            .limit(limit)
+        )
+    )
+
+
+async def project_purge_batches(session: AsyncSession) -> tuple[Batch, ...]:
+    """Bounded deletion plan for everything the conversations package owns for a project."""
+    plan = await Cascade.load(session, "conv", "conversations", "project_id")
+    if plan.blocking_foreign_keys():
+        raise ValueError("A conversation purge needs an explicit rule for a blocking foreign key")
+    if plan.self_cascades():
+        raise ValueError("A conversation purge needs an explicit rule for a self cascade")
+    batches = [batch for table in plan.order for batch in (*plan.cleanup(table), plan.delete(table))]
+    batches.extend(
+        Batch("conv", model.__tablename__, "r.project_id = :project_id")
+        for model in (ProjectCounter, ConnectCode, IdentityMemory)
+    )
+    return tuple(batches)
+
+
+async def project_purge_blocker(session: AsyncSession, project_id: int) -> str | None:
+    """Name one table with project-owned data that still needs a purge pass."""
+    from sqlalchemy import exists
+
+    for model in (Conversation, ProjectCounter, ConnectCode, IdentityMemory):
+        if await session.scalar(select(exists().where(model.project_id == project_id))):
+            return f"conv.{model.__tablename__}"
+    return None
 
 
 async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
@@ -144,16 +227,6 @@ async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
             .with_for_update()
         )
     )
-
-
-async def purge_project(session: AsyncSession, project_id: int) -> int:
-    """Delete every conversation of *project_id* and its counters; how many conversations went."""
-    result = await session.execute(
-        delete(Conversation).where(Conversation.project_id == project_id).returning(Conversation.id)
-    )
-    gone = len(result.all())
-    await session.execute(delete(ProjectCounter).where(ProjectCounter.project_id == project_id))
-    return gone
 
 
 async def replace_members(
@@ -231,6 +304,7 @@ async def shift_passage_times(session: AsyncSession, conversation_id: int, delta
         .values(occurred_at=Passage.occurred_at + delta)
         .execution_options(synchronize_session="fetch")
     )
+    await index.shift_times(session, kind, conversation_id, delta)
     return int(cast("CursorResult[object]", result).rowcount or 0)
 
 

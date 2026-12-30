@@ -19,7 +19,7 @@ A meeting is a node of type ``meeting`` (``entity_link_types.MeetingType``:
 - ``held_for``: from a meeting to its version or sprint (``version:`` /
   ``sprint:`` hubs), read live from the meeting's row: no id, no provenance.
 
-A decision taken in a meeting reaches it over ``decided_in``
+A chat is ``entity_link_conversations``. A decision taken in a meeting reaches it over ``decided_in``
 (``entity_link_decisions``), with the same three citation fields when its
 source is an excerpt (:func:`cite_excerpts`); a person who spoke in it over
 ``spoke_in`` (``entity_link_speakers``, an opt-in people edge).
@@ -51,7 +51,7 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import False_, or_, select
 
 from specivo.conversations import api as conversations
 from specivo.models.meeting import Meeting, MeetingLink
@@ -157,6 +157,9 @@ class MeetingEdges:
             reads.append(self._held_for)
         edges: list[_RawEdge] = []
         hit = False
+        # A reader who may open no meeting at all (module off, no permission) costs no statement.
+        if reads and isinstance(await self.meeting_clause(), False_):
+            return [], False
         for read in reads:
             found, capped = await read(ends, self.hubs.window, limit)
             edges.extend(found)
@@ -184,7 +187,7 @@ class MeetingEdges:
         rows = (await self.hubs.session.execute(stmt)).all()
         edges = [
             _RawEdge(
-                _item(issue_id, page_id),
+                item_node(issue_id, page_id),
                 (MEETING, meeting_id),
                 KIND_DISCUSSED_IN,
                 identity=(IDENTITY_MEETING_LINK, link_id),
@@ -220,7 +223,7 @@ class MeetingEdges:
         rows = (await self.hubs.session.execute(stmt)).all()
         edges = [
             _RawEdge(
-                _item(issue_id, page_id),
+                item_node(issue_id, page_id),
                 (MEETING, meeting_id),
                 KIND_DISCUSSED_IN,
                 label=link_type,
@@ -261,7 +264,8 @@ class MeetingEdges:
         return edges, len(rows) >= limit
 
 
-def _item(issue_id: int | None, page_id: int | None) -> NodeKey:
+def item_node(issue_id: int | None, page_id: int | None) -> NodeKey:
+    """The node a link's target columns name."""
     return (ISSUE, issue_id) if issue_id is not None else (WIKI_PAGE, page_id)
 
 
@@ -298,8 +302,6 @@ async def cite_excerpts(session: AsyncSession, edges: Sequence[_RawEdge]) -> lis
     excerpts' words); an edge whose excerpt has no words left is dropped, as a
     quote of it would show nothing.
     """
-    from specivo.services.passage_link_reads import quote_text
-
     excerpts = {edge.excerpt_id for edge in edges} - {None}
     if not excerpts:
         return list(edges)
@@ -309,23 +311,24 @@ async def cite_excerpts(session: AsyncSession, edges: Sequence[_RawEdge]) -> lis
     )
 
     def cited(edge: _RawEdge) -> bool:
-        return _cite(edge, quotes.get(edge.excerpt_id or 0), refs.get(_meeting_of(edge)), quote_text)
+        home = refs.get(_meeting_of(edge))
+        return home is not None and cite(
+            edge, quotes.get(edge.excerpt_id or 0), lambda number: meeting_ref(home[0], home[1], number)
+        )
 
     return [edge for edge in edges if edge.excerpt_id is None or cited(edge)]
 
 
-def _cite(
-    edge: _RawEdge,
-    quote: conversations.ExcerptQuote | None,
-    home: tuple[str, int] | None,
-    quote_text: Callable[[conversations.ExcerptQuote], str],
-) -> bool:
-    """Fill *edge*'s citation from *quote* in the meeting *home*; False when there is nothing to cite."""
-    if quote is None or not quote.parts or not quote.parts[0].passages or home is None:
+def cite(edge: _RawEdge, quote: conversations.ExcerptQuote | None, ref_of: Callable[[int], str]) -> bool:
+    """Fill *edge*'s citation from *quote*, *ref_of* a passage number; False when there is nothing to cite."""
+    from specivo.services.passage_link_reads import quote_text
+
+    if quote is None or not quote.parts or not quote.parts[0].passages:
         return False
-    edge.anchor = meeting_ref(home[0], home[1], quote.parts[0].passages[0].number)
+    edge.anchor = ref_of(quote.parts[0].passages[0].number)
     edge.excerpt = parts_label(quote)
     edge.quote = quote_text(quote) + (" …" if quote.truncated else "")
+    edge.imported = any(p.imported for part in quote.parts for p in part.passages)
     return True
 
 

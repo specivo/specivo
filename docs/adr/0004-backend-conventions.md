@@ -66,6 +66,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-25 — recorded the inbound mail core: sources, the message log, `accept()`, the pipeline and its handler registry (§4), and the `get_inbound_mail_handlers` plugin hook (§10).
 **Revised:** 2026-12-25 — recorded inbound mail classification and the trusted `Authentication-Results` reader (§4).
 **Revised:** 2026-12-25 — recorded inbound mail administration: settings, per-source trust and storage share, the message log, tombstones and alerts (§4).
+**Revised:** 2026-12-28 — recorded the search index of conversations and the ports added since (§2).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -109,25 +110,68 @@ Router mounting order in `main.py` matters: API router first, then plugin router
 
 #### The conversations boundary
 
-`specivo/conversations/` (meeting transcripts today, chats and mail later) keeps its tables in the
+`specivo/conversations/` (meeting transcripts and chats today, mail later) keeps its tables in the
 PostgreSQL schema `conv` and is written so it can move to its own database later. The build enforces it:
 
 - **Imports** (`pyproject.toml`, import-linter). Core imports only `specivo.conversations.api` (the facade)
   and `specivo.conversations.schemas`; the package's models, services, policy and ports modules are
   protected (`specivo.testing` may build rows directly). The package never imports a core service or a core
   model other than the shared base; `specivo.models.user` only under `TYPE_CHECKING`, as the actor type.
-- **Ports.** What the package needs from core it asks through four protocols in
-  `specivo/conversations/ports.py` (`ProjectAccess`, `People`, `Targets`, `ProjectFacts`), implemented in
+- **Ports.** What the package needs from core it asks through the protocols in
+  `specivo/conversations/ports.py` (`ProjectAccess`, `People`, `Targets`, `ProjectFacts`, `Clients`,
+  `EmbeddingModels`, `Journal`), implemented in
   `specivo/services/conversation_ports.py` and registered at start-up (and on first use elsewhere). Tests
   swap them with `ports.override(...)`.
+- **One read rule.** Every read of a conversation by a person or an agent passes
+  `specivo/conversations/access.py` (`visible_conversations_clause`, or what is built on it: `find`,
+  `is_visible`, `visible_ids`): module, key limit, view permission, members or author, and an agent's
+  person. The services that list passages, history, redactions and speakers trust that check and make
+  none. Anyone else gets 404, and lists and totals leave the conversation out. Writes add `guard`,
+  `recheck_under_lock` and `person_opens`. A chat's owners and its `access` are changed only by an owner or
+  an administrator (`require_owner`, under the lock; an agent and its person each have to be one).
+- **Search.** What was said has its own index in `conv` (`passage_chunks`, `passage_embeddings`, partitioned
+  like the passages): a chunk is replaced, never updated, in the transaction that changes its passages
+  (`services/index.py`, called by the change hooks), and its embeddings go with it by foreign key. Core ranks
+  its own content and the package ranks passages under the read rule above; `services/search_unified.py`
+  merges the two ranked lists. No statement joins them. Text must leave the index in the transaction that
+  removes it: `conversations.remove_from_search`. A filter that names something the reader may not see runs
+  the statements of one that names nothing. For a reader of many conversations the search by meaning walks
+  the vector index within their projects, and its total is a lower bound unless a round saw every match.
+- **Policies.** What differs between kinds is a policy object (`policy.py`): `meeting` lives in core, `chat`
+  in the package (`chat_policy.py`), since a chat owns itself.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and
   conversation ids in core are plain columns. What a cascade would do is an explicit call in the same
-  transaction (`purge_project` with the project's delete, the member mirror with every roster change, and
-  `forget_statements` from the delete listeners of users, API keys, agent sessions and external
-  participants in `specivo/services/conversation_references.py`). Readers treat an id that names no row as
+  transaction (the member mirror with every roster change, and `forget_statements` from the
+  delete listeners in `specivo/services/conversation_references.py`). Project deletion first hides
+  the project, then a background worker removes core and conversation data in bounded transactions.
+  Each batch that deletes issues also clears their soft references. Readers treat an id that names no row as
   deleted. The nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone)
   and clears the ids of deleted rows a raw SQL delete left, and repairs drifted meeting access, as audit
   events.
+- **A bot service that sends chats** reads nothing, so the read rule does not fit it. Its calls pass
+  `specivo/conversations/services/ingest_access.py` instead (the source's own service account, else 404;
+  module, `ingest_conversations`, the person it works for), before the body is read and again with the
+  source and the conversation locked. What it stores repeatedly on a conversation (times, totals, facts,
+  cursors) goes by plain SQL `UPDATE`, so `lock_version` and `updated_at` stay with what people edit.
+- **A deleted chat message keeps no words.** `services/message_deletion.py` is the one way to delete one:
+  the passage stays as a tombstone, and every copy goes in the same transaction (history, originals and
+  text of redactions, attachments, reactions). A new table or index that stores words of a message is
+  emptied there or through `register_after_change`, and `test_chat_message_changes.py`, which searches every
+  text column of `conv` and `public` for the deleted words, has to store something in it first. An edit
+  from a source never reaches a message with a redaction. The one exception is `conv.history_import_files`:
+  the export file of an open import of older history, as bytes that nobody can read through the
+  application. It is deleted in the transaction that ends the import (`history_import_rows.end`), after a
+  day at the latest, and an erasure ends the imports of its sources.
+- **Older history from a file** takes the bot's way into a chat (`ingest.store_history`), so every rule about
+  what stays out holds for it. Whoever brings the file can have written it, so it only adds messages: it
+  changes no message, account name, member or request. Until the source has sent such a message too
+  (`message_keys.imported`), it decides nothing: requests leave it out (`request_tracking.said`) unless a
+  person marked it (`marked`), a request of such messages alone is on no calendar, AI suggestions neither read
+  nor name it, it counts for no statistics, and it neither maps its speaker to a user nor makes the user a
+  member. What the source says about it replaces it, and the history keeps nothing of what the file said.
+  The one condition is in `services/file_messages.py`. **Code that reads who wrote** decides with it, and
+  **code that shows the words of a message** passes `imported` on to the reader: the message list, quotes
+  (`QuotePassage`), graph edges, search hits, the context pack and a copy in an issue do.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.
@@ -1367,7 +1411,7 @@ middleware) audits every request under `/api/v1/` whose caller authenticated wit
 (`request.state.api_audit_actor`, set by `get_current_user`; browser cookies are never covered), once, for all
 routes; an endpoint never writes these rows itself. It reads the route template of the matched route (never
 the raw path) and the path parameters that name an object (`project_key`, `key`, `issue_ref`, `slug`, `code`,
-`*_id`; never `token` or `session_id`), no body, no query string, no header. A write writes `API_REQUEST`
+`number`, `*_id`; never `token` or `session_id`), no body, no query string, no header. A write writes `API_REQUEST`
 (method, route, status, auth, `api_key_id`/`api_key_name`, `params`; `project_id` when the route names a
 project and the answer was not 404; `agent_session_id`, and the session's `tool_call_count` goes up in the
 same transaction), refused ones too. A write below 400 always gets its own row. Refused writes (400 and up) get
@@ -1612,7 +1656,8 @@ task runs without an actor). Entries a person logs for themselves are not audite
 hook URL and rotates its secret. Actor: whoever saved the change. `resource_type` is
 `repository_integration` with the integration's id, and `project_id` is set. Details: `old_provider`,
 `new_provider`, `old_repository`, `new_repository` (full names) and `secret_rotated: true`; never the
-secret. Other edits of an integration are project settings, not audit events. Like every audit write,
+secret. The key for replaying open issues writes `ISSUE_REPLAY_KEY_CREATED` (`replaced`) and
+`ISSUE_REPLAY_KEY_REMOVED`, never the key. Other edits of an integration are project settings, not audit events. Like every audit write,
 a failure is logged and never fails the change (it runs in a savepoint).
 
 **Decision events.** `DECISION_CREATED` / `_UPDATED` / `_SUPERSEDED` / `_DELETED` (category Issues and wiki,

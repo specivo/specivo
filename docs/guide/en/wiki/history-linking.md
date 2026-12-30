@@ -186,14 +186,21 @@ and one step further. Issues, wiki pages, commits and pull requests, attachments
 (a `[[page]]` or issue key that does not exist) each have their own colour; the legend under the graph
 names them. Under **Show links**, tick or untick kinds of link: wiki links, mentions, relations, parent
 and children, links to files, attachments, commits and pull requests are shown at first. Ticking
-**Tags**, **Components**, **Versions**, **Sprints** or **Assignees** adds them as small diamonds with
+**Tags**, **Components**, **Versions**, **Sprints**, **Assignees** or **Clients** adds them as small diamonds with
 the number of items they hold. **Concepts (AI)** is off at first too: it adds the concepts that a
 project's AI provider found in its issues and pages (see
 [Concept extraction](../projects/index.md#concept-extraction-ai)), and is empty while that is off.
 **Accepted suggestions** are the typed links made from [suggestions](#possibly-related-suggested-links).
-**Meetings** shows the [meetings](../projects/meetings.md) an issue or page was discussed in, and the
+**Meetings and chats** shows the [meetings](../projects/meetings.md) an issue or page was discussed in, and the
 meetings held for a version or sprint (see
-[Meetings in the link graph](../projects/meeting-passages.md#meetings-in-the-link-graph)).
+[Meetings in the link graph](../projects/meeting-passages.md#meetings-in-the-link-graph)). It also
+shows the chats whose messages are linked to the item, as speech bubbles: "discussed in", or
+"requested in" for an issue that a client asked for there. Click a chat to open its page.
+A chat usually covers many topics, so the graph shows the chat, and its client
+when **Clients** is ticked, but not the other issues discussed in it.
+Several quotes from one meeting or chat are one line in the picture, with their number ("2 quotes") in
+**Links in this graph**.
+You see only the chats and meetings you may open; for anyone else they are left out without a hint.
 
 On the project's **Graph** page, **From** and **To** keep only the links made between those days
 (both included), and **As of** shows the graph as it was at the start of that day: links made later

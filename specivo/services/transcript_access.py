@@ -39,48 +39,27 @@ from __future__ import annotations
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError, UnauthorizedError
-from specivo.core.i18n import gettext as _
+from specivo.core.exceptions import NotFoundError
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import acting_principal, request_credentials
-from specivo.services.api_key_scope import activate_api_key_scope
+from specivo.services import request_credentials
 from specivo.services.enabled_module_cache import clear_module_cache
-from specivo.services.meeting_access import guard, meeting_not_found, require_access
-from specivo.services.meeting_service import MeetingService
+from specivo.services.meeting_access import guard, meeting_not_found
+from specivo.services.meeting_lookup import find_in_project
 from specivo.services.permission_service import Permission, clear_role_cache
 from specivo.services.project_service import ProjectService
 
 _projects = ProjectService()
-_meetings = MeetingService()
-
-
-async def _refresh_credentials(session: AsyncSession, actor: User, request: Request | None) -> None:
-    """Refused unless the caller may still act as it signed in (``request_credentials``); key limit read again."""
-    # FOR SHARE until the transaction ends: not deactivated between this check and the commit.
-    current = await session.get(User, actor.id, populate_existing=True, with_for_update={"read": True})
-    if current is None:
-        raise UnauthorizedError(_("Your account is not active."))
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or principal.api_key_id is None:
-        await request_credentials.recheck_session(session, current, request)
-        return
-    key = await request_credentials.recheck_api_key(session, current, principal.api_key_id, request)
-    await activate_api_key_scope(session, key)
-    # A service account may have been given another person to work for meanwhile.
-    await acting_principal.activate_checked(session, current, key, principal.agent_session_id)
 
 
 async def _check(session: AsyncSession, project: Project, number: int, actor: User, request: Request | None) -> Meeting:
     # Fresh roles and module answers: a module switched off since ``authorize`` refuses the recheck.
     clear_role_cache(session)
     clear_module_cache(session)
-    await _refresh_credentials(session, actor, request)
+    await request_credentials.recheck_caller(session, actor, request)
     await _projects.require_project_access(session, project, actor)
-    await require_access(session, actor, project, request=request)
-    meeting = await _meetings.get_for_reader(session, project, number, actor, audit_as=Permission.MANAGE_MEETINGS)
-    await require_access(session, actor, project, Permission.MANAGE_MEETINGS, request=request)
+    meeting = await find_in_project(session, project, number, actor, Permission.MANAGE_MEETINGS, request=request)
     await guard(session, actor, Permission.MANAGE_MEETINGS, project.id, meeting=meeting)
     return meeting
 

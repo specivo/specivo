@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "components/choice_field.html" import choice_field %}
+{% from "components/pick_list.html" import pick_list %}
+{% from "pages/admin/_conversations_macros.html" import field_error, invalid, kind_name, refused, source_settings %}
+
+{# Administration → Conversations → a new source: with a new service account, or for one there is. #}
+
+{% block title %}{% trans %}New source{% endtrans %} - {% trans %}Conversations{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+<h2 class="sp-im-source-name sp-conv-title">{% trans %}New source{% endtrans %}</h2>
+{% if form.errors %}{{ refused(form.errors.form or _("Nothing was saved. Check the marked fields."), "source-problem") }}{% endif %}
+
+<form class="card sp-card-pad sp-im-card sp-conv-form" method="post" action="{{ base }}/admin/conversations/sources/" novalidate data-sp-submit-once data-testid="source-form" x-data="{ account: '{{ form.account }}' }">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="form_token" value="{{ form_token }}">
+  <div class="form-group">
+    <label class="form-label" for="source-kind">{% trans %}Kind{% endtrans %}</label>
+    <select class="form-input" id="source-kind" name="kind"{{ invalid(form, "kind", "source-kind") }} data-testid="source-kind">
+      {% for kind in ("telegram", "slack", "whatsapp", "teams", "generic") %}
+      <option value="{{ kind }}"{% if form.kind == kind %} selected{% endif %}>{{ kind_name(kind) }}</option>
+      {% endfor %}
+    </select>
+    {{ field_error(form, "kind", "source-kind") }}
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="source-name">{% trans %}Name{% endtrans %}</label>
+    <input class="form-input" type="text" id="source-name" name="name" value="{{ form.name }}" maxlength="100" required placeholder="{{ _('Team bot') }}"{{ invalid(form, "name", "source-name") }} data-testid="source-name">
+    {{ field_error(form, "name", "source-name") }}
+  </div>
+
+  <fieldset class="sp-conv-choices">
+    <legend class="form-label">{% trans %}Service account the bot sends with{% endtrans %}</legend>
+    <label class="sp-meeting-choice"><input type="radio" name="account" value="new" x-model="account"{% if form.account == "new" %} checked{% endif %} data-testid="source-account-new">
+      <span>{% trans %}Create one for this bot{% endtrans %}<span class="form-hint">{% trans %}It gets the role “Conversation bot”: it can send messages and read nothing. You get its API key once.{% endtrans %}</span></span></label>
+    <label class="sp-meeting-choice"><input type="radio" name="account" value="existing" x-model="account"{% if form.account == "existing" %} checked{% endif %} data-testid="source-account-existing">
+      <span>{% trans %}Use one there is{% endtrans %}<span class="form-hint">{% trans %}It keeps its roles and its API keys. Make sure that it may do nothing but send messages.{% endtrans %}</span></span></label>
+  </fieldset>
+  <div class="sp-conv-branch" x-show="account === 'new'"{% if form.account != "new" %} x-cloak{% endif %} data-testid="source-new-account">
+    <div class="form-group">
+      <label class="form-label" for="source-login">{% trans %}Login of the new account{% endtrans %}</label>
+      <input class="form-input" type="text" id="source-login" name="login" value="{{ form.login }}" maxlength="100" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="team-bot"{{ invalid(form, "login", "source-login", "source-login-hint") }} data-testid="source-login">
+      {{ field_error(form, "login", "source-login") }}
+      <p class="form-hint" id="source-login-hint">{% trans %}Lower-case letters, digits, hyphens and underscores.{% endtrans %}</p>
+    </div>
+    {{ pick_list("projects", "source-projects", base ~ "/admin/conversations/sources/projects/", {
+         "label": _("Projects it sends to"), "list": _("Projects"), "placeholder": _("Search projects"),
+         "hint": _("Only projects with the Conversations module on. The API key is limited to them.")
+       }, chosen_projects, "source-projects", error=form.errors.get("projects", "")) }}
+  </div>
+  <div class="sp-conv-branch" x-show="account === 'existing'"{% if form.account != "existing" %} x-cloak{% endif %} data-testid="source-existing-account">
+    {{ choice_field("service_account_id", "source-account", base ~ "/admin/conversations/sources/accounts/", "sp-source-account-pick", chosen_account, {
+         "label": _("Service account"), "list": _("Service accounts"), "placeholder": _("Search service accounts"),
+         "chosen": _("Account:"), "cleared": _("Account cleared"), "clear": _("Clear the account")
+       }, "source-account", error=form.errors.get("service_account_id", ""), error_id="source-account-error") }}
+  </div>
+
+  {{ source_settings(form, "source") }}
+  <div class="sp-conv-buttons">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="source-save">{% trans %}Create source{% endtrans %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}/admin/conversations/sources/">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+</form>
+{% endblock %}

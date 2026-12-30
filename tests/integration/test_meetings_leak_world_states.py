@@ -37,6 +37,7 @@ from tests.integration.leak_world import (
     prepare,
 )
 from tests.integration.meeting_world import call
+from tests.integration.test_meetings_leak_sweep import _no_search_budget  # noqa: F401 -- applies to this module too
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -118,6 +119,7 @@ async def test_the_public_of_a_public_project_lists_the_open_meeting(
 async def test_with_the_meetings_module_off_nobody_gets_the_restricted_meeting(
     client: AsyncClient, db_session: AsyncSession, canary: CanaryWorld, chunk: tuple[Surface, ...]
 ) -> None:
+    canary.world.project.settings = {**canary.world.project.settings, "requests_on_calendar": False}
     await db_session.execute(
         delete(EnabledModule).where(
             EnabledModule.project_id == canary.world.project.id, EnabledModule.name == MODULE_MEETINGS

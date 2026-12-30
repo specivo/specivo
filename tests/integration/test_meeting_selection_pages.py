@@ -1,4 +1,4 @@
-"""The meeting page's selection toolbar, passage markers and outcomes tab; the Meetings block of issues and pages.
+"""The meeting page's selection toolbar, passage markers and outcomes tab; the Conversations block of issues and pages.
 
 The world is :mod:`tests.integration.meeting_outcomes_world` (prefix ``MSP``):
 ``author`` records outcomes (links, issues, decisions, action items),
@@ -7,7 +7,7 @@ The world is :mod:`tests.integration.meeting_outcomes_world` (prefix ``MSP``):
 ``meeting_only`` manages meetings but may neither add issues nor manage
 decisions. Writes go through the REST routes, as the page's script makes them;
 pages are read as a browser reads them (session cookie). "Absent" is checked
-in the whole HTML: the Meetings block of a reader without quotes is no markup
+in the whole HTML: the Conversations block of a reader without quotes is no markup
 at all, not an empty block.
 """
 
@@ -66,11 +66,11 @@ def issue_key(world: World, name: str) -> str:
 
 
 def quotes_url(ref: str) -> str:
-    return f"/partials/issues/{ref}/meeting-quotes/"
+    return f"/partials/issues/{ref}/conversation-quotes/"
 
 
 # ---------------------------------------------------------------------------
-# The Meetings block on an issue and a wiki page
+# The Conversations block on an issue and a wiki page
 # ---------------------------------------------------------------------------
 
 
@@ -83,7 +83,7 @@ async def test_the_meetings_block_of_a_restricted_meeting_is_absent_for_a_non_pa
     assert (await link(client, world, "author", number, 2, ref)).status_code == 201
 
     shown = (await page(client, world, "participant", quotes_url(ref))).text
-    assert 'data-testid="meeting-quotes-block"' in shown
+    assert 'data-testid="conversation-quotes-block"' in shown
     assert PHRASE in shown and SECRET in shown and "Nok Sriwan" in shown
     assert f"/projects/{world.project.key}/meetings/{number}/?play=1#p2" in shown
 
@@ -91,10 +91,10 @@ async def test_the_meetings_block_of_a_restricted_meeting_is_absent_for_a_non_pa
     hidden = await page(client, world, "member", quotes_url(ref))
     assert hidden.text == ""
     issue_page = (await page(client, world, "member", f"/issue/{ref}/")).text
-    for text in (PHRASE, SECRET, "Nok Sriwan", "meeting-quotes-block", "sp-quotes-title"):
+    for text in (PHRASE, SECRET, "Nok Sriwan", "conversation-quotes-block", "sp-quotes-title"):
         assert text not in hidden.text and text not in issue_page, text
     # The page itself only holds the loader, the same for every reader.
-    assert 'data-testid="meeting-quotes-slot"' in issue_page
+    assert 'data-testid="conversation-quotes-slot"' in issue_page
 
 
 async def test_the_meetings_block_on_a_wiki_page_and_for_an_item_nobody_quoted(
@@ -110,9 +110,9 @@ async def test_the_meetings_block_on_a_wiki_page_and_for_an_item_nobody_quoted(
     assert (
         await link(client, world, "author", number, 2, f"wiki:{world.project.key}/{wiki_page.slug}")
     ).status_code == 201
-    url = f"/partials/projects/{world.project.key}/wiki/{wiki_page.slug}/meeting-quotes/"
+    url = f"/partials/projects/{world.project.key}/wiki/{wiki_page.slug}/conversation-quotes/"
     body = (await page(client, world, "member", url)).text
-    assert 'data-testid="meeting-quotes-block"' in body and PHRASE in body
+    assert 'data-testid="conversation-quotes-block"' in body and PHRASE in body
 
     await add_issue(db_session, world, "Untouched")
     assert (await page(client, world, "author", quotes_url(issue_key(world, "Untouched")))).text == ""
@@ -278,18 +278,35 @@ async def test_the_toolbar_offers_only_the_actions_the_reader_may_take(client: A
     assert refused.status_code in (403, 404)
 
 
-async def test_the_issue_dialog_does_not_copy_the_quote_of_a_restricted_meeting_by_default(
-    client: AsyncClient, world: World
+@pytest.mark.parametrize(
+    ("public", "restricted", "ticked", "why"),
+    [
+        (False, False, True, ""),
+        (False, True, False, "This meeting is open to its participants only. "),
+        (True, False, False, "This project is public. "),
+        (True, True, False, "This meeting is open to its participants only. "),
+    ],
+)
+async def test_the_issue_dialog_says_who_will_read_the_quote(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    public: bool,
+    restricted: bool,
+    ticked: bool,
+    why: str,
 ) -> None:
-    open_number = await meeting(client, world, restricted=False)
-    restricted_number = await meeting(client, world, restricted=True)
-    opened = (await page(client, world, "author", meeting_url(world, open_number))).text
-    restricted = (await page(client, world, "author", meeting_url(world, restricted_number))).text
-    checkbox = re.compile(r'<input type="checkbox" name="copy_quote"[^>]*>')
-    assert " checked" in checkbox.search(opened).group(0)  # type: ignore[union-attr]
-    assert " checked" not in checkbox.search(restricted).group(0)  # type: ignore[union-attr]
-    assert 'data-testid="issue-copy-note"' in restricted and "participants only" in restricted
-    assert 'data-testid="issue-copy-note"' not in opened
+    """The box is ticked only where the issue's readers are the meeting's; its description names them always."""
+    number = await meeting(client, world, restricted=restricted)
+    world.project.is_public = public
+    await db_session.commit()
+    html = (await page(client, world, "author", meeting_url(world, number))).text
+    [box] = re.findall(r'<input type="checkbox" name="copy_quote"[^>]*>', html)
+    assert (" checked" in box, " disabled" in box) == (ticked, False)
+    [described_by] = re.findall(r'aria-describedby="([^" ]+)"', box)
+    [said] = re.findall(rf'<p [^>]*\bid="{described_by}"[^>]*>(.*?)</p>', html, re.DOTALL)
+    link = " The issue links back to the passages either way; only people who may open the meeting see them there."
+    assert said == f"{why}Everyone who can see the new issue will read the copied words.{link if ticked else ''}"
 
 
 # ---------------------------------------------------------------------------

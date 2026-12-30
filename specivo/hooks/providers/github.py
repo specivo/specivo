@@ -15,7 +15,9 @@ from specivo.hooks.development import CiRunEvent, DeploymentEvent, ReleaseEvent,
 from specivo.hooks.providers.base import (
     PR_BODY_MAX_LENGTH,
     PR_TITLE_MAX_LENGTH,
+    ForgeIssueCommentEvent,
     ForgeIssueEvent,
+    ForgeIssueRef,
     PullRequestEvent,
     PushEvent,
     SignatureError,
@@ -38,6 +40,7 @@ from specivo.hooks.providers.base import (
     timestamp,
     web_url,
 )
+from specivo.hooks.repo_url import is_repo_full_name
 
 #: GitHub's ``author_association`` values for people with a role in the repository.
 _COLLABORATOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -45,6 +48,10 @@ _COLLABORATOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 def _login(user: dict[str, Any]) -> str | None:
     return str_or_none(user.get("login")) or str_or_none(user.get("username"))
+
+
+def _is_bot(user: dict[str, Any]) -> bool:
+    return user.get("type") == "Bot" or (_login(user) or "").endswith("[bot]")
 
 
 def _repo_id(side: Any) -> int | None:
@@ -156,6 +163,10 @@ class GitHubShapedPayloads:
         return self._KINDS.get(event)
 
     def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:  # noqa: ARG002
+        """Gitea and Forgejo issues are not mirrored (yet); GitHub overrides this."""
+        return None
+
+    def parse_issue_comment(self, payload: dict[str, Any]) -> ForgeIssueCommentEvent | None:  # noqa: ARG002
         """Gitea and Forgejo issues are not mirrored (yet); GitHub overrides this."""
         return None
 
@@ -316,21 +327,145 @@ class GitHubShapedPayloads:
 #: The longest title and body read from an issue payload; the mirror cuts them further.
 _ISSUE_TITLE_MAX_LENGTH = 1024
 _ISSUE_BODY_MAX_LENGTH = 1024 * 1024
+#: ``mirrored_issues.external_id`` and ``external_repo_id`` hold this many characters.
+_FORGE_ID_MAX_LENGTH = 64
+
+
+#: At most this many labels and assignees of an issue are read (GitHub allows 100 and 10), cut at this length.
+_ISSUE_NAMES_MAX = 100
+_ISSUE_NAME_MAX_LENGTH = 256
+_PRIORITY_FIELD = "priority"
+#: Where an event about one label, type, milestone or assignee names it, next to the issue.
+_CHANGED = {
+    "labeled": ("label", "name"),
+    "unlabeled": ("label", "name"),
+    "typed": ("type", "name"),
+    "untyped": ("type", "name"),
+    "milestoned": ("milestone", "title"),
+    "demilestoned": ("milestone", "title"),
+    "assigned": ("assignee", "login"),
+    "unassigned": ("assignee", "login"),
+}
+
+
+def _names(issue: dict[str, Any], key: str, name_key: str) -> tuple[str, ...] | None:
+    """The names in the list *key* of an issue; None when the payload has no such list."""
+    items = issue.get(key)
+    if not isinstance(items, list):
+        return None
+    names = (str_or_none(item.get(name_key)) for item in items[:_ISSUE_NAMES_MAX] if isinstance(item, dict))
+    return tuple(name[:_ISSUE_NAME_MAX_LENGTH] for name in names if name)
+
+
+def _name_of(issue: dict[str, Any], key: str, name_key: str) -> str | None:
+    """The name of the object *key* of an issue: empty when it is null, None when the payload has no such key."""
+    if key not in issue:
+        return None
+    if issue[key] is None:
+        return ""
+    return cut_text(dict_at(issue, key).get(name_key), _ISSUE_NAME_MAX_LENGTH) or None
+
+
+def _changed_name(payload: dict[str, Any], action: str) -> str | None:
+    """The name an event about one label, type, milestone or assignee adds or takes away; None when it has none."""
+    if action not in _CHANGED:
+        return None
+    key, name_key = _CHANGED[action]
+    return _name_of(payload, key, name_key) or None
+
+
+def _field_text(value: dict[str, Any], option_key: str) -> str | None:
+    """The name of the chosen option of an issue field, else its text; None for anything else."""
+    name = str_or_none(dict_at(value, option_key).get("name")) or str_or_none(value.get("value"))
+    return name[:_ISSUE_NAME_MAX_LENGTH] if name else None
+
+
+def _priority(payload: dict[str, Any], issue: dict[str, Any]) -> str | None:
+    """The value of the issue field Priority: empty without one, None when the payload does not say.
+
+    ``field_added`` and ``field_removed`` name the one field they are about
+    next to the issue; the issue's own list of values may be missing.
+    """
+    changed = str_or_none(dict_at(payload, "issue_field").get("name")) or ""
+    if changed.strip().lower() == _PRIORITY_FIELD:
+        if payload.get("action") == "field_removed":
+            return ""
+        if payload.get("action") == "field_added":
+            return _field_text(dict_at(payload, "issue_field_value"), "option")
+    values = issue.get("issue_field_values")
+    if not isinstance(values, list):
+        return None
+    for value in values[:_ISSUE_NAMES_MAX]:
+        name = str_or_none(value.get("issue_field_name")) if isinstance(value, dict) else None
+        if name is not None and name.strip().lower() == _PRIORITY_FIELD:
+            return _field_text(value, "single_select_option")
+    return ""
+
+
+def _text_before(changes: dict[str, Any], field: str, limit: int) -> str | None:
+    """``changes.<field>.from`` of an edit; None when the edit did not change *field*."""
+    if not isinstance(changes.get(field), dict):
+        return None
+    return cut_text(changes[field].get("from"), limit)
+
+
+def _issue_ref(changes: dict[str, Any], which: str) -> ForgeIssueRef | None:
+    """The *which* (``new`` or ``old``) issue and repository of a transfer; None unless both are named."""
+    issue, repo = dict_at(changes, f"{which}_issue"), dict_at(changes, f"{which}_repository")
+    external_id, number = forge_id_or_none(issue.get("id")), int_or_none(issue.get("number"))
+    if external_id is None or number is None or not repo or len(str(external_id)) > _FORGE_ID_MAX_LENGTH:
+        return None
+    name = str_or_none(repo.get("full_name"))
+    repo_id = repository_id({"repository": repo})
+    return ForgeIssueRef(
+        external_id=str(external_id),
+        number=number,
+        repo_full_name=name if name is not None and is_repo_full_name(name) else None,
+        repo_id=repo_id if repo_id is None or len(repo_id) <= _FORGE_ID_MAX_LENGTH else None,
+        repo_private=repository_private({"repository": repo}),
+    )
 
 
 class GitHubProvider(GitHubShapedPayloads):
     name = "github"
     sends_author_association = True
 
-    _KINDS = {**GitHubShapedPayloads._KINDS, "issues": dev.KIND_ISSUE}
+    _KINDS = {**GitHubShapedPayloads._KINDS, "issues": dev.KIND_ISSUE, "issue_comment": dev.KIND_ISSUE_COMMENT}
 
     def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:
         """An ``issues`` event: the action, the issue and the repository; None unless the shape is an issue's.
 
         The payload must name an action, the issue's id and number, and must
         not be about a pull request (GitHub sends those as pull request events,
-        but a crafted body could claim otherwise).
+        but a crafted body could claim otherwise). The signature does not cover
+        the event's name, so a body with a ``comment`` is not read as a change
+        to the issue whatever name it came under.
         """
+        return None if "comment" in payload else self._issue(payload)
+
+    def parse_issue_comment(self, payload: dict[str, Any]) -> ForgeIssueCommentEvent | None:
+        """An ``issue_comment`` event; None unless it names a comment and the issue it is on (:meth:`parse_issue`)."""
+        comment = dict_at(payload, "comment")
+        external_id = forge_id_or_none(comment.get("id"))
+        issue = self._issue(payload)
+        if issue is None or external_id is None or len(str(external_id)) > _FORGE_ID_MAX_LENGTH:
+            return None
+        user = dict_at(comment, "user")
+        author_id = forge_id_or_none(user.get("id"))
+        return ForgeIssueCommentEvent(
+            action=issue.action,
+            issue=issue,
+            external_id=str(external_id),
+            body=cut_text(comment.get("body"), _ISSUE_BODY_MAX_LENGTH),
+            author_login=_login(user),
+            author_is_bot=_is_bot(user),
+            created_at=timestamp(comment.get("created_at")),
+            updated_at=timestamp(comment.get("updated_at")),
+            body_from=_text_before(dict_at(payload, "changes"), "body", _ISSUE_BODY_MAX_LENGTH),
+            author_id=None if author_id is None else str(author_id)[:_FORGE_ID_MAX_LENGTH],
+        )
+
+    def _issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:
         issue = dict_at(payload, "issue")
         action = str_or_none(payload.get("action"))
         external_id = forge_id_or_none(issue.get("id"))
@@ -338,8 +473,7 @@ class GitHubProvider(GitHubShapedPayloads):
         if action is None or external_id is None or number is None or "pull_request" in issue:
             return None
         user = dict_at(issue, "user")
-        login = _login(user)
-        is_bot = user.get("type") == "Bot" or (login or "").endswith("[bot]")
+        changes = dict_at(payload, "changes")
         return ForgeIssueEvent(
             action=action[:50],
             external_id=str(external_id),
@@ -347,14 +481,26 @@ class GitHubProvider(GitHubShapedPayloads):
             title=cut_text(issue.get("title"), _ISSUE_TITLE_MAX_LENGTH),
             body=cut_text(issue.get("body"), _ISSUE_BODY_MAX_LENGTH),
             html_url=web_url(issue.get("html_url")),
-            reporter_login=login,
-            reporter_is_bot=is_bot,
+            reporter_login=_login(user),
+            reporter_is_bot=_is_bot(user),
             reporter_association=str_or_none(issue.get("author_association")),
             state=str_or_none(issue.get("state")),
             updated_at=timestamp(issue.get("updated_at")),
             repo_full_name=self.repo_full_name(payload),
             repo_id=repository_id(payload),
             repo_private=repository_private(payload),
+            created_at=timestamp(issue.get("created_at")),
+            state_reason=str_or_none(issue.get("state_reason")),
+            title_from=_text_before(changes, "title", _ISSUE_TITLE_MAX_LENGTH),
+            body_from=_text_before(changes, "body", _ISSUE_BODY_MAX_LENGTH),
+            moved_to=_issue_ref(changes, "new"),
+            moved_from=_issue_ref(changes, "old"),
+            labels=_names(issue, "labels", "name"),
+            type_name=_name_of(issue, "type", "name"),
+            milestone=_name_of(issue, "milestone", "title"),
+            assignees=_names(issue, "assignees", "login"),
+            priority=_priority(payload, issue),
+            changed_name=_changed_name(payload, action),
         )
 
     def verify(self, headers: Mapping[str, str], raw_body: bytes, secret: str) -> None:

@@ -23,6 +23,8 @@ from specivo.models.base import Base, TimestampMixin
 
 JOURNAL_SOURCE_WEB = "web"
 JOURNAL_SOURCE_EMAIL = "email"
+#: Written by the issue mirror: an outsider's comment, or what happened to the issue on its forge.
+JOURNAL_SOURCE_FORGE = "forge"
 
 
 class Journal(Base, TimestampMixin):
@@ -57,7 +59,7 @@ class Journal(Base, TimestampMixin):
     __tablename__ = "journals"
 
     __table_args__ = (
-        CheckConstraint("source IN ('web', 'api', 'mcp', 'import', 'email')", name="ck_journals_source"),
+        CheckConstraint("source IN ('web', 'api', 'mcp', 'import', 'email', 'forge')", name="ck_journals_source"),
         # C3 fix: exactly one parent entity must be set
         CheckConstraint(
             "(issue_id IS NOT NULL)::int + (wiki_page_id IS NOT NULL)::int = 1",
@@ -141,6 +143,9 @@ class Journal(Base, TimestampMixin):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     is_private: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+
+    # Version zero belongs to description history, outside the activity stream.
+    is_description_baseline: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     # Per-entity sequence number (1, 2, 3 ...) for EntityRef keys
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)

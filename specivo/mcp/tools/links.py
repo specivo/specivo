@@ -10,14 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.core.time_window import SINCE, TimeWindow, parse_time_bound, parse_window
 from specivo.mcp.tools._common import _link_svc, _log_tool
-from specivo.mcp.untrusted import content_block, one_line, one_line_strings
+from specivo.mcp.untrusted import content_block, name_in_line, one_line, one_line_strings
 from specivo.models.user import User
 from specivo.services.audit_link_project import shared_project
 from specivo.services.entity_link_refs import canonical_ref
 from specivo.services.security_audit_service import AuditEvent
 
 if TYPE_CHECKING:
-    from specivo.schemas.passage_link import MeetingQuoteOut
+    from specivo.schemas.passage_link import ConversationQuoteOut
 
 
 def _short_title(title: str | None) -> str:
@@ -54,7 +54,7 @@ def _capped(label: str, items: list[str]) -> list[str]:
 async def _link_lines(
     session: AsyncSession, user: User, root: tuple[str, int], *, suggestions: bool = True
 ) -> list[str]:
-    """``Links to:``, ``Linked from:``, ``Related:``, ``Broken links:``, ``Decisions:``, ``Meetings:`` (with
+    """``Links to:``, ``Linked from:``, ``Related:``, ``Broken links:``, ``Decisions:``, ``Conversations:`` (with
     their quotes in a content block) and ``Possibly related:``.
 
     Text links, typed links and relations only (parent, children, commits and
@@ -82,7 +82,7 @@ async def _link_lines(
     lists = _neighbour_lists(graph)
     lines = [line for label, items in lists.items() for line in _capped(label, items)]
     lines += _decision_lines(graph)
-    lines += await meeting_lines(session, user, root)
+    lines += await conversation_lines(session, user, root)
     if suggestions:
         lines += await _suggestion_lines(session, user, root)
     return lines
@@ -130,45 +130,44 @@ def _text_link_item(edge: Any, node: Any) -> str:
     return item + _marker(edge)
 
 
-#: Quotes the ``Meetings:`` line of an issue or page shows at most (each cut like the graph's quotes).
-MEETING_QUOTES_SHOWN = 5
+#: Quotes the ``Conversations:`` line of an issue or page shows at most (each cut like the graph's quotes).
+CONVERSATION_QUOTES_SHOWN = 5
 
 
-async def meeting_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
-    """``Meetings:`` the meetings whose excerpts are linked to the item, then their quotes in a content block.
+async def conversation_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
+    """``Conversations:`` the meetings and chats whose excerpts are linked to the item, then their quotes.
 
-    Only meetings the caller (and the person an agent acts for) may open
-    (``passage_link_reads.quotes_for``): no line, count or hint of any other.
-    At most :data:`MEETING_QUOTES_SHOWN` quotes, newest meeting first, each
-    with its passages, speaker and time, parts in time order; then a
+    Only conversations the caller (and the person an agent acts for) may open
+    (``conversation_quotes.quotes_for_item``): no line, count or hint of any other.
+    At most :data:`CONVERSATION_QUOTES_SHOWN` quotes in a content block, newest first,
+    each with its passages, speaker and time, parts in time order; then a
     ``Span dropped:`` line for quotes an edit widened to whole passages.
     """
     from specivo.mcp.tools.meeting_common import local, zone_of
     from specivo.services.context_pack_passages import passage_excerpt
+    from specivo.services.conversation_quotes import quotes_for_item
     from specivo.services.entity_link_meetings import GRAPH_QUOTE_MAX_CHARS
-    from specivo.services.passage_link_reads import quotes_for
 
-    quotes, total = await quotes_for(session, root, user, limit=MEETING_QUOTES_SHOWN, max_chars=GRAPH_QUOTE_MAX_CHARS)
+    quotes, total = await quotes_for_item(
+        session, root, user, limit=CONVERSATION_QUOTES_SHOWN, max_chars=GRAPH_QUOTE_MAX_CHARS
+    )
     if not quotes:
         return []
     zone = zone_of(user.timezone)
-    meetings: dict[str, str] = {}
+    named: dict[str, str] = {}
     for quote in quotes:
-        meetings.setdefault(
-            quote.meeting_ref,
-            f"{one_line(quote.meeting_ref)} {one_line(quote.meeting_title)} {local(quote.meeting_starts_at, zone)}",
-        )
-    line = "Meetings: " + "; ".join(meetings.values())
+        named.setdefault(quote.ref, f"{one_line(quote.ref)} {name_in_line(quote.title)} {local(quote.at, zone)}")
+    line = "Conversations: " + "; ".join(named.values())
     if total > len(quotes):
         line += f"; {total - len(quotes)} more quotes"
     body = [f"{quote.anchor} {passage_excerpt(quote)}" for quote in quotes]
-    return [line, *content_block(body, "meeting quotes"), *_span_dropped_line(quotes)]
+    return [line, *content_block(body, "conversation quotes"), *_span_dropped_line(quotes)]
 
 
-def _span_dropped_line(quotes: list[MeetingQuoteOut]) -> list[str]:
+def _span_dropped_line(quotes: list[ConversationQuoteOut]) -> list[str]:
     """``Span dropped:`` the quotes whose linked words changed in a transcript edit, so they show whole passages.
 
-    Outside the content block: it is the server's note, not words of the meeting.
+    Outside the content block: it is the server's note, not words of the conversation.
     """
     dropped = [one_line(quote.anchor) for quote in quotes if quote.span_dropped_at is not None]
     if not dropped:
@@ -258,7 +257,7 @@ def _one_line_in_place[G](graph: G) -> G:
 
 
 def _agent_json(data: dict[str, Any]) -> str:
-    """A link graph or path as JSON for an agent: names on one line, no mention passages, no meeting quotes.
+    """A link graph or path as JSON for an agent: names on one line, no mention passages, no quotes.
 
     A passage is a piece of the prose that mentions a concept, a quote the words
     of a meeting; JSON answers carry names and refs only, so both stay out (the
@@ -275,11 +274,12 @@ def _agent_json(data: dict[str, Any]) -> str:
 def quote_block(edges: Any) -> list[str]:
     """The quotes of the edges citing a meeting, one line each (``anchor (passages): words``), in a content block."""
     lines = [
-        f"{one_line(edge.anchor)} ({one_line(edge.excerpt)}): {one_line(edge.quote)}"
+        f"{one_line(edge.anchor)} ({one_line(edge.excerpt)}{'; from a file' if edge.imported else ''}): "
+        f"{one_line(edge.quote)}"
         for edge in edges or []
         if edge.quote and edge.anchor
     ]
-    return content_block(lines, "meeting quotes")
+    return content_block(lines, "conversation quotes")
 
 
 def _compact(text: str, edges: Any) -> str:
@@ -339,7 +339,7 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
     from specivo.services.entity_link_compact import compact_graph, compact_path
     from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
-    from specivo.services.entity_link_kinds import KIND_SIMILAR
+    from specivo.services.entity_link_kinds import with_suggestions
     from specivo.services.entity_link_query import apply_filter, cap_nodes, find_path
     from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, resolve_root
 
@@ -365,9 +365,8 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
             return _compact(compact_path(_one_line_in_place(path)), path.edges)
         return _agent_json(path.as_dict())
     # ``concept`` names the node type; its edges are ``mentions``.
-    kinds: list[str] | None = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else None
-    if include_suggestions:
-        kinds = sorted(set(kinds or AGENT_DEFAULT_KINDS) | {KIND_SIMILAR})
+    named = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else None
+    kinds, defaults = with_suggestions(named, AGENT_DEFAULT_KINDS, include_suggestions)
     graph = await _link_svc.get_links(
         session,
         user,
@@ -377,7 +376,7 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         kinds=kinds,
         # A filter drops nodes after the read: read as many as allowed, then cut to the limit.
         limit=ENTITY_LINKS_MAX_LIMIT if flt else limit,
-        default_kinds=AGENT_DEFAULT_KINDS,
+        default_kinds=defaults,
         count_attachments=True,
         suggestions=include_suggestions,
         window=window,

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import pagination %}
+{% from "pages/admin/_conversations_macros.html" import account_state, bot_needs, kind_name, source_status %}
+
+{# Administration → Conversations → Sources (specivo.web.pages.admin_conversations_sources). #}
+
+{% block title %}{% trans %}Sources{% endtrans %} - {% trans %}Conversations{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_conversations_head.html" %}
+<div class="sp-conv-lead-row">
+  <p class="sp-im-lead">{% trans %}A source is a bot that sends the messages of its chats to Specivo. Chats are connected in a project, with a code that is sent to the bot.{% endtrans %}</p>
+  <a class="sp-btn sp-btn-primary" href="{{ base }}/admin/conversations/sources/new/" data-testid="source-new">{% trans %}New source{% endtrans %}</a>
+</div>
+
+<section class="sp-im-block" aria-label="{{ _('Sources') }}">
+  {% if sources %}
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-im-table" data-testid="sources-table">
+      <thead>
+        <tr>
+          <th scope="col">{% trans %}Name{% endtrans %}</th>
+          <th scope="col">{% trans %}Kind{% endtrans %}</th>
+          <th scope="col">{% trans %}Service account{% endtrans %}</th>
+          <th scope="col">{% trans %}Status{% endtrans %}</th>
+          <th scope="col">{% trans %}Chats{% endtrans %}</th>
+          <th scope="col">{% trans %}Last messages received{% endtrans %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for source, facts, account in sources %}
+        <tr data-testid="source-row" data-source="{{ source.id }}">
+          <td class="sp-im-main"><a href="{{ base }}/admin/conversations/sources/{{ source.id }}/">{{ source.name }}</a></td>
+          <td data-label="{{ _('Kind') }}">{{ kind_name(source.kind) }}</td>
+          <td data-label="{{ _('Service account') }}">{% if account %}{{ account.login }}{% endif %}{{ account_state(account, short=true) }}</td>
+          <td data-label="{{ _('Status') }}">{{ source_status(source.status) }}</td>
+          <td data-label="{{ _('Chats') }}" data-testid="source-chats">{{ facts.chats }}{% if facts.archived %} <span class="sp-text-muted">{% trans count=facts.archived %}({{ count }} archived){% pluralize %}({{ count }} archived){% endtrans %}</span>{% endif %}</td>
+          <td data-label="{{ _('Last messages received') }}" class="sp-nowrap">{% if facts.last_ingest_at %}{{ facts.last_ingest_at | localdt(user.timezone) }}{% else %}<span class="sp-text-muted">{% trans %}Never{% endtrans %}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(total, paging, section ~ "sources/") }}
+  {% else %}
+  <p class="sp-im-empty" data-testid="sources-empty">{% trans %}No bot is connected yet. Make a source to get an API key for one.{% endtrans %}</p>
+  {% endif %}
+</section>
+<div class="sp-im-settings">{{ bot_needs(app_address) }}</div>
+{% endblock %}

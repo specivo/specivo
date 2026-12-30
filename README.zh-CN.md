@@ -13,10 +13,10 @@
 ## AI 使用与支出追踪
 
 <p align="center">
-  <a href="https://specivo.io/ai-usage/"><img src="docs/assets/readme/ai-spend-ledger.png" alt="AI 支出从每个人流向他们处理过的功能，并汇总为公司总额（演示数据）" width="640"></a>
+  <a href="https://specivo.io/ai-usage/"><img src="docs/assets/readme/ai-spend-ledger.zh-CN.png" alt="AI 支出从每个人流向他们处理过的功能，并汇总为公司总额（演示数据）" width="640"></a>
 </p>
 
-你的团队每天都在用 Claude Code、Codex、Cursor 等 AI 工具，有人用个人订阅，有人用公司席位，也有人用 API 密钥。账单只告诉你花了多少，Specivo 告诉你是谁花的、花在了哪个功能上。
+你的团队每天都在用 Qwen Code、Kimi Code CLI、Claude Code 等 AI 工具，有人用个人订阅，有人用公司席位，也有人用 API 密钥。账单只告诉你花了多少，Specivo 告诉你是谁花的、花在了哪个功能上。
 
 - **自动采集**。开源的 [`ai-usage`](https://github.com/specivo/ai-usage-reporter) 上报工具读取 Claude Code、Codex、Gemini CLI、OpenCode 和 Hermes Agent 的本地日志，只发送用量数字，绝不发送提示词、代码或文件内容。
 - **每次会话都对应到工作项**。用量归属到智能体当时处理的工作项，依据是它自己发起的 Specivo 调用、提交、分支名或代码仓库。长会话会按工作项拆分。
@@ -25,7 +25,7 @@
 - **每个工作项上都能看到**。打开一个工作项，就能看到它（含子工作项）花了多少 AI 费用：
 
 <p align="center">
-  <img src="docs/assets/readme/ai-usage-issue-tab.png" alt="工作项的 AI 使用标签页：支出、API 等价价值、token 和人员，按人员、工具和模型统计的支出，以及每周价值（演示数据）" width="720">
+  <img src="docs/assets/readme/ai-usage-issue-tab.zh-CN.png" alt="工作项的 AI 使用标签页：支出、API 等价价值、token 和人员，按人员、工具和模型统计的支出，以及每周价值（演示数据）" width="720">
 </p>
 
 更多内容见 [specivo.io/ai-usage](https://specivo.io/ai-usage/) 和用户指南：
@@ -96,7 +96,7 @@ ai-usage hooks install --tool all
 
 **链接图**：工作项、维基页面、提交和拉取请求之间的每一条链接，都会在每个工作项、每个页面和整个项目上画成一张图。**可能相关** 会推荐内容相近但还没有人链接过的工作项和页面；接受一条推荐，它就变成一个关联或一条带类型的链接。可选的**概念提取**让项目自己的 AI 提供商（本地模型也可以）找出工作项和页面中谈到的功能、系统和决策，并把它们接入图中。智能体可以通过 MCP 遍历同一张图。
 
-**MCP 服务器**：约 90 个 MCP 工具。可配合 Claude Code、Codex、Hermes Agent 或任何支持 MCP 的客户端使用。工作项、维基页面、评论和附件描述都成为可搜索的上下文，智能体可以自动读取和更新，也可以在用户确认后再执行。一行配置即可连接。工具按工具集分组（`?toolsets=core,planning`），描述简短，完整帮助按需获取，因此在智能体的提示词里占用很少。面向 Claude Code、Codex 和 Cursor 的现成智能体指令放在 [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills) 中。
+**MCP 服务器**：约 100 个 MCP 工具。可配合 Claude Code、Codex、Hermes Agent 或任何支持 MCP 的客户端使用。工作项、维基页面、评论和附件描述都成为可搜索的上下文，智能体可以自动读取和更新，也可以在用户确认后再执行。一行配置即可连接。工具按工具集分组（`?toolsets=core,planning`），描述简短，完整帮助按需获取，因此在智能体的提示词里占用很少。面向 Claude Code、Codex 和 Cursor 的现成智能体指令放在 [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills) 中。
 
 **规划**：看板、待办列表、带燃尽图的冲刺、版本、路线图和重复任务。每个人和每个项目都有[日历](https://specivo.io/docs/specivo/getting-started/calendar/)（日程、月和周视图），并提供可供日历应用订阅的 [ICS 订阅源](https://specivo.io/docs/specivo/getting-started/calendar-feeds/)；每个项目还有[甘特时间线](https://specivo.io/docs/specivo/projects/timeline/)：拖动条块即可重新排期，预览确认后，依赖它的工作项会随之移动。
 

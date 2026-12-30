@@ -20,8 +20,8 @@ the same everywhere:
 - **Checked again under the row lock**: every write to an existing meeting
   (its fields, participants, delete, links, transcript, speakers, media)
   takes the meeting's row lock and checks there that the actor, and an
-  agent's person, may still open it (:func:`recheck_under_lock`; a
-  transcript import and a recording upload run the whole
+  agent's person, may still open it and hold the requested permission
+  (:func:`recheck_under_lock`; a transcript import and a recording upload run the whole
   ``transcript_access.recheck`` instead). Someone who lost the meeting while
   the request waited gets the 404 above.
 - **Can open, lacks the write permission** (``manage_meetings``,
@@ -46,23 +46,26 @@ from typing import TYPE_CHECKING
 from fastapi import Request
 from sqlalchemy.exc import InvalidRequestError
 
+from specivo.core.account_status import may_use_api_key
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
+from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.permission_service import (
     ModuleAccess,
     Permission,
-    check_permission,
+    check_module_permission,
     clear_role_cache,
     module_access,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.meeting import Meeting
     from specivo.models.project import Project
-    from specivo.models.user import User
 
 
 def meeting_not_found() -> NotFoundError:
@@ -84,8 +87,24 @@ async def lock_meeting(session: AsyncSession, meeting: Meeting) -> None:
         raise meeting_not_found() from exc
 
 
+async def refresh_write_actor(session: AsyncSession, actor: User, not_found: Callable[[], NotFoundError]) -> User:
+    """Reload the actor and discard cached roles after a meeting or series write takes its lock.
+
+    An account that may no longer act the way this call came in is refused with
+    *not_found*: a locked or unverified one keeps its API keys (``account_status``).
+    """
+    fresh = await session.get(User, actor.id, populate_existing=True)
+    if fresh is None:
+        raise not_found()
+    by_key = acting_principal.through_key(fresh.id)
+    if not (may_use_api_key(fresh) if by_key else fresh.status == "active"):
+        raise not_found()
+    clear_role_cache(session)
+    return fresh
+
+
 async def recheck_under_lock(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:
-    """Lock the meeting and check again that the actor (and an agent's person) may still open it.
+    """Lock the meeting and recheck visibility and permission using the current account and roles.
 
     Every write that acts on an existing meeting calls this right after the
     "on behalf of" guard, before it reads or changes anything: a participant
@@ -94,12 +113,13 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     the caller may not open (404 "Meeting not found"), whoever lost the
     meeting: a plain user, an agent by its own rights, or the person it acts
     for; the last case is audited as that 404 is (:func:`audit_hidden_write`).
-    The meeting row holds the locked state afterwards.
+    Losing only the permission is 403. The meeting row holds the locked state afterwards.
     """
     await lock_meeting(session, meeting)
-    # Fresh roles and module answers: a role or the module taken away since the route's check refuses too.
-    clear_role_cache(session)
+    actor = await refresh_write_actor(session, actor, meeting_not_found)
     await _require_opens(session, actor, permission, meeting)
+    await require_actor_write_permission(session, actor, meeting.project_id, permission)
+    await acting_principal.require(session, actor, permission, meeting.project_id, (), check_actor=False)
 
 
 async def _require_opens(session: AsyncSession, actor: User, permission: Permission, meeting: Meeting) -> None:
@@ -123,12 +143,24 @@ async def require_access(
     answer = await module_access(session, user, project.id, Permission.VIEW_MEETINGS, request=request)
     if answer is not ModuleAccess.GRANTED:
         raise meeting_not_found()
+    await require_actor_write_permission(session, user, project.id, permission, request)
+
+
+async def require_actor_write_permission(
+    session: AsyncSession, user: User, project_id: int, permission: Permission, request: Request | None = None
+) -> None:
+    """Check the actor's write permission once meeting or series visibility has been established."""
     if permission is Permission.VIEW_MEETINGS:
         return
-    if not await check_permission(user, project.id, permission, session, request):
-        if permission is Permission.DELETE_MEETINGS:
-            raise PermissionDeniedError(_("You do not have permission to delete meetings"))
-        raise PermissionDeniedError(_("You do not have permission to manage meetings"))
+    if await check_module_permission(session, user, project_id, permission, request=request):
+        return
+    if permission is Permission.DELETE_MEETINGS:
+        raise PermissionDeniedError(_("You do not have permission to delete meetings"))
+    if permission is Permission.MANAGE_DECISIONS:
+        raise PermissionDeniedError(_("You do not have permission to manage decisions"))
+    if permission is Permission.MANAGE_PROJECT:
+        raise PermissionDeniedError(_("You do not have permission to manage this project"))
+    raise PermissionDeniedError(_("You do not have permission to manage meetings"))
 
 
 async def guard(
@@ -171,10 +203,9 @@ async def person_sees(session: AsyncSession, actor: User, permission: Permission
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return
-    from specivo.models.user import User as UserModel
     from specivo.services.meeting_visibility import is_visible
 
-    person = await session.get(UserModel, principal.on_behalf_of_id)
+    person = await session.get(User, principal.on_behalf_of_id)
     if person is not None and await is_visible(session, meeting, person):
         return
     await acting_principal.audit_refusal(
@@ -204,9 +235,9 @@ async def audit_hidden_write(
     404 or 403 that is not a refusal on behalf of somebody.
 
     The answer must not tell the agent which case it was in, by its timing
-    either: for every agent acting for a person both checks run, whatever
-    the first one found, so a hidden meeting and one that does not exist
-    take the same queries; and in a request the row itself is written after
+    either: a distinct write permission is checked even when the meeting
+    was not found, so a hidden meeting and one that does not exist take the
+    same queries. In a request the row itself is written after
     the response (``acting_principal.audit_refusal``). That last part needs
     the request's audit context: a meeting write reached without one (a
     future MCP tool on a transport that drops it) would decide and write the
@@ -218,7 +249,9 @@ async def audit_hidden_write(
     from specivo.services.meeting_visibility import opens_alone
 
     opens = await opens_alone(session, actor, project_id, number)
-    permitted = await check_permission(actor, project_id, permission, session)
+    permitted = permission is Permission.VIEW_MEETINGS or await check_module_permission(
+        session, actor, project_id, permission
+    )
     if not (opens and permitted):
         return
     await acting_principal.audit_refusal(

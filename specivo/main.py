@@ -29,7 +29,7 @@ from specivo.core.close_on_refusal import CloseOnRefusalMiddleware
 from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.csp import ExternalImagesPolicyMiddleware
-from specivo.core.database import DB_SESSION, get_engine
+from specivo.core.database import DB_SESSION, get_engine, replica_lifespan, replica_status
 from specivo.core.error_text import describe_error
 from specivo.core.exceptions import (
     AppError,
@@ -184,11 +184,12 @@ async def lifespan(app: FastAPI):
         await realtime.start()
     app.state.realtime = realtime
     try:
-        if mcp_sm is not None:
-            async with mcp_sm.run():
+        async with replica_lifespan():
+            if mcp_sm is not None:
+                async with mcp_sm.run():
+                    yield
+            else:
                 yield
-        else:
-            yield
     finally:
         app.state.realtime = None
         if realtime is not None:
@@ -479,7 +480,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
 
     # Health check — behind stealth prefix.
     # Returns minimal info publicly; detailed diagnostics require admin auth.
-    @application.get(f"{sp}/health/", response_model=HealthResponse, tags=["system"])
+    @application.get(f"{sp}/health/", response_model=HealthResponse, response_model_exclude_none=True, tags=["system"])
     async def health_check():
         """Check database and Redis connectivity, and Valkey's memory.
 
@@ -529,11 +530,13 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             with suppress(Exception):  # a server that refuses INFO is still up: memory unknown
                 memory_status = (await recent_valkey_memory(r, settings.valkey_memory_warn_mb)).status
 
+        replica = replica_status()
         healthy = (
             db_status == "ok"
             and redis_status == "ok"
             and memory_status != "high"
             and partitions_status not in PARTITIONS_DEGRADED
+            and replica in (None, "ok")
         )
         overall = "ok" if healthy else "degraded"
 
@@ -544,6 +547,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             redis=redis_status,
             redis_memory=memory_status,
             partitions=partitions_status,
+            replica=replica,
             version="",
         )
 

@@ -7,8 +7,9 @@ over the strongest kinds); for a ``query``, the top issue and wiki hits of the
 project's search (hybrid: keyword alone when no embedding model is
 configured). A meeting is in the neighbourhood only for a reader who may open
 it, and its speakers (``spoke_in``) count only then, with the meeting as
-their evidence. :func:`rank_people` takes the neighbourhood as an argument,
-so any caller can supply its own.
+their evidence; a chat and who wrote in it (``wrote_in``) likewise.
+:func:`rank_people` takes the neighbourhood as an argument, so any caller can
+supply its own.
 
 Each person scores the weights of their edges to those items
 (:data:`WEIGHTS`): the assignee always counts (unless left out), the people
@@ -49,7 +50,15 @@ from specivo.services.entity_link_people import (
     shows_people,
 )
 from specivo.services.entity_link_speakers import KIND_SPOKE_IN
-from specivo.services.entity_link_types import ISSUE, MEETING, WIKI_PAGE, item_type, item_type_of_search_hit
+from specivo.services.entity_link_types import (
+    CONVERSATION,
+    ISSUE,
+    MEETING,
+    WIKI_PAGE,
+    item_type,
+    item_type_of_search_hit,
+)
+from specivo.services.entity_link_writers import KIND_WROTE_IN
 
 #: How much one edge from a person to an item counts.
 WEIGHTS: dict[str, int] = {
@@ -57,6 +66,7 @@ WEIGHTS: dict[str, int] = {
     KIND_AUTHORED: 2,
     KIND_EDITED: 2,
     KIND_SPOKE_IN: 2,
+    KIND_WROTE_IN: 2,
     KIND_COMMENTED: 1,
     KIND_LOGGED_TIME: 1,
 }
@@ -235,13 +245,13 @@ async def rank_people(
 
 async def _edges(reader: Any, items: Sequence[NodeKey], kinds: frozenset[str]) -> tuple[list[_RawEdge], bool]:
     """The assignee and people edges of *items*, before the reader's filter, and whether a read was capped."""
-    issues, pages, meetings = ids_of(items, ISSUE), ids_of(items, WIKI_PAGE), ids_of(items, MEETING)
+    issues = ids_of(items, ISSUE)
     edges: list[_RawEdge] = []
     hit = False
     if KIND_ASSIGNED_TO in kinds and issues:
         assignees, hit = await hub_edges_of(reader.hubs, issues, set(), frozenset({KIND_ASSIGNED_TO}), EDGE_ROW_CAP)
         edges.extend(assignees)
-    people, people_hit = await reader.hubs.people.item_edges(issues, pages, kinds, EDGE_ROW_CAP, meetings=meetings)
+    people, people_hit = await reader.hubs.people.item_edges(items, kinds, EDGE_ROW_CAP)
     edges.extend(people)
     return [edge for edge in edges if edge.target is not None and edge.target[0] == NODE_USER], hit or people_hit
 
@@ -261,7 +271,7 @@ def _tally(edges: Sequence[_RawEdge], people: dict[NodeKey, LinkNode]) -> list[E
 
 async def _item_refs(session: AsyncSession, nodes: set[NodeKey]) -> dict[NodeKey, str]:
     refs: dict[NodeKey, str] = {}
-    for node_type in (ISSUE, WIKI_PAGE, MEETING):
+    for node_type in (ISSUE, WIKI_PAGE, MEETING, CONVERSATION):
         ids = {node[1] for node in nodes if node[0] == node_type}
         if ids:
             refs.update({key: node.ref for key, node in (await item_type(node_type).describe(session, ids)).items()})

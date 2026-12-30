@@ -25,10 +25,17 @@ _ALLOWED = {
     "conversations/models/__init__.py",
     "conversations/models/passage.py",
     "conversations/services/transcript_redaction.py",
+    # Takes hidden words out for good; hands them to nobody but the erasure, which looks for copies of them.
+    "conversations/services/purge.py",
     # Undoing a redaction gives the hidden text back to the rows and the passage it came from.
     "conversations/services/redaction_undo.py",
     # Names them to create, move and drop month partitions; moves whole rows in SQL, returns no text.
     "conversations/services/partitions.py",
+    # The history page of a chat: hidden words for a reader ``can_see_redacted`` lets through, nothing for others.
+    "conversations/services/chat_facts.py",
+    # Count, plan and drop whole months, and delete rows with their messages; return no text.
+    "conversations/services/retention.py",
+    "conversations/services/retention_run.py",
     # Names PassageRedaction.purged_by_id only, to clear the id of a deleted user; reads no text.
     "conversations/services/soft_references.py",
 }

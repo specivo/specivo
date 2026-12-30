@@ -72,7 +72,7 @@ from specivo.conversations.schemas.transcript_review import (
     TranscriptVerificationOut,
 )
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
-from specivo.core.database import DB_SESSION
+from specivo.core.database import DB_SESSION, READ_DB_SESSION
 from specivo.core.exceptions import AppError
 from specivo.core.security import get_current_user
 from specivo.models.meeting import Meeting
@@ -169,7 +169,7 @@ async def list_meetings(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> MeetingListResponse:
     """The project's meetings the caller may open, newest first; days are in the caller's time zone.
 
@@ -217,7 +217,7 @@ async def get_agenda(
     number: int,
     request: Request,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> AgendaOut:
     """The meeting's agenda: its own text and, for a meeting of a series you may open, the series' parts."""
     project, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
@@ -274,7 +274,7 @@ async def list_links(
     number: int,
     request: Request,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> list[MeetingLinkOut]:
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
     return await _links.list_for_reader(db, meeting, current_user)
@@ -346,10 +346,11 @@ async def preview_transcript(
     403 ``transcript_purged_redactions`` when a redaction of the meeting was purged: no import is taken then.
     """
     _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
-    await conversations.refuse_purged_import(db, await _conversation(db, meeting))
+    conversation = await _conversation(db, meeting)
+    await conversations.refuse_purged_import(db, conversation)
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
-    return await _transcripts.preview(db, upload)
+    return await _transcripts.preview(db, upload, conversation=conversation)
 
 
 @router.post(
@@ -395,7 +396,7 @@ async def list_passages(
     offset: int = Query(0, ge=0),
     limit: int = Query(MAX_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[PassageOut]:
     """The meeting's passages in reading order; text and speaker labels are plain text."""
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
@@ -419,7 +420,7 @@ async def list_speakers(
     offset: int = Query(0, ge=0),
     limit: int = Query(MAX_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[SpeakerOut]:
     """The transcript's speaker labels in order of first appearance, with passage counts and who each one is."""
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
@@ -561,7 +562,7 @@ async def list_revisions(
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = DB_SESSION,
+    db: AsyncSession = READ_DB_SESSION,
 ) -> PaginatedResponse[PassageRevisionOut]:
     """The transcript's history, oldest first: who changed what, through which key and on whose behalf."""
     response.headers["Cache-Control"] = _NO_STORE  # may carry redacted text for an administrator

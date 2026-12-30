@@ -58,7 +58,9 @@ Import
       makes the hidden words unrecoverable and the undo of a purged
       redaction is refused; an import of the original file would bring them
       back by another route. :func:`refuse_purged` gives the same answer to a
-      dry run, which stores nothing and so is not audited.
+      dry run, which stores nothing and so is not audited. Redactions emptied
+      because the transcript was replaced do not count: whoever replaced it
+      confirmed that hidden words may come back, and may do so again.
     - The two flags confirm different consequences, so neither implies the
       other. Both are checked under the locks before anything is written; a
       refusal lists every consequence still unconfirmed in
@@ -120,7 +122,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from specivo.conversations import ports
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import Conversation
-from specivo.conversations.models.passage import ACTION_IMPORT, Passage, Speaker, normalize_label
+from specivo.conversations.models.passage import ACTION_IMPORT, ERASED_PLACEHOLDER, Passage, Speaker, normalize_label
 from specivo.conversations.policy import (
     EVENT_TRANSCRIPT_IMPORT_REFUSED,
     EVENT_TRANSCRIPT_IMPORTED,
@@ -138,14 +140,19 @@ from specivo.conversations.schemas.transcript import (
     TranscriptPreviewOut,
 )
 from specivo.conversations.services import (
+    index,
     passage_hooks,
     passage_revisions,
+    purge,
     redaction_undo,
+    retention,
     transcript_parsing,
     transcript_redaction,
 )
 from specivo.conversations.services.conversation_service import take_numbers
-from specivo.conversations.services.speaker_service import SpeakerService, speaker_names
+from specivo.conversations.services.passage_reads import escape_like, reading_order
+from specivo.conversations.services.speaker_names import speaker_names
+from specivo.conversations.services.speaker_service import SpeakerService
 from specivo.conversations.transcripts import ParsedPassage, ParseIssue, ParseResult
 from specivo.core.constants import (
     TRANSCRIPT_ERRORS_SHOWN,
@@ -416,10 +423,6 @@ def _passage_out(passage: Passage, label: str | None, name: str | None) -> Passa
     )
 
 
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 class TranscriptService:
     """See the module docstring."""
 
@@ -440,7 +443,9 @@ class TranscriptService:
     # Preview
     # ------------------------------------------------------------------
 
-    async def preview(self, session: AsyncSession, upload: TranscriptUpload) -> TranscriptPreviewOut:
+    async def preview(
+        self, session: AsyncSession, upload: TranscriptUpload, *, conversation: Conversation | None = None
+    ) -> TranscriptPreviewOut:
         """The parse report of *upload*; stores nothing. 422 ``transcript_invalid`` for a fatal error.
 
         The caller ran ``transcript_access.authorize`` for the meeting first.
@@ -451,6 +456,8 @@ class TranscriptService:
         return TranscriptPreviewOut(
             format=result.format,
             passage_count=len(result.passages),
+            # Also with a legal hold, which refuses the replacement: not every reader may know of one.
+            deletes_history_on_replace=conversation is not None and conversation.passage_sequence > 0,
             speakers=[SpeakerCountOut(label=s.label, count=s.count) for s in result.speakers],
             passages=[
                 ParsedPassageOut(
@@ -489,6 +496,8 @@ class TranscriptService:
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
         owner = await policy.begin_import(session, conversation, actor, request)
+        replaces = upload.mode == MODE_REPLACE
+        await retention.check_import(session, conversation, policy.base_time(owner), replaces, actor)
         await _check_not_purged(session, policy, owner, actor, conversation, upload)
         consequences = await self._consequences(session, conversation, upload)
         refusal = _needs_confirmation(consequences, upload)
@@ -502,6 +511,8 @@ class TranscriptService:
             first_number, written = await self._store(session, conversation, policy, owner, result, upload)
             auto_mapped = await _speakers.auto_match(session, conversation, actor, owner)
             await self._record(session, conversation, policy, owner, actor, result, upload, replaced, first_number)
+            if upload.mode == MODE_REPLACE and first_number > 1 and not conversation.legal_hold:
+                await purge.forget_replaced(session, conversation, (), ERASED_PLACEHOLDER, actor.id, by_import=True)
             if verified:
                 await passage_revisions.set_unverified(
                     session, conversation, owner, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
@@ -553,6 +564,7 @@ class TranscriptService:
             for check in _forced_clear_checks:
                 await check(session, conversation.id, actor)
         await passage_hooks.on_clear(session, conversation.id, actor)
+        await index.clear(session, conversation)
         await session.execute(
             delete(Passage).where(Passage.kind == conversation.kind, Passage.conversation_id == conversation.id)
         )
@@ -575,7 +587,7 @@ class TranscriptService:
         start_position = 0 if upload.mode == MODE_REPLACE else await self._last_position(session, conversation)
         first_number = await take_numbers(session, conversation, len(result.passages))
         rows = []
-        for index, p in enumerate(result.passages):
+        for place, p in enumerate(result.passages):
             start_ms = _shift(p.start_ms, upload.offset_ms)
             occurred_at = policy.passage_time(owner, start_ms)
             rows.append(
@@ -584,8 +596,8 @@ class TranscriptService:
                     "id": uuid7_at(occurred_at),
                     "conversation_id": conversation.id,
                     "project_id": conversation.project_id,
-                    "number": first_number + index,
-                    "position": start_position + index + 1,
+                    "number": first_number + place,
+                    "position": start_position + place + 1,
                     "speaker_id": speakers.get(p.speaker) if p.speaker is not None else None,
                     "occurred_at": occurred_at,
                     "start_ms": start_ms,
@@ -711,12 +723,12 @@ class TranscriptService:
         """A page of the passages in reading order, and how many match. The caller checked visibility.
 
         ``speaker`` is the label as written; ``speaker_name`` the name *reader*
-        sees for it through the mapping (``speaker_service.speaker_names``).
+        sees for it through the mapping (``speaker_names.speaker_names``).
         """
         stmt = await self._filtered(session, conversation, filters)
         total = int(await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
         rows = (
-            await session.execute(stmt.order_by(Passage.position, Passage.number).offset(offset).limit(limit))
+            await session.execute(stmt.order_by(*reading_order(conversation.kind)).offset(offset).limit(limit))
         ).all()
         names = await speaker_names(
             session,
@@ -741,7 +753,7 @@ class TranscriptService:
         if filters.speaker is not None:
             stmt = stmt.where(Speaker.label == filters.speaker)
         if filters.q:
-            stmt = stmt.where(Passage.text.ilike(f"%{_escape_like(filters.q)}%", escape="\\"))
+            stmt = stmt.where(Passage.text.ilike(f"%{escape_like(filters.q)}%", escape="\\"))
         if filters.from_number is not None:
             start = await session.scalar(
                 select(Passage.position).where(*_of(conversation), Passage.number == filters.from_number)

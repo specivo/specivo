@@ -31,6 +31,7 @@
     <button type="button" class="filter-tab" :class="{ active: tab === 'webhooks' }" aria-pressed="false" :aria-pressed="tab === 'webhooks' ? 'true' : 'false'" @click="tab = 'webhooks'">{% trans %}Webhooks{% endtrans %}</button>
     <button type="button" class="filter-tab" :class="{ active: tab === 'repositories' }" aria-pressed="false" :aria-pressed="tab === 'repositories' ? 'true' : 'false'" @click="tab = 'repositories'">{% trans %}Repositories{% endtrans %}</button>
     {% if speech_settings %}<button type="button" class="filter-tab" :class="{ active: tab === 'meetings' }" aria-pressed="false" :aria-pressed="tab === 'meetings' ? 'true' : 'false'" @click="tab = 'meetings'" data-testid="settings-tab-meetings">{% trans %}Meetings{% endtrans %}</button>{% endif %}
+    {% if request_settings %}<button type="button" class="filter-tab" :class="{ active: tab === 'requests' }" aria-pressed="false" :aria-pressed="tab === 'requests' ? 'true' : 'false'" @click="tab = 'requests'" data-testid="settings-tab-requests">{% trans %}Client requests{% endtrans %}</button>{% endif %}
   </div>
 
   <!-- General tab -->
@@ -1371,6 +1372,7 @@
     "forgejo": "Forgejo"
   } | tojson }}, i18n: {{ {
     "saveFailed": _("Failed to save the repository."),
+    "loadedSaved": _("These are the saved settings."),
     "connectFailed": _("Unable to connect."),
     "loadFailed": _("Could not load deliveries."),
     "newRepository": _("Connect a repository"),
@@ -1391,6 +1393,10 @@
     "detected": _("Detected {provider} repository {repo}"),
     "filledRepo": _("Filled in repository {repo} from the URL"),
     "providerChanging": _("Changing the provider gives this repository a new webhook URL and secret. The current webhook stops working at once; set it up again on {provider}."),
+    "renamed": _("{provider} reports that this repository is now called {name}. Until you use the new name, issues transferred into it are not followed."),
+    "renameDone": _("The repository is now connected as {name}."),
+    "otherRepository": _("This connects another repository. Issues mirrored from {old} stay here, but later changes there are no longer followed."),
+    "otherThanReported": _("If the repository was only renamed, use the name {provider} reports: {name}."),
     "providerChanged": _("The provider changed from {old} to {new}. The old webhook URL no longer works: set the webhook up again on {new} with this URL and secret."),
     "errEnvName": _("Enter an environment name, or a prefix ending in *."),
     "errEnvStar": _("A prefix needs at least one character before the *."),
@@ -1470,9 +1476,11 @@
         </div>
       </template>
 
-      <template x-if="notice">
-        <div class="flash flash-info sp-webhook-notice"><span x-text="notice"></span></div>
-      </template>
+      <div role="status">
+        <template x-if="notice">
+          <div class="flash flash-info sp-webhook-notice"><span x-text="notice" data-testid="repository-notice"></span></div>
+        </template>
+      </div>
 
       <!-- Empty state -->
       <template x-if="repositories.length === 0">
@@ -1518,6 +1526,7 @@
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
               </button>
             </div>
+            {% include "pages/projects/_repository_rename.html" %}
             {% include "pages/projects/_repository_issue_mirror.html" %}
           </div>
         </template>
@@ -1578,16 +1587,22 @@
     <!-- Create / Edit Modal -->
     <template x-if="showModal">
       <div class="sp-scrim open" @click.self="showModal = false" x-cloak>
-        <div class="sp-modal">
+        <div class="sp-modal" role="dialog" aria-modal="true" aria-labelledby="repository-dialog-title" x-dialog="showModal">
           <div class="sp-modal-header">
-            <h2 x-text="editing ? i18n.editRepository : i18n.newRepository"></h2>
-            <button class="sp-modal-close" @click="showModal = false" aria-label="{{ _('Close') }}">
+            <h2 id="repository-dialog-title" x-text="editing ? i18n.editRepository : i18n.newRepository"></h2>
+            <button type="button" class="sp-modal-close" @click="showModal = false" aria-label="{{ _('Close') }}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-18"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </div>
           <div class="sp-modal-body">
-            <template x-if="error">
-              <div class="flash flash-error sp-mb-lg"><span x-text="error"></span></div>
+            <div role="status">
+              <template x-if="error">
+                <div class="flash flash-error sp-mb-lg"><span x-text="error"></span></div>
+              </template>
+              <span class="sp-visually-hidden" x-text="dialogNews"></span>
+            </div>
+            <template x-if="conflict">
+              {% with conflict_id="repository-conflict", on_saved="resolveConflict(false)", on_mine="resolveConflict(true)" %}{% include "pages/projects/_repository_conflict.html" %}{% endwith %}
             </template>
             <div class="form-group">
               <label class="form-label" for="repository-url">{% trans %}Repository URL{% endtrans %}</label>
@@ -1618,6 +1633,9 @@
               <input class="form-input" id="repository-name" type="text" x-model="form.repo_full_name" maxlength="255" placeholder="owner/repository" @input="onManualChange('repo_full_name')" @blur="touch('repo_full_name')" :aria-invalid="invalid('repo_full_name')" :aria-describedby="describedBy('repo_full_name', 'repository-name-hint')" data-testid="repository-name">
               <div class="form-error" id="repository-name-error" x-show="errorFor('repo_full_name')" x-text="errorFor('repo_full_name')" data-testid="repository-name-error"></div>
               <div class="form-hint" id="repository-name-hint">{% trans %}The full name as the forge shows it, owner and repository. Deliveries that name another repository are ignored.{% endtrans %}</div>
+              <div role="status">
+                <div class="sp-repo-warning" x-show="otherRepositoryText()" x-text="otherRepositoryText()" data-testid="repository-other-warning"></div>
+              </div>
             </div>
             <div class="form-group">
               <label class="form-label" for="repository-scope">{% trans %}Issues commits may link to{% endtrans %}</label>
@@ -1728,7 +1746,7 @@
           </div>
           <div class="sp-modal-footer">
             <button class="sp-btn sp-btn-ghost" @click="showModal = false">{% trans %}Cancel{% endtrans %}</button>
-            <button class="sp-btn sp-btn-primary" @click="save()" :disabled="saving" data-testid="repository-save">
+            <button class="sp-btn sp-btn-primary" @click="save()" :disabled="saving" id="repository-save" data-testid="repository-save">
               <span x-show="saving">{% trans %}Saving...{% endtrans %}</span>
               <span x-show="!saving" x-text="editing ? i18n.saveChanges : i18n.createRepository"></span>
             </button>
@@ -1740,15 +1758,16 @@
     <!-- Delete confirmation modal -->
     <template x-if="showDeleteModal">
       <div class="sp-scrim open" @click.self="showDeleteModal = false" x-cloak>
-        <div class="sp-modal sp-modal--xs">
+        <div class="sp-modal sp-modal--xs" role="dialog" aria-modal="true" aria-labelledby="repository-disconnect-title"
+             aria-describedby="repository-disconnect-description" x-dialog="showDeleteModal">
           <div class="sp-modal-header">
-            <h2>{% trans %}Disconnect repository{% endtrans %}</h2>
-            <button class="sp-modal-close" @click="showDeleteModal = false" aria-label="{{ _('Close') }}">
+            <h2 id="repository-disconnect-title">{% trans %}Disconnect repository{% endtrans %}</h2>
+            <button type="button" class="sp-modal-close" @click="showDeleteModal = false" aria-label="{{ _('Close') }}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-18"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </div>
           <div class="sp-modal-body">
-            <p class="sp-modal-lead">{% trans %}Disconnect this repository? Its webhook URL stops working and its delivery log is deleted. Commit notes already on issues stay.{% endtrans %} <strong x-text="deleting?.repo_full_name"></strong></p>
+            <p class="sp-modal-lead" id="repository-disconnect-description">{% trans %}Disconnect this repository? Its webhook URL stops working and its delivery log is deleted. Commit notes already on issues stay.{% endtrans %} <strong x-text="deleting?.repo_full_name"></strong></p>
           </div>
           <div class="sp-modal-footer">
             <button class="sp-btn sp-btn-ghost" @click="showDeleteModal = false">{% trans %}Cancel{% endtrans %}</button>
@@ -1799,6 +1818,7 @@
 
   <!-- Meetings tab: the speech service -->
   {% if speech_settings %}{% include "pages/projects/_speech_settings.html" %}{% endif %}
+  {% if request_settings %}{% include "pages/projects/_request_settings.html" %}{% endif %}
 
   <!-- Search tab -->
 

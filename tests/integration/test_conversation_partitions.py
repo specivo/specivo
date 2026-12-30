@@ -20,6 +20,7 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 
 import pytest
@@ -29,21 +30,33 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
+from specivo.conversations.models.source import Source
 from specivo.conversations.services import partitions as partitions_module
 from specivo.core import partitioning
 from specivo.core.partitioning import PartitionBlockedError, PartitionsBusyError
 from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import conversation_partitions
+from specivo.tasks import _async, cleanup
 from specivo.tasks.partition_management import ensure_partitions, known_partitioned_tables
 from specivo.testing.conftest_base import only_own_audit_rows
+from tests.factories.project import ProjectFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
 TODAY = date(2031, 5, 10)
 AHEAD = [(2031, 5), (2031, 6), (2031, 7), (2031, 8)]
 OLD = datetime(2026, 5, 14, 9, 30, tzinfo=UTC)  # five years before TODAY
-TABLES = ("passages", "passage_revisions", "passage_redactions", "passage_revision_originals")
+TABLES = (
+    "passages",
+    "passage_revisions",
+    "passage_redactions",
+    "passage_revision_originals",
+    "passage_attachments",
+    "passage_reactions",
+    "passage_chunks",
+    "passage_embeddings",
+)
 
 
 @pytest_asyncio.fixture
@@ -119,6 +132,31 @@ async def _history(
         {"kind": kind, "rev": ids["revision"], "c": conversation_id, "red": ids["redaction"]},
     )
     return ids
+
+
+async def _extras(session: AsyncSession, chat: int, passage: uuid.UUID) -> None:
+    """An attachment of *passage* and a reaction to it."""
+    speaker = await session.scalar(
+        text(
+            "INSERT INTO conv.speakers (conversation_id, label, label_normalized) VALUES (:c, 'Dana', 'dana')"
+            " RETURNING id"
+        ),
+        {"c": chat},
+    )
+    await session.execute(
+        text(
+            "INSERT INTO conv.passage_attachments (kind, passage_id, position, conversation_id, attachment_kind, text)"
+            " VALUES ('chat', :p, 1, :c, 'voice', 'The gate')"
+        ),
+        {"p": passage, "c": chat},
+    )
+    await session.execute(
+        text(
+            "INSERT INTO conv.passage_reactions (kind, passage_id, speaker_id, emoji, conversation_id, changed_at)"
+            " VALUES ('chat', :p, :s, 'ok', :c, :at)"
+        ),
+        {"p": passage, "s": speaker, "c": chat, "at": OLD},
+    )
 
 
 async def _home(session: AsyncSession, table: str, column: str, value: uuid.UUID) -> str | None:
@@ -209,6 +247,14 @@ async def test_a_second_run_changes_nothing(session: AsyncSession) -> None:
     assert await _children(session, "chat") == before
 
 
+async def test_a_table_that_joined_the_group_later_gets_the_months_the_others_have(session: AsyncSession) -> None:
+    await _conversation(session)
+    await conversations.ensure_partitions(session, months_ahead=0, today=OLD.date())
+    await session.execute(text("DROP TABLE conv.passage_embeddings_chat_2026_05"))
+    created = await ensure_conversation_partitions(session, months_ahead=0, today=TODAY)
+    assert [name for name in created["chat"] if "2026_05" in name] == ["conv.passage_embeddings_chat_2026_05"]
+
+
 async def test_the_month_boundary_in_december_rolls_into_january(session: AsyncSession) -> None:
     chat = await _conversation(session)
 
@@ -251,6 +297,34 @@ async def test_a_kind_without_a_conversation_gets_its_empty_list_partitions_but_
     assert relation == "conv.passage_revisions_email_default"
 
 
+async def test_a_source_puts_chats_in_use_and_gives_the_batches_months(session: AsyncSession) -> None:
+    assert "ingest_batches" not in await conversations.ensure_partitions(session, today=TODAY)
+    await session.execute(
+        text("INSERT INTO conv.sources (kind, name, lock_version) VALUES ('telegram', 'Harbour bot', 1)")
+    )
+    meeting = await _conversation(session, "meeting")
+    batch = await session.scalar(
+        text(
+            "INSERT INTO conv.ingest_batches (received_at, conversation_id, mode, events, autonomous)"
+            " VALUES (:at, :c, 'live', 1, true) RETURNING id"
+        ),
+        {"at": OLD, "c": meeting},
+    )
+    home = text("SELECT tableoid::regclass::text FROM conv.ingest_batches WHERE id = :b")
+    assert await session.scalar(home, {"b": batch}) == "conv.ingest_batches_default"
+
+    created = await conversations.ensure_partitions(session, today=TODAY)
+
+    assert f"conv.passages_chat_{AHEAD[0][0]}_{AHEAD[0][1]:02d}" in created["chat"]
+    assert sorted(created["ingest_batches"]) == sorted(
+        f"conv.ingest_batches_{year}_{month:02d}" for year, month in [(OLD.year, OLD.month), *AHEAD]
+    )
+    assert await session.scalar(home, {"b": batch}) == "conv.ingest_batches_2026_05"
+    # The moved row still goes with its conversation.
+    await session.execute(text("DELETE FROM conv.conversations WHERE id = :c"), {"c": meeting})
+    assert await session.scalar(home, {"b": batch}) is None
+
+
 async def test_a_lock_timeout_skips_that_month_and_creates_the_others(
     session: AsyncSession, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -272,6 +346,73 @@ async def test_a_lock_timeout_skips_that_month_and_creates_the_others(
     assert not await _exists(session, "conv.passages_chat_2031_06")  # the month's siblings go together
 
     assert any("_2031_06" in name for name in (await ensure_conversation_partitions(session, today=TODAY))["chat"])
+
+
+@pytest.fixture
+def periodic_run(session: AsyncSession, monkeypatch: pytest.MonkeyPatch):
+    """Run the periodic job on the test connection so all its DDL rolls back."""
+
+    @asynccontextmanager
+    async def task_session():
+        yield session
+
+    monkeypatch.setattr(_async, "task_session", task_session)
+    monkeypatch.setattr(partitioning, "_current_month", lambda: TODAY.replace(day=1))
+    return cleanup._drop_partition_exclusions_async
+
+
+async def test_the_periodic_run_retries_the_first_partitions_of_a_kind_in_use(
+    session: AsyncSession,
+    db_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    periodic_run,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(partitions_module, "LOCK_TIMEOUT", "150ms")
+    chat = await _conversation(session)
+    assert not await _exists(session, "conv.passages_chat")
+    async with db_engine.connect() as blocker, blocker.begin():
+        await blocker.execute(text("LOCK TABLE ONLY conv.passages IN SHARE UPDATE EXCLUSIVE MODE"))
+        assert await partitioning.ensure(session, _chat_group(), [TODAY.replace(day=1)]) == []
+    assert "55P03" in caplog.text
+    assert not await _exists(session, "conv.passages_chat")
+    assert await conversation_partitions.status(session, today=TODAY) == "missing"
+
+    await periodic_run()
+
+    for table in TABLES:
+        assert await _exists(session, f"conv.{table}_chat_default")
+        assert await _exists(session, f"conv.{table}_chat_2031_05")
+        assert await _exists(session, f"conv.{table}_chat_2031_06")
+    passage = await _passage(session, chat, datetime(2031, 5, 15, 11, tzinfo=UTC))
+    assert await _home(session, "passages", "id", passage) == "conv.passages_chat_2031_05"
+    assert await _children(session, "email") == sorted(f"conv.{table}_email_default" for table in TABLES)
+    await conversation_partitions.record_blocked(session)
+    assert await conversation_partitions.status(session, today=TODAY) == "ok"
+
+
+async def test_an_enabled_module_nobody_uses_needs_no_months(session: AsyncSession, periodic_run) -> None:
+    session.add(ProjectFactory.build(modules=("conversations",)))
+    await session.flush()
+    await conversation_partitions.record_blocked(session)
+    assert await conversation_partitions.status(session, today=TODAY) == "ok"
+
+    await periodic_run()
+
+    # Only what the first message needs to be stored.
+    assert await _children(session, "chat") == sorted(f"conv.{table}_chat_default" for table in TABLES)
+
+
+async def test_the_periodic_run_makes_the_next_month_of_the_batches(session: AsyncSession, periodic_run) -> None:
+    session.add(Source(kind="telegram", name="Harbour bot"))
+    await session.flush()
+    assert await conversation_partitions.status(session, today=TODAY) == "missing"
+
+    await periodic_run()
+
+    assert await _exists(session, "conv.ingest_batches_2031_06")
+    await conversation_partitions.record_blocked(session)
+    assert await conversation_partitions.status(session, today=TODAY) == "ok"
 
 
 async def test_two_concurrent_runs_create_each_partition_once(db_engine: AsyncEngine) -> None:
@@ -339,6 +480,23 @@ async def test_rows_in_the_default_partition_move_into_their_month_and_still_rea
     )
 
 
+async def test_attachments_and_reactions_move_with_their_message(session: AsyncSession) -> None:
+    chat = await _conversation(session)
+    await ensure_conversation_partitions(session, today=TODAY)
+    passage = await _passage(session, chat, OLD)
+    await _extras(session, chat, passage)
+    assert await _home(session, "passage_attachments", "passage_id", passage) == "conv.passage_attachments_chat_default"
+
+    await ensure_conversation_partitions(session, today=TODAY)
+
+    for table in ("passage_attachments", "passage_reactions"):
+        assert await _home(session, table, "passage_id", passage) == f"conv.{table}_chat_2026_05"
+    # Nothing was lost to the cascade on the way, and it still works: the message takes them with it.
+    await session.execute(text("DELETE FROM conv.passages WHERE id = :p"), {"p": passage})
+    for table in ("passage_attachments", "passage_reactions"):
+        assert await _home(session, table, "passage_id", passage) is None
+
+
 async def test_a_row_outside_the_month_pointing_into_it_keeps_the_month_in_the_default(session: AsyncSession) -> None:
     chat = await _conversation(session)
     await ensure_conversation_partitions(session, today=TODAY)
@@ -386,6 +544,7 @@ async def test_drop_month_drops_every_sibling_of_that_month_and_kind_only(sessio
     meeting = await _conversation(session, "meeting")
     await ensure_conversation_partitions(session, today=TODAY)
     old = await _passage(session, chat, OLD)
+    await _extras(session, chat, old)
     old_history = await _history(session, chat, OLD)
     next_month = datetime(2026, 6, 2, tzinfo=UTC)
     kept = await _passage(session, chat, next_month)
@@ -410,11 +569,14 @@ async def test_drop_month_deletes_rows_of_a_month_that_never_got_its_partition(s
     chat = await _conversation(session)
     await partitioning.ensure(session, _chat_group(), [])  # list partitions only
     old = await _passage(session, chat, OLD)
+    await _extras(session, chat, old)
     kept = await _passage(session, chat, datetime(2026, 6, 2, tzinfo=UTC))
 
     assert await conversations.drop_partition_month(session, "chat", date(2026, 5, 1), today=TODAY) == []
 
     assert await _home(session, "passages", "id", old) is None
+    for table in ("passage_attachments", "passage_reactions"):
+        assert await _home(session, table, "passage_id", old) is None
     assert await _home(session, "passages", "id", kept) == "conv.passages_chat_default"
 
 

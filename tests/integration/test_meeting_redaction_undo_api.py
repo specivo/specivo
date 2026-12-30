@@ -15,6 +15,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.excerpt import ExcerptPart
 from specivo.mcp.server import mcp
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.testing.browser_client import replayed_token_headers
@@ -168,3 +169,41 @@ async def test_the_history_tab_offers_the_undo_to_instance_administrators_only(
 async def test_no_mcp_tool_undoes_a_redaction() -> None:
     names = {tool.name for tool in mcp._tool_manager.list_tools()}
     assert not [name for name in names if "unredact" in name or "undo" in name], names
+
+
+async def test_hiding_the_placeholder_again_moves_nothing_and_still_covers_the_words(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """The second redaction hides an edit of the history; its span is the first one's placeholder."""
+    number, first = await _redacted_meeting(client, world)
+    base = f"{world.base}{number}"
+
+    async def passage() -> dict:
+        listed = await call(client, world, "author", "GET", f"{base}/passages/")
+        return {p["number"]: p for p in listed.json()["items"]}[2]
+
+    two = await passage()
+    body = {"lock_version": two["lock_version"], "text": two["text"].replace("Keep it safe", "Keep it well")}
+    edited = await call(client, world, "author", "PATCH", f"{base}/passages/2/", json=body)
+    assert edited.status_code == 200, edited.text
+    two = await passage()
+    quoted = two["text"].index("Keep it well")
+    part = {"from": 2, "start_offset": quoted, "end_offset": quoted + len("Keep it well")}
+    made = await call(client, world, "author", "POST", f"{base}/excerpts/", json={"parts": [part]})
+    assert made.status_code == 201, made.text
+    spans = select(ExcerptPart.span_start, ExcerptPart.span_end).where(ExcerptPart.span_start.is_not(None))
+    before = [tuple(row) for row in await db_session.execute(spans)]
+    assert (quoted, quoted + len("Keep it well")) in before
+
+    start = two["text"].index("[redacted]")
+    span = {"start": start, "end": start + len("[redacted]"), "lock_version": two["lock_version"]}
+    again = await client.post(f"{base}/passages/2/redact/", json=span, headers=await _session(client, world, "author"))
+    assert again.status_code == 200, again.text
+    assert (await passage())["text"] == two["text"]
+    assert [tuple(row) for row in await db_session.execute(spans)] == before
+
+    undone = await client.post(
+        _undo_path(world, number, first), json={"confirm": True}, headers=await _session(client, world, "admin")
+    )
+    assert undone.status_code == 200, undone.text
+    assert not _leaks((await passage())["text"])  # the second redaction still stands
