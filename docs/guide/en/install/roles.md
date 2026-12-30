@@ -22,7 +22,7 @@ Each row shows:
 |---|---|
 | **Role** | The name; click it to open the role page |
 | **Memberships** | How many project memberships hold the role. A group's membership counts once, and memberships a subproject inherits from its parent count too. |
-| **Permissions** | **Full access**, or how many of the permissions the role has, such as "13 of 25". Permissions marked **Not used yet** count in neither number. |
+| **Permissions** | **Full access**, or how many of the permissions the role has, such as "17 of 35". Permissions marked **Not used yet** count in neither number. |
 | **Offered when adding members** | Whether the role appears in the role picker when someone adds a member |
 
 The arrows on each row move a role up or down. The order here is the order of the role pickers on
