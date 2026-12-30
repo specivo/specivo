@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import html
 import itertools
+import re
 
 import pytest
 from httpx import AsyncClient
@@ -88,6 +89,14 @@ async def test_list_summary_leaves_out_permissions_not_used_yet(
     resp = await admin_client.get("/admin/roles/")
 
     assert f'"summary": "1 of {len(ENFORCED_KEYS)}"' in resp.text
+
+
+async def test_the_role_of_the_chat_bots_counts_its_one_permission(admin_client: AsyncClient) -> None:
+    page = html.unescape((await admin_client.get("/admin/roles/")).text)
+    assert re.search(r'"name": "Conversation bot"[^}]*"summary": "1 of \d+"', page)
+
+    matrix = html.unescape((await admin_client.get("/admin/roles/matrix/")).text)
+    assert "Not used yet" not in matrix[matrix.index("Send messages to conversations") :].split("</tr>")[0]
 
 
 async def test_list_shows_roles_summary_and_order(admin_client: AsyncClient, db_session: AsyncSession) -> None:
