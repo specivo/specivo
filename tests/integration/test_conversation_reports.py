@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import Conversation
@@ -22,13 +22,15 @@ from specivo.models.journal import Journal, JournalDetail
 from specivo.models.passage_link import PassageLink
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
-from specivo.schemas.conversation_report import ClientActivity
+from specivo.schemas.conversation_report import ClientActivity, ClientActivityReport
 from specivo.services import acting_principal, conversation_reports, project_purge
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.no_ai import AiGuard
 from tests.factories.user import UserFactory
 from tests.integration.chat_world import add_message, chat_row, create_chat
 from tests.integration.client_world import build_client_world, make_client, of
+from tests.integration.leak_harness import steady
+from tests.integration.leak_world import cookies_of
 from tests.integration.meeting_world import World, add_issue, call, join
 from tests.sql_plans import recorded
 
@@ -137,7 +139,7 @@ async def test_silent_until_somebody_writes(client: AsyncClient, db_session: Asy
     report = await _activity(db_session, world)
     assert list(report) == ["Harbour Lines", "Orchard Foods"]  # the silent one first
     item = report["Harbour Lines"]
-    assert _numbers(item) == (0, 3, 0, 0, 0) and item.silent and not item.no_recorded_chat
+    assert _numbers(item) == (0, 3, 0, 0, 0) and item.silent and not item.no_visible_chat
     # Nothing happened at all: that is no silence.
     assert _numbers(report["Orchard Foods"]) == (0, 0, 0, 0, 0) and not report["Orchard Foods"].silent
 
@@ -182,7 +184,7 @@ async def test_only_issues_and_comments_the_reader_may_see(
     assert seen == {"member": (1, 1, 2, 0, 0), "manager": (1, 2, 3, 0, 0)}
     item = (await _activity(db_session, world, "author"))["Harbour Lines"]
     assert _numbers(item) == (1, 2, 2, 0, 0)
-    assert item.silent and item.no_recorded_chat and item.last_message_at is None
+    assert item.silent and item.no_visible_chat and item.last_message_at is None
 
 
 async def test_a_chat_the_reader_may_not_open(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
@@ -200,8 +202,58 @@ async def test_a_chat_the_reader_may_not_open(client: AsyncClient, db_session: A
     assert _numbers(inside["Harbour Lines"]) == (0, 1, 0, 1, 0)
     assert _numbers(inside["Orchard Foods"]) == (0, 0, 0, 3, 0)
     outside = await _activity(db_session, world, "member")
-    assert set(outside) == {"Orchard Foods"}
-    assert _numbers(outside["Orchard Foods"]) == (0, 0, 0, 1, 0)
+    assert _numbers(outside["Orchard Foods"]) == (0, 0, 0, 1, 0) and not outside["Orchard Foods"].no_visible_chat
+    assert _numbers(outside["Harbour Lines"]) == (0, 0, 0, 0, 0) and outside["Harbour Lines"].no_visible_chat
+
+
+async def test_a_client_with_only_hidden_chats_is_listed_like_one_without_any(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Every answer of the report, whole, for a manager outside the chats: with them and once they are gone."""
+    now = datetime.now(UTC)  # the routes count back from this moment
+    await make_client(client, world, "Anchor Tools")
+    await make_client(client, world, "Zenith Print")
+    # Between the two by name; its own issues, those of a project worked for one client alone, and one open chat.
+    harbour = await make_client(client, world, "Harbour Lines")
+    depot = await make_client(client, world, "Depot", projects=of(world, dedicated=True))
+    both = await make_client(client, world, "Mixed Goods")
+    shown = await _chat(client, db_session, world, both, access="project")
+    await add_message(db_session, shown, at=now - 3 * DAY)
+    await _issue(db_session, world, "of the open chat", shown)
+    hidden = [await _chat(client, db_session, world, made, members=["participant"]) for made in (harbour, depot, both)]
+    for chat in hidden:
+        await add_message(db_session, chat, at=now - HOUR)
+        await _issue(db_session, world, f"gate {chat.id}", chat)
+        await _entry(db_session, world, f"gate {chat.id}", now - HOUR, field="status_id")
+
+    async def answers(who: str) -> tuple[str, str, str]:
+        clear_role_cache(db_session)
+        report = await conversation_reports.client_activity(db_session, world.project, world.user(who), 14, now)
+        base = f"/projects/{world.project.key}/reports/client-activity/"
+        rest = await call(client, world, who, "GET", f"/api/v1{base}")
+        page = await client.get(base, cookies=cookies_of(world.user(who)))
+        assert (rest.status_code, page.status_code) == (200, 200)
+        return report.model_dump_json(), steady(rest.text), steady(page.text)
+
+    with_chats, inside = await answers("manager"), await answers("participant")
+    await db_session.execute(
+        update(Conversation).where(Conversation.id.in_([chat.id for chat in hidden])).values(client_id=None)
+    )
+    await db_session.commit()
+    without = await answers("manager")
+    assert with_chats == without
+    items = ClientActivityReport.model_validate_json(with_chats[0]).items
+    # The silent one first: its project's issues changed, whatever was said about them.
+    assert [(item.client.name, item.silent, item.no_visible_chat) for item in items] == [
+        ("Depot", True, True),
+        ("Anchor Tools", False, True),
+        ("Harbour Lines", False, True),
+        ("Mixed Goods", False, False),
+        ("Zenith Print", False, True),
+    ]
+    assert with_chats[2].count("No chat you can open") == 4
+    # The chats do count for who is in them.
+    assert inside[0] != with_chats[0] and inside[2].count("No chat you can open") == 2
 
 
 async def test_chats_of_the_clients_other_projects_count_where_they_are_linked(
@@ -214,14 +266,14 @@ async def test_chats_of_the_clients_other_projects_count_where_they_are_linked(
     await db_session.commit()
     await add_message(db_session, elsewhere, at=IN_WINDOW)
     # Not one of its projects: the chat is not the client's there.
-    assert (await _activity(db_session, world, "manager"))["Harbour Lines"].no_recorded_chat
+    assert (await _activity(db_session, world, "manager"))["Harbour Lines"].no_visible_chat
     db_session.add(ClientProject(client_id=harbour["id"], project_id=world.other.id))
     await db_session.commit()
     assert _numbers((await _activity(db_session, world, "manager"))["Harbour Lines"]) == (0, 0, 0, 1, 0)
-    assert "Harbour Lines" not in await _activity(db_session, world, "author")
+    assert (await _activity(db_session, world, "author"))["Harbour Lines"].no_visible_chat
 
 
-async def test_chats_of_a_project_awaiting_purge_do_not_hide_a_client(
+async def test_chats_of_a_project_awaiting_purge_are_the_clients_no_longer(
     client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(project_purge, "publish", lambda _: None)
@@ -231,12 +283,12 @@ async def test_chats_of_a_project_awaiting_purge_do_not_hide_a_client(
     db_session.add(ClientProject(client_id=harbour["id"], project_id=world.other.id))
     await db_session.commit()
     await add_message(db_session, elsewhere, at=IN_WINDOW)
-    assert "Harbour Lines" not in await _activity(db_session, world)
+    assert not (await _activity(db_session, world, "manager"))["Harbour Lines"].no_visible_chat
 
     await project_purge.request_purge(db_session, world.other, world.user("admin"), None)
     await db_session.commit()
-    item = (await _activity(db_session, world))["Harbour Lines"]
-    assert item.no_recorded_chat
+    item = (await _activity(db_session, world, "manager"))["Harbour Lines"]
+    assert item.no_visible_chat
     assert _numbers(item) == (0, 0, 0, 0, 0)
 
 
@@ -258,17 +310,20 @@ async def test_an_agent_gets_its_persons_report(client: AsyncClient, db_session:
         await _request(db_session, chat, NOW - HOUR)
     agent, member = world.user("agent"), world.user("member")
     persons = await _activity(db_session, world, "member")
-    assert set(persons) == {"Harbour Lines"}
+    assert {name: item.no_visible_chat for name, item in persons.items()} == {
+        "Harbour Lines": False,
+        "Orchard Foods": True,
+    }
     with acting_principal.bound(acting_principal.ActingPrincipal(actor_id=agent.id, on_behalf_of_id=member.id)):
         assert await _activity(db_session, world, "agent") == persons
         assert (await _requests(db_session, world, "agent")).total.open == 1
     with acting_principal.bound(
         acting_principal.ActingPrincipal(actor_id=agent.id, on_behalf_of_id=world.user("outsider").id)
     ):
-        assert await _activity(db_session, world, "agent") == {}
+        assert all(item.no_visible_chat for item in (await _activity(db_session, world, "agent")).values())
         assert (await _requests(db_session, world, "agent")).total.open == 0
     with acting_principal.bound(acting_principal.ActingPrincipal(actor_id=agent.id, autonomous=True)):
-        assert set(await _activity(db_session, world, "agent")) == {"Harbour Lines", "Orchard Foods"}
+        assert not any(item.no_visible_chat for item in (await _activity(db_session, world, "agent")).values())
         assert (await _requests(db_session, world, "agent")).total.open == 2
 
 

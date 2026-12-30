@@ -1,3 +1,7 @@
+---
+description: Set up a chat source, connect group chats to a project, map the people in them, and send messages, edits and older history through the REST API.
+---
+
 # Chat sources
 
 A chat source is a bot service that sends the messages of a group chat to Specivo, where they become
@@ -12,7 +16,7 @@ responsible for recording lawfully.
 
 An agent that sits in a chat itself can send messages over MCP instead, with
 `specivo_ingest_messages` (toolset `conversations`, up to 100 events a call). The rules and results are
-those of [the REST call](#send-messages). Connecting the chat and the recording notice go through REST.
+those of [the REST call](#what-the-bot-service-sends). Connecting the chat and the recording notice go through REST.
 
 ## Set up a source
 

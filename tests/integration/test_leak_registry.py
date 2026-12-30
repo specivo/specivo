@@ -29,9 +29,9 @@ import sys
 import pytest
 
 from specivo.mcp import server
-from specivo.mcp.toolsets import KNOWLEDGE, MEETINGS, TOOLSETS
-from specivo.testing.routes import iter_api_routes
+from specivo.mcp.toolsets import KNOWLEDGE, MEETINGS
 from tests.integration.leak_mcp import MCP_EXEMPT, MCP_READS, MCP_RESOURCES, MCP_WRITES
+from tests.integration.leak_routes import normalise, served_routes, served_tools
 from tests.integration.leak_surfaces import EXEMPT_READS, SURFACES, WEB_FORM_REASON
 from tests.integration.leak_writes import EXEMPT_WRITES, WRITES
 
@@ -83,24 +83,6 @@ CORE_READERS = frozenset(
 MODULE_HITS = re.compile(r"meeting|passage", re.IGNORECASE)
 
 
-def normalise(path: str) -> str:
-    """A route path with every parameter (and its converter) made neutral."""
-    return re.sub(r"\{[^}]*\}", "{}", path)
-
-
-def _routes() -> dict[tuple[str, str], str]:
-    """Every (method, path) the app serves, with its handler's module."""
-    from specivo.main import app
-
-    out: dict[tuple[str, str], str] = {}
-    for route in iter_api_routes(app):
-        module = route.original_route.endpoint.__module__.removeprefix("specivo.")
-        for method in route.methods:
-            if method not in ("HEAD", "OPTIONS"):
-                out[(method, normalise(route.path))] = module
-    return out
-
-
 def _in_area(method: str, path: str, module: str) -> bool:
     return bool(
         PATH_WORDS.search(path)
@@ -117,7 +99,7 @@ EXEMPT_W = {(m, normalise(p)): why for (m, p), why in EXEMPT_WRITES.items()}
 
 
 def test_every_route_of_the_meetings_area_is_swept_or_exempt() -> None:
-    routes = _routes()
+    routes = served_routes()
     assert len(routes) > 700, "the route walk found too few routes: has the router layout changed?"
     missing: list[str] = []
     for (method, path), module in sorted(routes.items(), key=lambda item: (item[0][1], item[0][0])):
@@ -140,7 +122,7 @@ def test_every_route_of_the_meetings_area_is_swept_or_exempt() -> None:
 
 def test_the_area_holds_the_routes_the_sweep_depends_on() -> None:
     """The walk finds enough of the area: guards the module and path rules against matching nothing."""
-    routes = _routes()
+    routes = served_routes()
     area = [key for key, module in routes.items() if _in_area(*key, module)]
     assert len(area) > 150, len(area)
     for needed in (
@@ -151,7 +133,7 @@ def test_the_area_holds_the_routes_the_sweep_depends_on() -> None:
 
 
 def test_no_entry_names_a_route_that_is_gone() -> None:
-    routes = _routes()
+    routes = served_routes()
     stale = [
         f"{kind} {method} {path}"
         for kind, entries in (
@@ -186,7 +168,7 @@ def test_every_exemption_has_a_reason() -> None:
 
 def test_web_forms_of_the_area_post_to_a_page_not_to_the_api() -> None:
     """Web forms are covered by their REST routes only because a browser session is the only way into them."""
-    routes = _routes()
+    routes = served_routes()
     forms = [
         (m, p)
         for (m, p), module in routes.items()
@@ -197,17 +179,6 @@ def test_web_forms_of_the_area_post_to_a_page_not_to_the_api() -> None:
     assert not offenders, offenders
 
 
-async def _tools() -> dict[str, tuple[str, str]]:
-    """Every registered MCP tool: its toolset and the module that defines it."""
-    toolset_of = {tool: name for name, tools in TOOLSETS.items() for tool in tools}
-    registered = {t.name for t in await server.mcp.list_tools()}
-    out: dict[str, tuple[str, str]] = {}
-    for name in registered:
-        fn = server.mcp._tool_manager.get_tool(name).fn
-        out[name] = (toolset_of.get(name, "?"), fn.__module__)
-    return out
-
-
 def _handles_meetings(module: str) -> bool:
     try:
         return bool(MODULE_HITS.search(inspect.getsource(sys.modules[module])))
@@ -216,7 +187,7 @@ def _handles_meetings(module: str) -> bool:
 
 
 async def test_every_mcp_tool_of_the_meetings_area_is_swept_or_exempt() -> None:
-    tools = await _tools()
+    tools = await served_tools()
     assert len(tools) > 80, "the tool registry looks short"
     known = {t.tool for t in MCP_READS} | {t.tool for t in MCP_WRITES} | set(MCP_EXEMPT)
     missing = sorted(
@@ -231,7 +202,7 @@ async def test_every_mcp_tool_of_the_meetings_area_is_swept_or_exempt() -> None:
 
 
 async def test_no_mcp_entry_names_a_tool_that_is_gone() -> None:
-    tools = await _tools()
+    tools = await served_tools()
     named = {t.tool for t in MCP_READS} | {t.tool for t in MCP_WRITES} | set(MCP_EXEMPT)
     assert not (named - tools.keys()), sorted(named - tools.keys())
 

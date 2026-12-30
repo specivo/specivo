@@ -86,13 +86,8 @@ export function projectRequestSettings() {
         },
 
         dayLabel(day) {
-            const at = new Date(`${day}T00:00:00Z`);
             const options = { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', weekday: 'short' };
-            try {
-                return at.toLocaleDateString((this._root.dataset.language || 'en').replace('_', '-'), options);
-            } catch (_e) {
-                return day;
-            }
+            return spFormatDate(`${day}T00:00:00Z`, options) || day;
         },
 
         async say(text, failed) {

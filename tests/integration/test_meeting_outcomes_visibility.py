@@ -372,3 +372,21 @@ async def test_a_rematch_keeps_a_restricted_passage_mention_hidden_from_others(
     member = await _concept(client, world, "member", concept["id"])
     assert member.json()["mention_count"] == 0
     _hidden(await _mentions(client, world, "member", concept["id"]))
+
+
+async def test_a_mention_in_a_passage_takes_no_review(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """The audit row of a link review names the edge by id only, so nothing could hide one about a meeting."""
+    from specivo.core.exceptions import NotFoundError
+    from specivo.services import link_review
+    from specivo.services.glossary_rematch import rematch_project
+
+    await meeting(client, world, restricted=False)
+    await curated_concept(client, world, "Single sign-on", "SSO")
+    await rematch_project(db_session, world.project.id)
+    mention_id = await db_session.scalar(select(ConceptMention.id).where(ConceptMention.source_passage_id.is_not(None)))
+    assert mention_id is not None
+    for op in link_review.REVIEW_OPS:
+        with pytest.raises(NotFoundError):
+            await link_review.review(db_session, world.user("admin"), op, f"mention:{mention_id}")

@@ -127,6 +127,18 @@ async def _shapes(talks: Talks, chat: int, meeting: int) -> dict[str, dict]:
             "resource_id": 3,
             "details": {"number": meeting, "proposal_id": 3},
         },
+        # The review of a passage link has only the link's id of its own; the route names the meeting.
+        **{
+            f"meeting_passage_link_{op}": {
+                "event": AuditEvent.API_REQUEST,
+                "details": {
+                    "method": "POST",
+                    "route": f"{route}meetings/{{number}}/passage-links/{{link_id}}/{op}/",
+                    "params": _params(project_key=key, number=meeting, link_id="12"),
+                },
+            }
+            for op in ("confirm", "reject")
+        },
         "meeting_route": {
             "event": AuditEvent.API_REQUEST,
             "details": {

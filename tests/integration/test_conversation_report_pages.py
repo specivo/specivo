@@ -12,6 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.client import Client
 from specivo.models.project import EnabledModule
 from specivo.testing.no_ai import AiGuard
 from tests.integration.chat_page_world import items
@@ -52,8 +53,28 @@ async def test_a_bad_period_comes_back_in_the_form(client: AsyncClient, world: W
 async def test_an_empty_report_says_so(client: AsyncClient, world: World) -> None:
     page = await get(client, world, "author", _report(world, "conversation-requests"))
     assert page.status_code == 200 and 'data-testid="report-empty"' in page.text and "report-chart" not in page.text
-    activity = await get(client, world, "author", _report(world, "client-activity"))
-    assert 'data-testid="activity-empty"' in activity.text
+
+
+@pytest.mark.serial
+async def test_the_activity_of_a_project_without_active_clients_says_so(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The same words without a client and when the only one is archived; one where nothing happened is listed."""
+    empty = 'data-testid="activity-empty">This project has no active clients.</p>'
+
+    async def activity() -> str:
+        page = await get(client, world, "author", _report(world, "client-activity"))
+        assert page.status_code == 200
+        return page.text
+
+    assert empty in await activity()
+    made = await make_client(client, world, "Zephyr Freight")
+    page = await activity()
+    assert "Zephyr Freight" in page and "activity-empty" not in page
+    (await db_session.get_one(Client, made["id"])).archived_at = datetime.now(UTC)
+    await db_session.commit()
+    page = await activity()
+    assert empty in page and "Zephyr" not in page
 
 
 async def test_the_window_of_the_activity_is_picked(client: AsyncClient, world: World) -> None:
@@ -77,9 +98,10 @@ async def test_the_activity_says_in_words_that_nobody_wrote(
     await db_session.commit()
     page = (await get(client, world, "author", _report(world, "client-activity"))).text
     assert items(page, "activity-silent") == ["Its issues changed, but nobody wrote in its chats"]
-    # A manager who may not open that chat is told nothing about it.
+    # A manager who may not open that chat reads what stands there for a client without any.
     outside = (await get(client, world, "manager", _report(world, "client-activity"))).text
-    assert "Zephyr" not in outside
+    assert items(outside, "activity-no-chat") == ["No chat you can open"]
+    assert "Zephyr &lt;Freight&gt;" in outside and "activity-silent" not in outside
     await add_message(db_session, row, "Hello again", at=datetime.now(UTC))
     await db_session.commit()
     assert "activity-silent" not in (await get(client, world, "author", _report(world, "client-activity"))).text

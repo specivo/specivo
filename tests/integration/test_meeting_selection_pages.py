@@ -278,18 +278,35 @@ async def test_the_toolbar_offers_only_the_actions_the_reader_may_take(client: A
     assert refused.status_code in (403, 404)
 
 
-async def test_the_issue_dialog_does_not_copy_the_quote_of_a_restricted_meeting_by_default(
-    client: AsyncClient, world: World
+@pytest.mark.parametrize(
+    ("public", "restricted", "ticked", "why"),
+    [
+        (False, False, True, ""),
+        (False, True, False, "This meeting is open to its participants only. "),
+        (True, False, False, "This project is public. "),
+        (True, True, False, "This meeting is open to its participants only. "),
+    ],
+)
+async def test_the_issue_dialog_says_who_will_read_the_quote(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    public: bool,
+    restricted: bool,
+    ticked: bool,
+    why: str,
 ) -> None:
-    open_number = await meeting(client, world, restricted=False)
-    restricted_number = await meeting(client, world, restricted=True)
-    opened = (await page(client, world, "author", meeting_url(world, open_number))).text
-    restricted = (await page(client, world, "author", meeting_url(world, restricted_number))).text
-    checkbox = re.compile(r'<input type="checkbox" name="copy_quote"[^>]*>')
-    assert " checked" in checkbox.search(opened).group(0)  # type: ignore[union-attr]
-    assert " checked" not in checkbox.search(restricted).group(0)  # type: ignore[union-attr]
-    assert 'data-testid="issue-copy-note"' in restricted and "participants only" in restricted
-    assert 'data-testid="issue-copy-note"' not in opened
+    """The box is ticked only where the issue's readers are the meeting's; its description names them always."""
+    number = await meeting(client, world, restricted=restricted)
+    world.project.is_public = public
+    await db_session.commit()
+    html = (await page(client, world, "author", meeting_url(world, number))).text
+    [box] = re.findall(r'<input type="checkbox" name="copy_quote"[^>]*>', html)
+    assert (" checked" in box, " disabled" in box) == (ticked, False)
+    [described_by] = re.findall(r'aria-describedby="([^" ]+)"', box)
+    [said] = re.findall(rf'<p [^>]*\bid="{described_by}"[^>]*>(.*?)</p>', html, re.DOTALL)
+    link = " The issue links back to the passages either way; only people who may open the meeting see them there."
+    assert said == f"{why}Everyone who can see the new issue will read the copied words.{link if ticked else ''}"
 
 
 # ---------------------------------------------------------------------------

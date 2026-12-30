@@ -417,8 +417,8 @@ async def specivo_conversation_report(
     against the messages in its chats; SILENT means issues changed and nobody
     wrote, so perhaps the conversation happened elsewhere. Both need
     view_conversations and view_issues, and count only chats you may open and
-    issues you may see; a client all of whose chats are closed to you is left
-    out of client_activity.
+    issues you may see; "no chat you can open" marks a client without such a
+    chat, whether or not it has others.
     """
     async with _get_session_and_user(replica_read=True) as (session, user):
         return await _conversation_report(session, user, project_key, report, days)

@@ -24,6 +24,7 @@ from specivo.models.search_impression import CHANNEL_MCP
 from specivo.models.user import User
 from specivo.schemas.search import SearchResult, SearchResultType, count_label
 from specivo.services import search_impressions, search_projects, search_trace, search_unified
+from specivo.services.audit_search_text import typed_query
 from specivo.services.entity_link_compact import compact_edges
 from specivo.services.entity_link_model import LinkGraph
 from specivo.services.entity_link_query import expand_hits
@@ -80,7 +81,7 @@ async def _search(
     ]
 
     async def audit(search_id: uuid.UUID) -> None:
-        details = {"query": query, "scope": scope, "mode": mode, "result_count": total, "expand": expand}
+        details = {**typed_query(query, user.id), "scope": scope, "mode": mode, "result_count": total, "expand": expand}
         await _log_tool(session, user, AuditEvent.SEARCH_QUERY, "search", details, event_id=search_id)
 
     def build(search_id: uuid.UUID) -> search_impressions.SearchRecord:

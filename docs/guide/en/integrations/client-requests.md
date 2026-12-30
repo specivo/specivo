@@ -1,3 +1,7 @@
+---
+description: Specivo keeps a request for what a client wrote in a chat until somebody answers, with due times, reminders and reports.
+---
+
 # Requests in chats
 
 When a client writes in a chat, somebody should answer. Specivo keeps a **request** for what clients
@@ -37,7 +41,7 @@ that waits:
 
 | Button | What it does |
 |---|---|
-| **Create issue** | Makes an issue from the request. The dialog shows the messages of the request, up to 50. **Copy the message into the issue** copies these and no others. It is off for a chat that only its members may open, because more people may read the issue. Then the subject is empty too, and you write your own |
+| **Create issue** | Makes an issue from the request. The dialog shows the messages of the request, up to 50. **Copy the message into the issue** copies these and no others. It is off for a chat that only its members may open and in a public project, because more people may read the issue. Then the subject is empty too, and you write your own. The dialog says beside the box: "Everyone who can see the new issue will read the copied words." In a chat with hidden text nothing is copied |
 | **Link issue** | Links the message to an issue there is already. With semantic search on, the nearest issues by meaning are listed first |
 | **Assign** | Says who takes care of it. Only people who may open the chat are listed |
 | **No reply needed** | Takes the request off the list. You can write a reason |
@@ -339,7 +343,8 @@ The days of the period are in the time zone of the project's working hours.
 For each client of the project that is not archived, the report counts what changed in the client's
 issues (new issues, status changes and comments) and what clients and staff wrote in its chats. The
 issues are those linked to its chats, or every issue of a project that works for this client alone. The
-chats are those in all projects of the client.
+chats are those in all projects of the client. When every client is archived, or there is none, the page says
+"This project has no active clients."
 
 | Field | Meaning |
 |---|---|
@@ -349,5 +354,6 @@ chats are those in all projects of the client.
 
 - `silent`: the issues changed, but nobody wrote in the chats you may open. The work went on, so perhaps
   you talked on the phone or somewhere else that Specivo does not record.
-- `no_recorded_chat`: no chat in the client's projects has this client. Such a client can be `silent` too.
-- A client is missing from the report when it has chats and you may open none of them.
+- `no_visible_chat` (**No chat you can open** on the page): the client has no chat that you may open. The
+  report does not say whether it has another one: a client all of whose chats are closed to you is listed
+  exactly like a client without a chat. Such a client can be `silent` too.

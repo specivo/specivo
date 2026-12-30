@@ -29,11 +29,10 @@ if TYPE_CHECKING:
 
 @dataclass(slots=True)
 class ClientChats:
-    """The conversations of one client."""
+    """The conversations of one client that the reader may open."""
 
-    #: The ids of those the reader may open; none: all are hidden from them.
     open_ids: set[int] = field(default_factory=set)
-    #: The latest message in the open ones, whoever wrote it, a bot too.
+    #: The latest message in them, whoever wrote it, a bot too.
     last_message_at: datetime | None = None
 
 
@@ -48,10 +47,10 @@ class Said:
 async def chats_of_clients(
     session: AsyncSession, reader: User, projects: Mapping[int, Collection[int]]
 ) -> dict[int, ClientChats]:
-    """The conversations of each client in its *projects* (by client id); a client with none is left out.
+    """The conversations of each client in its *projects* that the reader may open, by client id.
 
-    A client none of whose conversations the reader may open has an entry
-    without ids, for the caller to leave it out: never to be shown.
+    A client without one has no entry, whether it has others or none: the
+    caller cannot tell the two apart, and so cannot tell the reader.
     """
     opens = await access.visible_conversations_clause(session, reader)
     rows = await session.execute(
@@ -60,19 +59,17 @@ async def chats_of_clients(
             Conversation.client_id,
             Conversation.project_id,
             Conversation.last_message_at,
-            opens.label("opens"),
         ).where(
+            opens,
             id_in(Conversation.client_id, projects),
             id_in(Conversation.project_id, {i for ids in projects.values() for i in ids}),
         )
     )
     found: dict[int, ClientChats] = {}
-    for conversation_id, client_id, project_id, last_at, is_open in rows:
+    for conversation_id, client_id, project_id, last_at in rows:
         if client_id is None or project_id not in projects[client_id]:
             continue
         chats = found.setdefault(client_id, ClientChats())
-        if not is_open:
-            continue
         chats.open_ids.add(conversation_id)
         if last_at is not None and (chats.last_message_at is None or last_at > chats.last_message_at):
             chats.last_message_at = last_at

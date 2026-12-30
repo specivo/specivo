@@ -34,7 +34,7 @@ may not see them. Meetings is the first one (:data:`MEETINGS_SOURCE`).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,8 +42,9 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.dml import UpdateBase
 
 from specivo.conversations import api as conversations
 from specivo.conversations.api import TranscriptReviewService
@@ -212,6 +213,22 @@ class CanaryWorld:
     @property
     def meeting_ref(self) -> str:
         return f"meeting:{self.key}/{self.number}"
+
+    @property
+    def markers(self) -> Mapping[str, str]:
+        return CANARIES
+
+    @property
+    def item_ref(self) -> str:
+        return self.meeting_ref
+
+    def removal(self) -> tuple[UpdateBase, ...]:
+        """What deletes the restricted meetings (the runner undoes it)."""
+        return (delete(Meeting).where(Meeting.id.in_(self.meeting_ids)),)
+
+    def opening(self) -> tuple[UpdateBase, ...]:
+        """What opens the restricted meetings to the project."""
+        return (update(Meeting).where(Meeting.id.in_(self.meeting_ids)).values(visibility="project"),)
 
     @property
     def forbidden(self) -> tuple[str, ...]:
