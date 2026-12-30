@@ -44,7 +44,6 @@ def test_unenforced_permissions_are_marked() -> None:
         Permission.MANAGE_SUBTASKS,
         Permission.DELETE_OWN_NOTES,
         Permission.DELETE_NOTES,
-        Permission.INGEST_CONVERSATIONS,
     }
 
 
@@ -127,7 +126,7 @@ def test_payload_shape() -> None:
     payload = catalogue_payload()
     # "Not used yet" permissions are listed but not counted.
     assert sum(len(g["permissions"]) for g in payload["groups"]) == 39
-    assert payload["total"] == 35
+    assert payload["total"] == 36
     assert [g["key"] for g in payload["groups"]] == [
         "issues",
         "comments",
@@ -157,7 +156,7 @@ def test_total_counts_only_enforced_permissions() -> None:
     payload = catalogue_payload()
     listed = [p for g in payload["groups"] for p in g["permissions"]]
     unused = {p["key"] for p in listed if not p["enforced"]}
-    assert unused == {"manage_subtasks", "delete_own_notes", "delete_notes", "ingest_conversations"}
+    assert unused == {"manage_subtasks", "delete_own_notes", "delete_notes"}
     assert payload["total"] == len(listed) - len(unused)
 
 

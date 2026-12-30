@@ -16,6 +16,8 @@
     gap: var(--sp-space-md);
     margin-bottom: var(--sp-space-xl);
 }
+/* The project field fills its column, as the tags field beside it does. */
+.sp-search-filters .filter-input { width: 100%; }
 .sp-search-project-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); margin-bottom: var(--sp-space-xs); }
 .search-applied-filters { margin-bottom: var(--sp-space-lg); }
 .search-applied-toggle { display: inline-flex; align-items: center; gap: 6px; background: none; border: none; padding: 0; cursor: pointer; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }

@@ -108,6 +108,7 @@ surface an issue you wrote about the "login sequence". It searches across:
 - wiki pages
 - comments
 - attachment descriptions
+- [decisions](../wiki/decisions.md)
 - what was said in [meetings](../projects/meetings.md) and written in recorded
   [chats](../integrations/chat-sources.md)
 
