@@ -1,3 +1,7 @@
+---
+description: 设置群聊来源，将群聊连接到项目，对应其中的人员，并通过 REST API 发送消息、编辑和较早的历史记录。
+---
+
 # 群聊来源 {#chat-sources}
 
 群聊来源是一种机器人服务，它将群聊消息发送到 Specivo，使之成为项目中的对话。Specivo 不与聊天平台通信，也从不持有机器人在该平台上的令牌。这些由机器人服务负责，它再通过本页介绍的 REST API 发送收到的内容。
@@ -6,7 +10,7 @@ Telegram 有现成的机器人：见[连接 Telegram 群聊](telegram.md)。
 
 连接有外部人员参与的群聊之前，请阅读[记录群聊：通知与同意](../install/recording-chats.md)。由运行实例的人负责确保记录行为合法。
 
-如果智能体本身就在群聊中，也可以改用 MCP 发送消息，使用 `specivo_ingest_messages`（工具集 `conversations`，每次调用最多 100 个事件）。其规则和结果与 [REST 调用](#send-messages)相同。连接群聊和记录通知仍需通过 REST 完成。
+如果智能体本身就在群聊中，也可以改用 MCP 发送消息，使用 `specivo_ingest_messages`（工具集 `conversations`，每次调用最多 100 个事件）。其规则和结果与 [REST 调用](#what-the-bot-service-sends)相同。连接群聊和记录通知仍需通过 REST 完成。
 
 ## 设置来源 {#set-up-a-source}
 
