@@ -80,6 +80,7 @@ docker compose up -d
 | `WIKI_TRASH_RETENTION_DAYS` | 已删除的维基（Wiki）页面在[维基回收站](../wiki/history-linking.md#delete-and-restore)中保留多少天，之后 worker 会把它连同历史记录、评论和附件永久删除，每天执行一次。默认 `90`。`0` 表示回收站永久保留。 |
 | `NOTIFICATION_RETENTION_DAYS` | 已读或已完成的[通知](../notifications/index.md#how-long-notifications-are-kept)在最后一次事件之后多少天被删除，每天执行一次。未读通知的保留时间是它的两倍。默认 `90`。`0` 表示全部保留。 |
 | `AGENT_ACTIVITY_RETENTION_DAYS` | ai-usage reporter 发送的[工作活动](../ai-agents/reporting-ai-usage.md#work-activity)保留多少天，按其 UTC 日期计算；更早的记录每天删除一次，接收接口也会拒绝这么旧的记录（`expired`）。使用条目、费用、测得的时间和智能体会话会保留：较旧的会话不再显示文件、行数、测试和工作时间线，并在下次重建时失去其子智能体行。每次删除了记录的运行都会以 `agent_activity_purged` 记入审计。默认 `400`，这本来也是接收接口接受的最早日期。`0` 表示全部保留；否则至少为 `30`（设为 1 到 29 时 Specivo 不会启动）。 |
+| `CONVERSATION_RETENTION_CHAT_MONTHS` / `CONVERSATION_RETENTION_EMAIL_MONTHS` / `CONVERSATION_RETENTION_MEETING_MONTHS` | 群聊、邮件对话和会议转录稿的文本在当前月份之前保留多少个整月；更早的月份每天清理一次，永久删除。默认分别为 `24`、`36` 和 `0`（`0` 表示全部保留）。见[对话保留多久](#conversation-retention)。 |
 | `CREDENTIAL_AUDIT_RETENTION_MONTHS` | 凭据审计记录在当前月份之前保留的整月数：凭据代理为智能体签发的每一份访问外部系统（GitHub、GitLab）的短期凭据，以及每一次吊销，都记录在其中。更早的行每天删除一次；凭据本身不受影响。计算方式与 `AUDIT_LOG_RETENTION_MONTHS` 相同（按 UTC）：设为 `24` 时，在 2026 年 12 月 18 日，保留的最早日期是 2024 年 12 月 1 日。每次删除了记录的运行都会以 `credential_audit_purged` 记入审计。默认 `24`。`0` 表示全部保留；除此之外的最小值 `1` 仍会保留当前月份和它之前的一整个月。 |
 | `SEARCH_IMPRESSIONS_ENABLED` | 搜索是否保存展示记录：对已登录的人或智能体的每次搜索（网页、REST、MCP），保存返回的那一页结果的引用、排名和得分，以及用于排序的嵌入模型，记录在该搜索的 `search_query` 审计行的 id 之下（查询文本只保存在这一审计行中）。不保存标题、摘要和查询文本。私有项目不保存，除非其项目设置 `search_impressions` 为 `true`；公开项目保存，除非该设置为 `false`。只有离线回放（`make eval-search`）和智能体的[证据链](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail)（一次搜索返回了哪些工作项、智能体随后读了哪些）会读取这些记录。默认 `true`；`false` 表示不保存。 |
 | `SEARCH_IMPRESSION_RETENTION_DAYS` | 搜索展示记录保留多少天；更早的行每天删除一次，每次删除了记录的运行都会以 `search_impressions_purged` 记入审计。查询文本留在审计日志中，受 `AUDIT_LOG_RETENTION_MONTHS` 约束。默认 `90`，取值 `1` 到 `730`：没有“全部保留”的选项，因为展示记录反映了每个人搜索过什么。这个值与 `AUDIT_LOG_RETENTION_MONTHS` 中较短的一个，也决定了智能体的证据链能回溯多远。 |
@@ -106,7 +107,7 @@ python3 -c "import secrets; print(secrets.token_hex(64))"
 ```
 
 !!! warning "保管好密钥，不要在运行中的实例上更换"
-    这个密钥用于签名登录令牌；Specivo 加密存储的机密（单点登录的客户端密钥，以及保存在单点登录会话上的 ID 令牌）也是用它派生出的密钥加密的。更换密钥会让所有人退出登录，还会让这些已存储的机密无法读取：Specivo 不会报错，但提供商列表会显示 **无法读取，请重新输入**，你需要逐个打开提供商，重新输入客户端密钥。请把密钥与数据库一起备份，见[备份与恢复](backup-restore.md#what-depends-on-secret_key)。
+    这个密钥用于签名登录令牌；Specivo 加密存储的机密（单点登录的客户端密钥，以及保存在单点登录会话上的 ID 令牌）也是用它派生出的密钥加密的。更换密钥会让所有人退出登录，还会让这些已存储的机密无法读取：Specivo 不会报错，但提供商列表会显示 **无法读取，请重新输入**，你需要逐个打开提供商，重新输入客户端密钥。数据已被擦除并屏蔽的人员，如果在已连接的群聊中发言，会重新被记录。请把密钥与数据库一起备份，见[备份与恢复](backup-restore.md#what-depends-on-secret_key)。
 
 ### 数据库和缓存密码 {#database-and-cache-passwords}
 
@@ -303,6 +304,32 @@ PgBouncer 这类连接池代理只能工作在**会话模式**下。**不支持�
     （或者在 **管理 → 设置** 下点击 **立即重建索引**。）PostgreSQL 19 对某些词的词干提取与 18 不同（例如 *organization*）。无论是 `pg_upgrade` 之后还是恢复之后，已存储的搜索向量都保留着旧词干，因为恢复时数据行在填充向量的触发器创建之前就已载入，所以在重建之前，搜索会漏掉这些词。
 
 Specivo 的设置无需任何改动，`SPECIVO_PG_IMAGE` 也不适用于自有数据库。
+
+## 只读副本 {#read-replica}
+
+配置一个 PostgreSQL 热备库，从 `DATABASE_URL` 所用的数据库进行流复制。请使用数据库提供商的只读副本功能，或参照 [PostgreSQL 流复制指南][streaming]。让应用指向单个备库，而不是把读取分散到多个备库的端点；备库须使用相同的数据库、角色、扩展和会话设置，包括搜索路径、服务器端超时和 pgvector 默认值。主库和备库须使用相同的 PostgreSQL 主版本，并保持时钟同步。备库 URL 使用与主库相同的 [TLS 选项](#database-tls)。请像其他数据库凭据一样保密。数据库角色需要 `pg_control_system()`、`pg_control_checkpoint()` 和 `pg_control_recovery()` 的执行权限，PostgreSQL 默认授予这些权限。探测程序会先检查集群的系统标识符和 WAL 时间线，再使用重放位置。进行故障切换或恢复之前，请取消设置 `DATABASE_REPLICA_URL` 并重启 API。从新主库重建备库之后，再重新启用副本读取。
+
+备库的 `max_connections` 至少要与主库相同。为主库的请求连接池预留连接，并为每个 API 进程另加一个主库探测连接。在备库上，为每个 API 进程预留 `REPLICA_POOL_SIZE + REPLICA_MAX_OVERFLOW` 再加一个探测连接，并为维护和其他客户端留出余量。
+
+| 设置 | 默认值 | 行为 |
+| --- | --- | --- |
+| `DATABASE_REPLICA_URL` | 未设置 | 热备库的 URL。不设置时，所有读取都走主库。 |
+| `REPLICA_STICKY_SECONDS` | 5 | 写入者在提交之后至少从主库读取多少秒。取此值与延迟上限中较大的一个，向上取整到整秒。 |
+| `REPLICA_MAX_LAG_SECONDS` | 10 | 允许在备库上读取的最大重放延迟。 |
+| `REPLICA_POOL_SIZE` | 5 | 每个 Web 进程的备库连接池大小。 |
+| `REPLICA_MAX_OVERFLOW` | 10 | 每个 Web 进程允许的额外备库连接数。 |
+
+将这些设置写入 `.env`，然后重新创建 `api` 容器。备库使用与主库相同的应用语句超时。如果两秒之内无法取得备库连接，或备库拒绝连接，请求会改用主库。副本连接池已满或备库连接耗尽，只影响正在等待的请求。如果读取期间连接断开或发生 PostgreSQL 恢复冲突，后续请求会转到主库。受影响的请求会返回错误，客户端可以重试。迁移和 worker 使用主库。
+
+在备库上，使用 `max_standby_streaming_delay` 限制有冲突的读取可以将 WAL 重放推迟多久。推迟时间越短，数据越新，但被取消的读取也越多。`hot_standby_feedback` 会让主库更久地保留旧行，从而避免清理冲突，但可能加剧表膨胀。对于其他恢复冲突，PostgreSQL 仍可能取消读取。
+
+备库健康时，已登录的调用方可以用它读取符合条件的内容：工作项和维基列表、关系图和上下文包、对话和段落、报告，以及 MCP 搜索的读取阶段。身份验证、数据库会话和 API 密钥检查，以及智能体当前所代表的人，都在主库上确定。MCP 搜索占用该主库连接期间，最多等待向量嵌入 worker 一秒，而不是完整的 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS`。REST 和 Web 搜索会记录搜索活动，Web 工作项列表可能保存偏好设置，工作项详情可能将通知标记为已读，维基页面可能按需创建首页。这些请求和匿名请求都使用主库。读取后台任务状态也使用主库，包括导入历史记录期间的群聊详情，以及会议语音任务的状态和预览。
+
+角色和可见性的更改，最多可能需要所配置的重放延迟上限这么长的时间，才会体现在新的备库读取中。这包括撤销成员资格、遮蔽和擦除、隐藏或删除的消息，以及删除的项目。已在进行中的读取可能会依据其开始时可见的状态完成。通过 API 密钥写入时，会将该密钥固定到主库；对于个人密钥或代表他人行事的密钥，还会固定该人员。使用密钥读取时会检查这两个标记。浏览器和令牌读取会检查该人员的标记。worker 不设置任何标记。
+
+每个应用进程每五秒对重放进度采样一次。如果 Valkey 无法应答，或备库不可用、重放进度未知或超过延迟上限，应用会使用主库。连续两次采样正常后，才会将读取转到备库。**管理** 会显示最近一次观察到的副本状态。配置后，`/health/` 会报告 `replica`，副本发生故障时仍返回 HTTP 200。启动后进行前两次采样期间，以及所配置的备库无法用于读取时，其总体状态为 `degraded`。
+
+[streaming]: https://www.postgresql.org/docs/19/warm-standby.html#STREAMING-REPLICATION
 
 ## 数据目录 {#the-data-directory}
 
@@ -602,7 +629,7 @@ SMTP_PASSWORD=...
 
 每个人收到的邮件使用其本人的语言，即 **偏好设置** 中的语言；该语言不可用时，使用实例的默认语言。邮件中的时间按其所在时区显示。邮件末尾是指向工作项或评论的链接，由 [`APP_URL`](#public-address-app_url) 生成。`APP_URL` 为空时不附链接。如果它仍指向 `localhost`，链接也会指向那里，Specivo 会在启动时记录一条警告。
 
-通知邮件跟随应用内的通知。提及、指派和回复会在几秒内发出。评论和其他事件要等待每个人各自的延迟时间（默认 10 分钟，在其[通知设置](../notifications/settings.md)中调整），按工作项合并成一封邮件发出；对方已读的通知不再发邮件。延迟邮件由一个每分钟运行一次的作业发送。内置的 `celery-beat` 和 `celery-worker` 容器无需任何改动就会运行它。如果你运行自己的 beat 调度器，或者 worker 不读取默认的 `celery` 队列，请确保任务 `specivo.tasks.notifications.sweep_notification_emails` 每分钟调度一次并且有 worker 消费；否则只有即时邮件会发出。
+通知邮件跟随应用内的通知。提及、指派和回复会在几秒内发出。评论和其他事件要等待每个人各自的延迟时间（默认 10 分钟，在其[通知设置](../notifications/settings.md)中调整），按工作项合并成一封邮件发出；对方已读的通知不再发邮件。延迟邮件由一个每分钟运行一次的作业发送。内置的 `celery-beat` 和 `celery-worker` 容器无需任何改动就会运行它。如果你运行自己的 beat 调度器，或者 worker 不读取默认的 `celery` 队列，请确保任务 `specivo.tasks.notifications.sweep_notification_emails` 每分钟调度一次并且有 worker 消费；否则只有即时邮件会发出。[客户请求](../integrations/client-requests.md#reminders)的提醒需要每五分钟运行一次 `specivo.tasks.conversations.sweep_request_gaps`。
 
 邮件只发给能打开该工作项的人，所以私有工作项的主题不会让其他任何人看到。被 `@username` 提及的人会收到一封说明此事的邮件；如果他同时关注了该工作项或是其负责人，关于这条评论他只会收到这一封。
 
@@ -1005,11 +1032,173 @@ Specivo 按上传时的原样播放录制文件。下载时使用上传时嗅探
 
 如果某个项目的读者你无法担保，就只让你信任的人向它上传录制文件，或者在上传之前先转换录制文件。管理、设置中的 **会议录制文件** 也有同样的说明。
 
+## 对话管理 {#conversations-administration}
+
+管理员在 **管理 → 对话** 下管理与对话有关的一切。其他人无法打开这些页面。
+
+| 选项卡 | 用途 |
+|---|---|
+| **来源** | 连接机器人、获取其 API 密钥、暂停来源，查看它带来多少个群聊以及上次发送内容的时间。见[设置来源](../integrations/chat-sources.md#set-up-a-source) |
+| **记录通知** | 说明由谁记录以及向谁咨询，撰写机器人发布的文本，查看有多少个群聊仍显示较旧的文本。见[记录群聊](recording-chats.md#the-notice) |
+| **保留与存储** | 查看设置、下次运行会删除的内容、法律保留以及每个月份的大小。见[下文](#conversation-retention) |
+| **擦除请求** | 删除存储的有关某个人的内容。见[下文](#erasure-requests) |
+
+**保留与存储** 不会更改任何内容：这些设置位于环境变量中。如果下个月的存储缺失、某个月份无法删除，或每日检查已有两天没有运行，它会发出警告。对于第一种和最后一种情况，请检查 Celery worker 和 `celery-beat`。无法删除的月份会保留，因为另一个月份的行引用了它；下次运行会重试。
+
+客户有自己的页面，非管理员也可以使用：见[客户](../integrations/chat-sources.md#clients)。
+
+## 对话保留多久 {#conversation-retention}
+
+群聊保留 24 个月，邮件对话保留 36 个月，会议转录稿永久保留。以下三项设置可以更改保留时间，均为当前月份之前的整月数，按 UTC 计算：`CONVERSATION_RETENTION_CHAT_MONTHS`、`CONVERSATION_RETENTION_EMAIL_MONTHS` 和 `CONVERSATION_RETENTION_MEETING_MONTHS`。设为 `24` 时，2026 年 12 月 28 日的运行会删除 2024 年 12 月 1 日之前的所有内容。`0` 表示全部保留。更改后请重启 API 和各个 worker。
+
+![显示设置、下次运行和法律保留的保留页面](../../assets/img/admin-chat-retention.webp)
+
+`celery-beat` 每天 03:20 UTC 启动运行。以下内容会永久删除，没有回收站：
+
+- 消息或转录稿，及其历史记录、隐藏的文本、附件的文本、表情回应、搜索索引和向量嵌入；
+- 在此之前结束的[客户请求](../integrations/client-requests.md)；
+- 从这些消息到工作项和维基页面的链接。
+
+工作项、维基页面和会议会保留。群聊本身及其标题、成员和发送者姓名，有人从对话复制到工作项中的文字，以及会议的摘要、决策和行动项，也都会保留。由已过期的转录稿生成而无人接受的建议会被删除。录制文件有自己的设置，见[会议录制文件](#meeting-recordings)。
+
+消息的时间以其发送时间为准。转录稿的时间以导入转录稿时会议的时间为准；之后将会议改到其他日期不会改变它。
+
+已过期的消息不会恢复：如果机器人再次发送它（包括作为群聊历史记录发送），会得到 `dropped`，原因为 `too_old_for_retention`。如果会议早于转录稿的保留时间，其转录稿会以同一代码被拒绝。**导入早于群聊保留时间的历史记录之前，请先调高该设置。** 之后再调高不会恢复任何内容，已经失去消息的对话仍会拒绝更早的消息。
+
+### 为项目或群聊设置更少的天数 {#fewer-days-for-a-project-or-a-chat}
+
+项目或单个群聊可以将其消息保留更少的天数，但不能比实例更长。对于项目，上限为群聊设置和邮件设置中较短的一个：
+
+- **项目：** 由有权管理该项目的人发送 `PATCH /api/v1/projects/{key}/`，附上 `{"conversation_retention_days": 90}`。如果比之前更短，还需要 **删除对话** 权限，因为它会删除消息。它适用于项目的所有群聊和邮件对话，包括只有其成员才能打开的对话，但不适用于项目的会议。
+- **群聊：** 由有权管理对话的人发送 `PATCH /api/v1/projects/{key}/conversations/chat/{number}/`，附上 `conversation_retention_days` 和群聊的 `lock_version`。缩短时间还需要 **删除对话** 权限。
+
+`null` 会移除该限制。如果同时适用多项限制，以最短的为准。下次运行会删除更早的内容。
+
+### 保留对话：法律保留 {#legal-hold}
+
+法律保留会使对话始终保留，不受各项设置影响：
+
+```
+PUT    /api/v1/projects/{key}/conversations/chat/{number}/legal-hold/
+DELETE /api/v1/projects/{key}/conversations/chat/{number}/legal-hold/
+```
+
+对于会议转录稿，路径为 `/api/v1/projects/{key}/meetings/{number}/legal-hold/`。需要 **管理项目设置** 权限，并且你必须有权打开该对话。法律保留生效期间：
+
+- 群聊或会议不能删除，转录稿不能替换，任何人都不能在这里删除群聊消息（409）。只有拥有 **管理项目设置** 权限的人会被告知原因是法律保留（`conversation_on_hold`）；其他人会被提示联系他们；
+- 在聊天应用中删除的消息只会隐藏，即使来源设为 `purge` 也是如此：管理员仍可阅读。编辑会将旧文本保留在历史记录中；
+- 会议的录制文件会保留，不受其[自身保留时间](#meeting-recordings)影响，任何人都不能删除或替换它（409）。你仍可以为没有录制文件的会议添加一个；如果添加的文件最终无法读取，它也会保留，且只能下载；
+- 不能删除整个项目。响应（409）会在 `details.held` 中列出处于法律保留的对话（前 20 个），并在 `details.total` 中给出总数。法律保留要通过其群聊或会议解除，因此如果项目中对应的模块已关闭，请先开启。
+
+如果某人在该对话中写过或说过内容，法律保留也会拒绝[擦除此人](#erasure-requests)。
+
+法律保留不会阻止管理员清除隐藏的文本，也不会阻止编辑转录稿。同一月份的其他对话照常过期。解除法律保留后，后续运行会删除已超过保留时间的文本和录制文件。
+
+### 查看下次运行会删除什么 {#see-what-the-next-run-deletes}
+
+**管理 → 对话 → 保留与存储** 会显示设置、下次运行的时间、会失去消息的月份和对话，以及消息数量。`GET /api/v1/admin/conversations/retention/` 向管理员提供相同的信息。两者都不会更改任何内容。调低设置并重启 API 和各个 worker 后，请查看此页：运行所删除的内容只能从[备份](backup-restore.md)恢复。
+
+显示为 `blocked` 的月份会保留，因为另一个月份的行引用了它。每次运行只要删除了内容或未能删除，都会以 `conversation_retention_applied` 记入[审计日志](audit-log.md#conversations)。如果某个月份正忙，会在约 50 分钟内重试，之后留到第二天。使用 `pg_dump` 备份时，所有表在其运行期间都处于忙碌状态，因此不要让它每天从 03:20 UTC 开始运行。
+
+## 擦除请求 {#erasure-requests}
+
+如果有人要求你删除 Specivo 存储的有关其本人的内容，管理员可以一次性擦除其在所有项目中的消息以及在会议中说过的话。**擦除无法撤销。** 请使用浏览器登录后，在 **管理 → 对话 → 擦除请求** 下操作。API 密钥不能擦除任何人：所有密钥都会被拒绝并返回 `403 api_key_not_allowed`，管理员自己的密钥也不例外。
+
+1. 选择 **新建请求**，选取属于此人的所有条目：其在每个群聊来源中的账户，以及在每个项目中作为无账户人员的条目。可以按姓名、用户名或账户 ID 搜索。如果不允许再存储来自这些账户的任何内容，请勾选复选框。
+2. 查看预览。它会列出此人和相关对话（从不显示消息），并说明哪些内容会保留以及原因。此时尚未擦除任何内容。
+3. 输入页面显示的短语，例如 `ERASE 12`，然后确认。预览的有效期为 24 小时。
+4. 在同一页面上查看进度。离开页面后，擦除会在后台继续。结束时会显示报告，其中只有数字和引用，没有姓名或文本。
+
+![擦除预览：人员、对话和要输入的短语](../../assets/img/admin-chat-erasure.webp)
+
+本节其余部分按 API 给出的内容说明每个步骤。页面以文字显示相同的信息。
+
+拥有 Specivo 账户的人不能以此方式擦除：如果聊天账户已关联到用户，会被拒绝并返回 `409 account_linked_to_user`。如果需要擦除这些消息，请先[移除关联](../integrations/chat-sources.md#link-your-own-chat-account)。
+
+### 1. 请求预览 {#1-ask-for-a-preview}
+
+请求为 `POST /api/v1/admin/conversations/erasure-requests/`，附上属于此人的所有条目：其在群聊来源中的账户、外部参与者，或两者兼有。
+
+```json
+{
+  "accounts": [{"source_id": 3, "external_user_id": "501"}],
+  "external_participant_ids": [41],
+  "block": true
+}
+```
+
+此时尚未更改任何内容。响应会显示你所选条目的名称、各个对话及其中的消息数量，以及 `confirm_phrase`。继续之前，请查看以下内容：
+
+- `connected_accounts` 和 `connected_participants` 与你所选的条目相关联，因为有人将它们对应到了一起，但它们 **不会被擦除**。如果它们属于同一个人，请重新请求预览，并将它们一并列入。
+- `kept_speakers` 统计会保留的发言人，因为他们对应到了某个用户，或对应到了你未选取的人。
+- `unmapped_speakers` 统计会议中无人对应的发言人，例如“Speaker 2”。他们说过的话 **不会** 被擦除。如果其中有此人，请先[对应该发言人](../projects/meetings.md)。仅将此人列为参会者的会议也会显示，原因也在于此。
+- `merged_in` 统计他人的段落中有多少已合并到此人的段落。这些文字会随之擦除。
+- `given_away` 统计有多少段落原属此人，后来被改为其他发言人。它们 **不会** 被擦除，因为更正错误的发言人就是这样操作的。如果这些话确实是此人说的，请先将发言人改回来。
+- `replaced_history` 统计已替换的转录稿中仍需清除的含文本历史条目。替换转录稿时，通常会在导入期间清除这些文字。法律保留会保留转录稿及其历史记录。
+- 对话上的 `legal_hold` 表示擦除会被拒绝。
+
+使用 `block` 时，Specivo 也不会存储这些账户之后发送的任何内容：此类消息会得到 `dropped`，原因为 `erased_person`。不使用时，此人再次发言会像任何新人一样被记录。[要求不被记录](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded)的人在两种情况下都会保持屏蔽。对于直接给机器人发消息的人，请使用 `block`：重新连接其聊天时，会读取旧消息的机器人会将已擦除的内容重新带入，因为对 Specivo 来说这是一个新的聊天。
+
+对已擦除账户的屏蔽取决于此实例的 `SECRET_KEY` 和群聊来源：账户的 ID 会被擦除，只保留它的带密钥哈希。更换密钥后，或将同一平台作为新来源连接时，Specivo 无法识别该账户，会重新记录它。届时请再次请求擦除，或再次设置“不记录”。
+
+如果之后可能有人[导入旧的导出文件](../integrations/chat-sources.md#import-older-history)，也请使用 `block`。已删除的消息不会从文件中恢复，但 Specivo 从未有过的消息会被存储，包括此人未被记录期间的消息。
+
+### 2. 确认 {#2-confirm}
+
+`POST /api/v1/admin/conversations/erasure-requests/{id}/confirm/`，附上 `{"phrase": "ERASE 12", "fingerprint": "..."}`，两者均来自预览。预览的有效期为 24 小时。
+
+指纹代表预览找到的所有内容：对话、段落和警告。如果其中任何一项已发生变化，例如有发言人被对应到此人，响应为 `409 preview_changed`，不会擦除任何内容。`details.preview` 是新的预览：请阅读它，然后使用其指纹确认。页面会自动显示新的预览。在此期间，此人在预览所列的群聊中写的内容不需要新的预览：它也会被擦除。如果确认之后、擦除进行期间，此人首次出现在某个对话中，同样如此。
+
+只要有任何一个对话处于[法律保留](#legal-hold)，响应即为 `409 conversation_on_hold`，不会擦除任何内容。`details.held` 列出你有权管理的项目中的对话，`details.total` 统计全部对话。请解除法律保留，然后再次确认。
+
+其余工作由 Celery worker 在后台完成。如果它停止运行，会在十分钟内继续。从确认时起，不再存储来自这些账户的任何新内容。相同来源的群聊中，[较早历史记录的导入](../integrations/chat-sources.md#import-older-history)会结束，其文件会被删除。在擦除结束之前，不能对相关对话设置法律保留，任何人也不能在其中对应发言人、编辑转录稿或遮蔽文本。如果此人在此期间要求不被记录，之后会保持屏蔽。
+
+### 3. 阅读报告 {#3-read-the-report}
+
+`GET /api/v1/admin/conversations/erasure-requests/{id}/` 会显示 `status`（`running`、`done` 或 `failed`）、各项计数，以及每个对话中仍需人工检查的内容。其中没有姓名，也没有文本。
+
+- `copies` 列出可能重复了此人话语的工作项、决策和会议。`replaced` 表示该条目引用过此人，引文现在显示为 `[erased]`，并且其余部分中没有发现与所引消息类似的内容。它不会与有人手动粘贴到那里的此人其他消息进行比较。`check` 表示必须由人阅读：那里的副本可能也已替换，但可能仍有残留，或者该消息早已删除，已无人知道其内容。意译或翻译永远不会被发现。在引用此人的条目中，如果他人引用的某一行达到 20 个字符或更多，且此人说过完全相同的内容，则该行也会被替换。
+- 群聊计数中的 `title_check` 表示其标题仍包含此人的姓名。请手动重命名该群聊。如果群聊名称与此人的姓名完全相同，则会自动重命名，机器人无法将该名称改回来。
+- `given_away` 与预览中一样，列出已改为其他发言人的段落。请阅读它们以及从中复制的内容，必要时手动编辑。
+- `merged_into` 列出其他人的转录稿段落，这些段落可能因合并而含有此人的话语。它们不会更改，请手动编辑。
+- `has_recording` 标记其录制文件可能含有此人声音的会议。Specivo 无法单独去除某个人的声音，因此录制文件会保留。从确认时起，只有管理员和有权管理该项目的人在浏览器中登录后才能播放或下载它，与含有[被遮蔽的文本](../projects/meeting-review.md#redacted-text)的会议相同，并且不再将它发送给语音服务。必要时请手动删除。指向存放在别处的录制文件的 **链接**，对所有有权打开该会议的人仍然可见：请移除该链接，并删除那里的录制文件。
+- 在 `counts` 中，`kept_speakers`、`connected_accounts` 和 `connected_participants` 说明预览所显示的内容中有多少保持不变；`unmapped_speakers` 和 `merged_in` 与预览中相同。
+
+任何人都不能再向报告中列出的会议导入转录稿，因为文件会将这些话语重新带入。唯一的例外是尚未举行且从未有过转录稿或录制文件的会议。等待导入到这些会议的语音转录稿会被删除。
+
+`failed` 会使这些账户保持屏蔽。请在 `error` 和 worker 日志中查找原因，然后再次确认同一请求。页面会显示还需擦除哪些人和哪些内容。通过 API 时，第一次尝试会返回 `409 preview_changed`，并将这些内容作为新的预览给出。管理员也可以通过[偏好设置调用](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded)解除屏蔽。
+
+### 哪些内容会被擦除，哪些不会 {#what-is-erased-and-what-is-not}
+
+| | |
+|---|---|
+| 消息和转录稿段落 | 文本变为 `[erased]`，对管理员也是如此。较早的版本、隐藏的文本、附件的名称和文本、表情回应、搜索索引和向量嵌入都会删除。编号、时间、回复和链接会保留 |
+| 人员 | 群聊和转录稿中的姓名变为“Erased person”。账户、其名称及其在平台上的 ID 会被删除。外部参与者会被删除；如果仍有会议列出此人，则保留一行，但不含姓名、电子邮件、组织和客户 |
+| 工作项、决策，以及会议的议程、备注和摘要 | 此人话语的副本会被替换，包括评论、历史记录、搜索索引和已存储的 Webhook 投递中的副本。历史记录不会显示它们已被替换 |
+| 与机器人的直接聊天 | 失去其标题及其在平台上的 ID，并被归档 |
+
+**不会擦除：**
+
+- 其他人写的有关此人的内容，以及有人对此人话语的意译。这包括会议的标题和地点、工作项的自定义字段和术语表的描述；
+- 维基页面、文件、已发送的邮件中以及 Webhook 接收方那里的副本；
+- Specivo 所生成引文之外的简短文本，例如“好的，谢谢”，因为任何人都可能说出同样的话；
+- 消息在平台上的 ID。在某些平台上，其中包含电话号码；
+- 擦除之前制作的[备份](backup-restore.md)。它们在过期之前会一直包含该文本。恢复备份后，请重新执行擦除；
+- 平台自己保存的群聊副本。
+
+如果某个段落曾从此人的段落拆分出来或与之合并，则有人在其中[遮蔽](../projects/meeting-review.md#redacted-text)的文本无法再恢复。在决策中，没有账户的人员仅以姓名识别：该项目中所有同名的人在那里都会变为“Erased person”。
+
+屏蔽以使用 `SECRET_KEY` 生成的哈希存储，而不是账户的 ID。如果你更改 `SECRET_KEY`，或将同一平台重新连接为新来源，这些账户会重新被记录。如果没有屏蔽，发送群聊较早历史记录的机器人也可能带入 Specivo 从未有过的消息。
+
+每次预览、每次确认和每次擦除结束都会记入[审计日志](audit-log.md#conversations)。
+
 ## 实时更新（WebSocket） {#live-updates-websockets}
 
 已登录的页面会与 Specivo 保持一个打开的 WebSocket，所以通知铃铛、看板和工作项页面会在你查看时自动更新。WebSocket 位于 `/ws/`，如果设置了 `STEALTH_PREFIX` 则在其之后（`https://specivo.example.com/x7k2-tracker/ws/`）。连接之前，页面通过一个发往 `/api/v1/realtime/ticket/` 的普通请求获取一张短期票据，所以除了正常登录之外不涉及任何其他机制。匿名访客不打开 WebSocket。
 
 内置 nginx 已为此配置好。不需要额外的容器或服务。
+
+PostgreSQL 将每条实时订阅权限查询语句限制在四秒以内；如果所配置的读取超时更短，则以后者为准。如果刷新失败，该订阅会跳过五秒内的更新，然后在下一个事件或心跳时重试。权限检查成功后，浏览器会重新获取当前状态。
 
 ### 你自己的反向代理 {#your-own-reverse-proxy}
 
@@ -1094,9 +1283,10 @@ REALTIME_ENABLED=false
 | 变量 | 用途 / 默认值 |
 |---|---|
 | `GIT_HOOK_MAX_BODY_BYTES` | 仓库集成接受的最大 Webhook 请求体；更大的返回 413。默认 `5242880`（5 MB），最小 `1024`。 |
-| `GIT_HOOK_RATE_LIMIT_PER_MINUTE` | 一个仓库集成每分钟可接收的 Webhook 请求数，超过后 Specivo 返回 429。默认 `120`。 |
+| `GIT_HOOK_RATE_LIMIT_PER_MINUTE` | 一个仓库集成每分钟可接收的 Webhook 请求数，超过后 Specivo 返回 429。对 GitHub Issue 的更改（编辑、关闭等）、其评论、已删除的评论和重放的 Issue 各自分开计数，上限相同。默认 `120`。 |
 | `GIT_HOOK_UNKNOWN_RATE_LIMIT_PER_MINUTE` | 一个客户端地址每分钟可向不匹配任何集成的 hook URL 发送的请求数，签名错误的请求也计入。默认 `30`。 |
 | `ISSUE_MIRROR_ISSUES_PER_HOUR` | 一个仓库每小时可[从 GitHub 镜像](../integrations/github-issue-mirror.md)的新工作项数；超出的等到下一个小时。默认 `60`，最小 `1`。计数保存在 Valkey 中，所以只在 `RATE_LIMIT_ENABLED` 开启时生效。 |
+| `ISSUE_MIRROR_COMMENTS_PER_HOUR` | [镜像工作项上的新评论](../integrations/github-issue-mirror.md#comments)的同类限额。默认 `300`，最小 `1`。 |
 | `HERMES_EVENT_MAX_BODY_BYTES` | [Hermes 接收器](../ai-agents/hermes-events.md)接受的最大事件请求体；更大的返回 413。默认 `1048576`（1 MB），最小 `1024`。 |
 | `HERMES_EVENT_RATE_LIMIT_PER_MINUTE` | 一个客户端地址每分钟可发送的 Hermes 事件数，超过后 Specivo 返回 429。默认 `600`。 |
 | `SPEECH_WEBHOOK_MAX_BODY_BYTES` | [语音服务](../integrations/speech-service.md)接收器接受的最大事件请求体；更大的返回 413。默认 `262144`（256 KB），最小 `1024`。 |
@@ -1105,6 +1295,7 @@ REALTIME_ENABLED=false
 | `SPEECH_TRANSFER_TIMEOUT_SECONDS` | 向语音服务上传或从语音服务下载时，等待数据的最长秒数。默认 `600`。 |
 | `SPEECH_ALLOW_LOOPBACK` | 允许语音服务位于回环地址（`127.0.0.1`、`::1`）。默认 `false`：在容器内，回环地址就是 Specivo 自己。用于开发期间在容器之外运行的实例。 |
 | `AI_USAGE_INGEST_RATE_LIMIT_PER_MINUTE` | 一个账户每分钟可向 [AI 使用接收 API](../ai-agents/reporting-ai-usage.md) 发送的批次数，超过后 Specivo 返回 429。默认 `60`。 |
+| `CONVERSATION_INGEST_RATE_LIMIT_PER_MINUTE` | 一个[群聊来源](../integrations/chat-sources.md)每分钟可发起的调用数，超过后 Specivo 返回 429。默认 `600`。 |
 | `WEBHOOK_TIMEOUT` | 外发 Webhook 的请求中每个步骤（连接、发送、读取应答）可用的秒数。默认 `30`；一次完整的尝试总会在 60 秒后被中断。 |
 
 外发 Webhook 的投递日志把成功和失败的投递保留 30 天。每小时运行的清理任务每次删除 1,000 条更早的记录，直到删完或已运行一分钟为止，这足以应付每小时数十万次投递；更大的积压会在之后的几次运行中逐步清完。等待中的投递永远不会被删除。
@@ -1186,6 +1377,7 @@ docker compose exec api python -m specivo.cli.download_model   # or: make downlo
 | `VECTOR_INDEX_BUILD_MEMORY` | 构建模型向量索引时使用的内存（`maintenance_work_mem`），取值 `64MB` 到 `2047GB`，写法如 `512MB` 或 `1GB`。默认 `256MB`。使用并行 worker 时，它必须能放进数据库容器的 `/dev/shm`（`DB_SHM_SIZE`），否则构建失败。见[构建索引](semantic-search.md#building-the-index)。 |
 | `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | 向量索引构建可使用的额外进程数（`max_parallel_maintenance_workers`，0 到 64）。默认 `0`。使用并行 worker 时，数据库容器的 `/dev/shm` 要大于构建内存：先调高 `DB_SHM_SIZE`。 |
 | `DB_SHM_SIZE` | 内置 `db` 容器的共享内存（`shm_size`），供并行索引构建和并行查询使用。默认 `1g`。 |
+| `CONVERSATION_EMBEDDINGS` | 会议和群聊的哪些部分生成向量嵌入：`recent`（最近 12 个月，默认）、`all` 或 `off`。无论如何设置，关键词搜索都涵盖全部内容。见[索引哪些内容](semantic-search.md#what-gets-indexed)。 |
 | `SEARCH_SEMANTIC_MIN_SIMILARITY` | 分块要算作语义匹配所需的最小余弦相似度（-1 到 1）；在混合搜索中，它作用于仅凭语义找到的匹配。默认不设置，这时使用模型自身的最小值（`multilingual-e5-small` 为 `0.82`）；`-1` 关闭它。见[最小相似度](semantic-search.md#minimum-similarity)。 |
 
 ### 搜索查询在哪里生成向量嵌入 {#query-embedding}

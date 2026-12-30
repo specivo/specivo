@@ -27,6 +27,6 @@
 {{ pick_list("projects", "client-projects", base ~ "/clients/_projects/", {
      "label": _("Projects"), "list": _("Projects"), "placeholder": _("Search projects"),
      "hint": _("Dedicated: the project exists for this client alone, so all of its issues are the client's. Home: whoever manages clients in this project may change the client.")
-   }, chosen, "client-projects", check={"name": "dedicated", "label": _("Dedicated")}, radio={"name": "home_project", "label": _("Home")},
+   }, chosen, "client-projects", check={"name": "dedicated", "label": _("Dedicated")}, radio={"name": "home_project", "label": pgettext("client project", "Home")},
    error=form.errors.get("projects") or form.errors.get("home_project") or "") }}
 {% endmacro %}

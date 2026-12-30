@@ -47,7 +47,7 @@
     {% for project in client.projects %}
     <li class="sp-pick-row" data-testid="client-project" data-project="{{ project.key }}">
       <span class="sp-pick-name"><a href="{{ base }}/projects/{{ project.key }}/">{{ project.name }}</a> <span class="sp-pick-note">{{ project.key }}</span></span>
-      {% if project.key == client.home_project %}<span class="sp-im-chip sp-im-chip-info">{% trans %}Home{% endtrans %}</span>{% endif %}
+      {% if project.key == client.home_project %}<span class="sp-im-chip sp-im-chip-info">{{ pgettext("client project", "Home") }}</span>{% endif %}
       {% if project.dedicated %}<span class="sp-im-chip sp-im-chip-quiet">{% trans %}Dedicated{% endtrans %}</span>{% endif %}
     </li>
     {% endfor %}
