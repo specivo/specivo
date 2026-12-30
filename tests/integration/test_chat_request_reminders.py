@@ -577,6 +577,8 @@ async def test_the_mail_names_the_chat_and_no_message(
     await _mail(db_session, world, in_app=True, email=True)
     await _ask(client, world, source)
     await _sweep(db_session, DUE)
+    [(told, mailed)] = await db_session.execute(select(Notification.last_event_at, Notification.email_due_at))
+    assert mailed == told  # at once, not after the reader's e-mail delay
     [(to, subject, body, html)] = await _mails(db_session)
     assert to == world.user("author").email and subject == f"[{world.project.key}] Client requests overdue in {TITLE}"
     assert "1 client request is overdue" in body and TITLE in body and TITLE in html

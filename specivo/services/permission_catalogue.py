@@ -230,7 +230,6 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 P.INGEST_CONVERSATIONS,
                 _l("Send messages to conversations"),
                 _l("For the service account of a chat bot. It does not let the bot read any conversation."),
-                enforced=False,
             ),
             PermissionInfo(
                 P.DELETE_CONVERSATIONS,

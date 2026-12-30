@@ -137,3 +137,15 @@ def test_project_filters_fit_at_phone_width(admin_page, search_projects):
     expect(chips.first.locator(".sp-filter-chip-label")).to_have_text(
         f"Project: {projects[0]['name']} ({projects[0]['key']})"
     )
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_the_project_filter_fills_its_column(admin_page: Page, width: int) -> None:
+    admin_page.set_viewport_size({"width": width, "height": 844})
+    admin_page.goto("/search/")
+    picker = admin_page.get_by_role("combobox", name="Filter by projects")
+    column = admin_page.locator(".sp-search-filters > .sp-form-field").first
+    expect(picker).to_be_visible()
+    picker_bounds, column_bounds = picker.bounding_box(), column.bounding_box()
+    assert picker_bounds is not None and column_bounds is not None
+    assert picker_bounds["width"] == pytest.approx(column_bounds["width"], abs=1)
