@@ -67,6 +67,7 @@ Specivo 使用 **混合搜索**：把精确的 **关键词** 匹配和基于含�
 - 维基（Wiki）页面
 - 评论
 - 附件描述
+- [决策](../wiki/decisions.md)
 - [会议](../projects/meetings.md)中说过的话，以及已记录的[群聊](../integrations/chat-sources.md)中写的内容
 
 管理员还可以在 **附件** 下找到附加在工作项评论中的文件。

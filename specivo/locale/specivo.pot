@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-30 16:07+0100\n"
+"POT-Creation-Date: 2026-12-30 16:52+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1351,7 +1351,7 @@ msgid "Sprint"
 msgstr ""
 
 #: specivo/core/notification_templates.py:256
-#: specivo/services/permission_catalogue.py:299
+#: specivo/services/permission_catalogue.py:298
 #: specivo/templates/themes/default/pages/_my_issues.html:34
 #: specivo/templates/themes/default/pages/_my_issues.html:52
 #: specivo/templates/themes/default/pages/admin/audit_log.html:56
@@ -4706,45 +4706,45 @@ msgid ""
 "conversation."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:237
+#: specivo/services/permission_catalogue.py:236
 msgid "Delete conversations"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:238
+#: specivo/services/permission_catalogue.py:237
 msgid "Delete chats with all their messages, permanently."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:244
+#: specivo/services/permission_catalogue.py:243
 msgid "Planning"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:247
+#: specivo/services/permission_catalogue.py:246
 msgid "Manage versions"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:247
+#: specivo/services/permission_catalogue.py:246
 msgid "Create, edit, close and delete versions."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:250
+#: specivo/services/permission_catalogue.py:249
 msgid "Manage sprints"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:251
+#: specivo/services/permission_catalogue.py:250
 msgid "Create, start, complete, edit and delete sprints."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:255
+#: specivo/services/permission_catalogue.py:254
 msgid "Manage recurring tasks"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:256
+#: specivo/services/permission_catalogue.py:255
 msgid ""
 "Create, edit, skip and delete recurring tasks, which open issues on a "
 "schedule."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:262
+#: specivo/services/permission_catalogue.py:261
 #: specivo/templates/themes/default/pages/_link_graph.html:148
 #: specivo/templates/themes/default/pages/admin/audit_log.html:103
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:59
@@ -4757,33 +4757,33 @@ msgstr ""
 msgid "Time"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:265
+#: specivo/services/permission_catalogue.py:264
 msgid "View time entries"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:265
+#: specivo/services/permission_catalogue.py:264
 msgid "See time logged in the project."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:266
+#: specivo/services/permission_catalogue.py:265
 msgid "Log time on the project and its issues."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:266
+#: specivo/services/permission_catalogue.py:265
 #: specivo/templates/themes/default/components/header.html:80
 #: specivo/templates/themes/default/pages/issues/detail.html:484
 msgid "Log time"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:269
+#: specivo/services/permission_catalogue.py:268
 msgid "Edit any time entry"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:270
+#: specivo/services/permission_catalogue.py:269
 msgid "Edit and delete time entries other people logged."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:276
+#: specivo/services/permission_catalogue.py:275
 #: specivo/templates/themes/default/components/sidebar.html:123
 #: specivo/templates/themes/default/pages/ai_usage/form.html:15
 #: specivo/templates/themes/default/pages/ai_usage/issue.html:8
@@ -4800,19 +4800,19 @@ msgstr ""
 msgid "AI usage"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:281
+#: specivo/services/permission_catalogue.py:280
 msgid "View AI usage"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:282
+#: specivo/services/permission_catalogue.py:281
 msgid "See AI usage logged in the project; people always see their own entries."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:284
+#: specivo/services/permission_catalogue.py:283
 msgid "Log AI usage in your own name."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:284
+#: specivo/services/permission_catalogue.py:283
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:51
 #: specivo/templates/themes/default/pages/ai_usage/form.html:6
 #: specivo/templates/themes/default/pages/ai_usage/form.html:20
@@ -4823,37 +4823,37 @@ msgstr ""
 msgid "Log AI usage"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:287
+#: specivo/services/permission_catalogue.py:286
 msgid "Log AI usage for others"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:288
+#: specivo/services/permission_catalogue.py:287
 msgid "Log AI usage in another project member's name."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:292
+#: specivo/services/permission_catalogue.py:291
 msgid "Edit any AI usage entry"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:293
+#: specivo/services/permission_catalogue.py:292
 msgid "Edit and exclude AI usage entries other people logged."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:304
+#: specivo/services/permission_catalogue.py:303
 msgid "Manage project settings"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:305
+#: specivo/services/permission_catalogue.py:304
 msgid ""
 "Change the project's settings, modules, tags, metadata schemas, webhooks "
 "and repositories."
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:309
+#: specivo/services/permission_catalogue.py:308
 msgid "Manage members"
 msgstr ""
 
-#: specivo/services/permission_catalogue.py:310
+#: specivo/services/permission_catalogue.py:309
 msgid "Add and remove project members and change their roles."
 msgstr ""
 
@@ -18582,7 +18582,7 @@ msgid "Delay before e-mail for comments (minutes)"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/auth/_notification_preferences.html:96
-msgid "From 0 to 60. Mentions and assignments are sent at once."
+msgid "From 0 to 60. Mentions, assignments and client requests are sent at once."
 msgstr ""
 
 #: specivo/templates/themes/default/pages/auth/_notification_preferences.html:102
