@@ -20,8 +20,8 @@ Open source. No per-seat pricing. Runs on your own servers.
   <a href="https://specivo.io/ai-usage/"><img src="docs/assets/readme/ai-spend-ledger.png" alt="AI spend flowing from each person into the features they worked on, with the company total (demo data)" width="640"></a>
 </p>
 
-Your team uses Claude Code, Codex, Cursor and other AI tools every day, on personal plans, company
-seats and API keys. The invoice says how much. Specivo shows who spent it, and on which feature.
+Your team uses Claude Code, Codex, Qwen Code and other AI tools every day, on personal plans,
+company seats and API keys. The invoice says how much. Specivo shows who spent it, and on which feature.
 
 - **Collected automatically.** The open-source [`ai-usage`](https://github.com/specivo/ai-usage-reporter)
   reporter reads the local logs of Claude Code, Codex, Gemini CLI, OpenCode and Hermes Agent and
