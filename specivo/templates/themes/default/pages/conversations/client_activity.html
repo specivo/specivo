@@ -30,7 +30,7 @@
 </form>
 
 {% if not report["items"] %}
-<p class="sp-meeting-none" data-testid="activity-empty">{% trans %}Nothing happened with clients in this period.{% endtrans %}</p>
+<p class="sp-meeting-none" data-testid="activity-empty">{% trans %}This project has no active clients.{% endtrans %}</p>
 {% else %}
 <h2 class="sp-visually-hidden" id="activity-clients">{% trans %}Clients{% endtrans %}</h2>
 <div class="sp-table-scroll sp-report-scroll" role="region" aria-labelledby="activity-clients" tabindex="0">

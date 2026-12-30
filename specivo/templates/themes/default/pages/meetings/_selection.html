@@ -131,15 +131,12 @@
           {% trans %}Parts of this transcript were redacted, so its words are not copied into issues. The issue gets a link to the passages; only people who may open the meeting see them there.{% endtrans %}
         </p>
         {% else %}
-        <label class="sp-select-check"><input type="checkbox" name="copy_quote" value="1"{% if copy_quote_default %} checked{% endif %}{% if not copy_quote_default %} aria-describedby="sp-select-issue-copy-note"{% endif %} data-testid="issue-copy-quote"> {% trans %}Copy the quote into the issue{% endtrans %}</label>
-        {% if not copy_quote_default %}
-        <p class="form-hint sp-select-warning" id="sp-select-issue-copy-note" data-testid="issue-copy-note">
-          {% if meeting_restricted %}{% trans %}This meeting is open to its participants only. Everyone who can see the new issue would read the copied words, so the quote is not copied unless you tick the box.{% endtrans %}
-          {% else %}{% trans %}This project is public. Everyone who can see the new issue would read the copied words, so the quote is not copied unless you tick the box.{% endtrans %}{% endif %}
+        <label class="sp-select-check"><input type="checkbox" name="copy_quote" value="1"{% if copy_quote_default %} checked{% endif %} aria-describedby="sp-select-issue-copy-note" data-testid="issue-copy-quote"> {% trans %}Copy the quote into the issue{% endtrans %}</label>
+        <p class="form-hint{% if not copy_quote_default %} sp-select-warning{% endif %}" id="sp-select-issue-copy-note" data-testid="issue-copy-note">
+          {%- if copy_quote_default %}{% elif meeting_restricted %}{% trans %}This meeting is open to its participants only.{% endtrans %} {% else %}{% trans %}This project is public.{% endtrans %} {% endif %}
+          {%- trans %}Everyone who can see the new issue will read the copied words.{% endtrans %}
+          {%- if copy_quote_default %} {% trans %}The issue links back to the passages either way; only people who may open the meeting see them there.{% endtrans %}{% endif -%}
         </p>
-        {% else %}
-        <p class="form-hint">{% trans %}The issue links back to the passages either way; only people who may open the meeting see them there.{% endtrans %}</p>
-        {% endif %}
         {% endif %}
       </div>
     </div>
