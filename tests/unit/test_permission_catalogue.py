@@ -126,7 +126,7 @@ def test_payload_shape() -> None:
     payload = catalogue_payload()
     # "Not used yet" permissions are listed but not counted.
     assert sum(len(g["permissions"]) for g in payload["groups"]) == 39
-    assert payload["total"] == 35
+    assert payload["total"] == 36
     assert [g["key"] for g in payload["groups"]] == [
         "issues",
         "comments",
