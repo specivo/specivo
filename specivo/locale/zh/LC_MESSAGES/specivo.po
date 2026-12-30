@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-30 16:07+0100\n"
+"POT-Creation-Date: 2026-12-30 16:52+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -1336,7 +1336,7 @@ msgid "Sprint"
 msgstr "冲刺"
 
 #: specivo/core/notification_templates.py:256
-#: specivo/services/permission_catalogue.py:299
+#: specivo/services/permission_catalogue.py:298
 #: specivo/templates/themes/default/pages/_my_issues.html:34
 #: specivo/templates/themes/default/pages/_my_issues.html:52
 #: specivo/templates/themes/default/pages/admin/audit_log.html:56
@@ -4708,45 +4708,45 @@ msgid ""
 "conversation."
 msgstr "用于群聊机器人的服务账户。它不允许机器人读取任何对话。"
 
-#: specivo/services/permission_catalogue.py:237
+#: specivo/services/permission_catalogue.py:236
 msgid "Delete conversations"
 msgstr "删除对话"
 
-#: specivo/services/permission_catalogue.py:238
+#: specivo/services/permission_catalogue.py:237
 msgid "Delete chats with all their messages, permanently."
 msgstr "永久删除群聊及其全部消息。"
 
-#: specivo/services/permission_catalogue.py:244
+#: specivo/services/permission_catalogue.py:243
 msgid "Planning"
 msgstr "规划"
 
-#: specivo/services/permission_catalogue.py:247
+#: specivo/services/permission_catalogue.py:246
 msgid "Manage versions"
 msgstr "管理版本"
 
-#: specivo/services/permission_catalogue.py:247
+#: specivo/services/permission_catalogue.py:246
 msgid "Create, edit, close and delete versions."
 msgstr "创建、编辑、关闭和删除版本。"
 
-#: specivo/services/permission_catalogue.py:250
+#: specivo/services/permission_catalogue.py:249
 msgid "Manage sprints"
 msgstr "管理冲刺"
 
-#: specivo/services/permission_catalogue.py:251
+#: specivo/services/permission_catalogue.py:250
 msgid "Create, start, complete, edit and delete sprints."
 msgstr "创建、开始、完成、编辑和删除冲刺。"
 
-#: specivo/services/permission_catalogue.py:255
+#: specivo/services/permission_catalogue.py:254
 msgid "Manage recurring tasks"
 msgstr "管理重复任务"
 
-#: specivo/services/permission_catalogue.py:256
+#: specivo/services/permission_catalogue.py:255
 msgid ""
 "Create, edit, skip and delete recurring tasks, which open issues on a "
 "schedule."
 msgstr "创建、编辑、跳过和删除按计划新建工作项的重复任务。"
 
-#: specivo/services/permission_catalogue.py:262
+#: specivo/services/permission_catalogue.py:261
 #: specivo/templates/themes/default/pages/_link_graph.html:148
 #: specivo/templates/themes/default/pages/admin/audit_log.html:103
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:59
@@ -4759,33 +4759,33 @@ msgstr "创建、编辑、跳过和删除按计划新建工作项的重复任务
 msgid "Time"
 msgstr "时间"
 
-#: specivo/services/permission_catalogue.py:265
+#: specivo/services/permission_catalogue.py:264
 msgid "View time entries"
 msgstr "查看工时记录"
 
-#: specivo/services/permission_catalogue.py:265
+#: specivo/services/permission_catalogue.py:264
 msgid "See time logged in the project."
 msgstr "查看项目中记录的工时。"
 
-#: specivo/services/permission_catalogue.py:266
+#: specivo/services/permission_catalogue.py:265
 msgid "Log time on the project and its issues."
 msgstr "在项目及其工作项上记录工时。"
 
-#: specivo/services/permission_catalogue.py:266
+#: specivo/services/permission_catalogue.py:265
 #: specivo/templates/themes/default/components/header.html:80
 #: specivo/templates/themes/default/pages/issues/detail.html:484
 msgid "Log time"
 msgstr "记录工时"
 
-#: specivo/services/permission_catalogue.py:269
+#: specivo/services/permission_catalogue.py:268
 msgid "Edit any time entry"
 msgstr "编辑任何工时记录"
 
-#: specivo/services/permission_catalogue.py:270
+#: specivo/services/permission_catalogue.py:269
 msgid "Edit and delete time entries other people logged."
 msgstr "编辑和删除其他人记录的工时。"
 
-#: specivo/services/permission_catalogue.py:276
+#: specivo/services/permission_catalogue.py:275
 #: specivo/templates/themes/default/components/sidebar.html:123
 #: specivo/templates/themes/default/pages/ai_usage/form.html:15
 #: specivo/templates/themes/default/pages/ai_usage/issue.html:8
@@ -4802,19 +4802,19 @@ msgstr "编辑和删除其他人记录的工时。"
 msgid "AI usage"
 msgstr "AI 使用"
 
-#: specivo/services/permission_catalogue.py:281
+#: specivo/services/permission_catalogue.py:280
 msgid "View AI usage"
 msgstr "查看 AI 使用"
 
-#: specivo/services/permission_catalogue.py:282
+#: specivo/services/permission_catalogue.py:281
 msgid "See AI usage logged in the project; people always see their own entries."
 msgstr "查看项目中记录的 AI 使用；每个人始终能看到自己的记录。"
 
-#: specivo/services/permission_catalogue.py:284
+#: specivo/services/permission_catalogue.py:283
 msgid "Log AI usage in your own name."
 msgstr "以您自己的名义记录 AI 使用情况。"
 
-#: specivo/services/permission_catalogue.py:284
+#: specivo/services/permission_catalogue.py:283
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:51
 #: specivo/templates/themes/default/pages/ai_usage/form.html:6
 #: specivo/templates/themes/default/pages/ai_usage/form.html:20
@@ -4825,37 +4825,37 @@ msgstr "以您自己的名义记录 AI 使用情况。"
 msgid "Log AI usage"
 msgstr "记录 AI 使用"
 
-#: specivo/services/permission_catalogue.py:287
+#: specivo/services/permission_catalogue.py:286
 msgid "Log AI usage for others"
 msgstr "为他人记录 AI 使用"
 
-#: specivo/services/permission_catalogue.py:288
+#: specivo/services/permission_catalogue.py:287
 msgid "Log AI usage in another project member's name."
 msgstr "以其他项目成员的名义记录 AI 使用。"
 
-#: specivo/services/permission_catalogue.py:292
+#: specivo/services/permission_catalogue.py:291
 msgid "Edit any AI usage entry"
 msgstr "编辑任何 AI 使用记录"
 
-#: specivo/services/permission_catalogue.py:293
+#: specivo/services/permission_catalogue.py:292
 msgid "Edit and exclude AI usage entries other people logged."
 msgstr "编辑和排除其他人记录的 AI 使用。"
 
-#: specivo/services/permission_catalogue.py:304
+#: specivo/services/permission_catalogue.py:303
 msgid "Manage project settings"
 msgstr "管理项目设置"
 
-#: specivo/services/permission_catalogue.py:305
+#: specivo/services/permission_catalogue.py:304
 msgid ""
 "Change the project's settings, modules, tags, metadata schemas, webhooks "
 "and repositories."
 msgstr "修改项目的设置、模块、标签、元数据模式、Webhook 和代码仓库。"
 
-#: specivo/services/permission_catalogue.py:309
+#: specivo/services/permission_catalogue.py:308
 msgid "Manage members"
 msgstr "管理成员"
 
-#: specivo/services/permission_catalogue.py:310
+#: specivo/services/permission_catalogue.py:309
 msgid "Add and remove project members and change their roles."
 msgstr "添加和移除项目成员并更改其角色。"
 
@@ -18599,8 +18599,8 @@ msgid "Delay before e-mail for comments (minutes)"
 msgstr "评论邮件发送前的延迟（分钟）"
 
 #: specivo/templates/themes/default/pages/auth/_notification_preferences.html:96
-msgid "From 0 to 60. Mentions and assignments are sent at once."
-msgstr "取值范围为 0 到 60。提及和指派会立即发送。"
+msgid "From 0 to 60. Mentions, assignments and client requests are sent at once."
+msgstr "取值范围为 0 到 60。提及、指派和客户请求会立即发送。"
 
 #: specivo/templates/themes/default/pages/auth/_notification_preferences.html:102
 msgid "Announce live changes to screen readers"
@@ -34313,4 +34313,7 @@ msgstr "表单无效。"
 #~ "is not copied unless you tick the"
 #~ " box."
 #~ msgstr "此项目是公开的。所有能看到新工作项的人都会读到复制的文字，因此除非你勾选此框，否则不会复制引用。"
+
+#~ msgid "From 0 to 60. Mentions and assignments are sent at once."
+#~ msgstr "取值范围为 0 到 60。提及和指派会立即发送。"
 
