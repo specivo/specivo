@@ -141,8 +141,12 @@ async def test_a_changed_setting_makes_new_versions_of_the_texts_that_name_it(
     await _fill(client, world, organisation="Acme Port")
     assert (await _notice(client, world, source)).json()["version"] == english + 1
     rows = await _audited(db_session)
-    assert rows[-2]["settings"] == ["organisation"]
-    assert (rows[-1]["language"], rows[-1]["version"]) == ("en", english + 1)
+    # The default text of every translated language names the organisation too, so it gets a version as well.
+    change = max(i for i, row in enumerate(rows) if "settings" in row)
+    assert rows[change]["settings"] == ["organisation"]
+    written = {row["language"]: row["version"] for row in rows[change + 1 :]}
+    assert written["en"] == english + 1
+    assert "th" not in written
     assert "Acme" not in str(rows)
     # Each version keeps the words that were posted.
     listed = (await call(client, world, "admin", "GET", f"{TEXTS}?language=en")).json()["items"]
@@ -154,7 +158,9 @@ async def test_a_change_no_text_uses_is_audited_too(
 ) -> None:
     await _publish(client, world, "en", "We record.")
     await _fill(client, world)
-    assert [row.get("settings") for row in await _audited(db_session)] == [None, ["contact", "organisation"]]
+    rows = await _audited(db_session)
+    assert [row["settings"] for row in rows if "settings" in row] == [["contact", "organisation"]]
+    assert len([row for row in rows if row.get("language") == "en"]) == 1  # the text published above
 
 
 @pytest.mark.parametrize(
