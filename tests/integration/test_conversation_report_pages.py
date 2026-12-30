@@ -98,9 +98,10 @@ async def test_the_activity_says_in_words_that_nobody_wrote(
     await db_session.commit()
     page = (await get(client, world, "author", _report(world, "client-activity"))).text
     assert items(page, "activity-silent") == ["Its issues changed, but nobody wrote in its chats"]
-    # A manager who may not open that chat is told nothing about it.
+    # A manager who may not open that chat reads what stands there for a client without any.
     outside = (await get(client, world, "manager", _report(world, "client-activity"))).text
-    assert "Zephyr" not in outside
+    assert items(outside, "activity-no-chat") == ["No chat you can open"]
+    assert "Zephyr &lt;Freight&gt;" in outside and "activity-silent" not in outside
     await add_message(db_session, row, "Hello again", at=datetime.now(UTC))
     await db_session.commit()
     assert "activity-silent" not in (await get(client, world, "author", _report(world, "client-activity"))).text

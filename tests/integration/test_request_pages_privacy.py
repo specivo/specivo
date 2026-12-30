@@ -152,6 +152,10 @@ async def test_the_reports_count_only_open_chats(client: AsyncClient, chat: Chat
         assert 'data-testid="report-empty"' in page.text and CLIENT_NAME not in page.text, who
         activity = await get(client, chat.world, who, f"{base}client-activity/?days=180")
         assert activity.status_code == 200 and "activity-silent" not in activity.text, who
-        _silent(activity.text)
+        # The client is named, as in the project's list of clients; its chat is not hinted at.
+        assert activity.text.count('data-testid="activity-no-chat"') == 1 and CLIENT_NAME in activity.text, who
+        assert 'data-testid="activity-last"' not in activity.text, who
+        for secret in (ASKED, TITLE, "RQV participant"):
+            assert secret not in activity.text, (who, secret)
     for name in ("conversation-requests", "client-activity"):
         assert (await get(client, chat.world, "other_member", f"{base}{name}/")).status_code == 404
