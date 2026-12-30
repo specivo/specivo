@@ -38,7 +38,7 @@
       </span></div>
       {% endif %}
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Account{% endtrans %}</span><span class="sp-info-value">{{ account_cell(session) }}</span></div>
-      <div class="sp-info-row"><span class="sp-info-label">{% trans %}Client{% endtrans %}</span><span class="sp-info-value">{{ session.client or "–" }}</span></div>
+      <div class="sp-info-row"><span class="sp-info-label">{{ pgettext("agent session", "Client") }}</span><span class="sp-info-value">{{ session.client or "–" }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Tool{% endtrans %}</span><span class="sp-info-value">{{ session.tool or "–" }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Type{% endtrans %}</span><span class="sp-info-value" data-testid="as-client-type">{{ client_type_label(session.client_type) }}</span></div>
       <div class="sp-info-row"><span class="sp-info-label">{% trans %}Client session id{% endtrans %}</span><span class="sp-info-value">{% if session.external_session_id %}<span class="sp-as-id">{{ session.external_session_id }}</span>{% else %}–{% endif %}</span></div>
@@ -159,7 +159,7 @@
   {% if connections %}
   <table class="sp-table sp-asd-table">
     <thead><tr>
-      <th scope="col">{% trans %}Client{% endtrans %}</th>
+      <th scope="col">{{ pgettext("agent session", "Client") }}</th>
       <th scope="col">{% trans %}Type{% endtrans %}</th>
       <th scope="col">{% trans %}Match{% endtrans %}</th>
       <th scope="col">{% trans %}Started{% endtrans %}</th>
