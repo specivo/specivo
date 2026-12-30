@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -82,9 +83,12 @@ class TestMisses:
 
 
 @pytest.mark.parametrize(("delay", "code"), [(1.0, 0), (31.0, 1)])
-def test_a_miss_is_the_exit_code(monkeypatch, tmp_path, delay: float, code: int) -> None:
+def test_a_miss_is_the_exit_code(monkeypatch, tmp_path, caplog, delay: float, code: int) -> None:
     from bench.__main__ import main
 
+    # The command quiets these for its process; caplog puts their levels back after the test.
+    for name in ("httpx", "specivo"):
+        caplog.set_level(logging.WARNING, logger=name)
     monkeypatch.setattr(run, "run", lambda **_: _result(delay=delay))
     monkeypatch.setattr(run, "summary", lambda _result: "")
     assert main(["mirror", "--out", str(tmp_path / "out.json")]) == code

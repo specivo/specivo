@@ -176,7 +176,7 @@ async def test_deprovision_suspends_the_keys_of_an_sso_only_account(
     plain, mcp = await _two_keys(db_session, user)
     assert await _status(client, plain) == 200
 
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.INFO, logger="specivo.sso"):
         resp = await _post(client, mock_idp.mint_logout_token(sid="idp-session-a"))
 
     assert resp.status_code == 200, resp.text
@@ -218,7 +218,7 @@ async def test_deprovision_never_touches_an_account_with_a_password(
     password = await _password_session(client, user)
     plain, mcp = await _two_keys(db_session, user)
 
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.INFO, logger="specivo.sso"):
         resp = await _post(client, mock_idp.mint_logout_token(sid="idp-session-a"))
 
     assert resp.status_code == 200, resp.text
@@ -261,7 +261,7 @@ async def test_deprovision_spares_the_keys_of_an_sso_only_administrator(
     )
     plain, mcp = await _two_keys(db_session, user)
 
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.INFO, logger="specivo.sso"):
         resp = await _post(client, mock_idp.mint_logout_token(sid="idp-session-a"))
 
     assert resp.status_code == 200, resp.text
@@ -292,7 +292,7 @@ async def test_repeated_tokens_for_the_same_session_are_harmless(
     await _sso_session(client, sso_login, sid="idp-session-a")
     await _two_keys(db_session, user)
 
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.INFO, logger="specivo.sso"):
         first = await _post(client, mock_idp.mint_logout_token(sid="idp-session-a"))
         # Same IdP session, a new jti: what authentik sends on a second event.
         second = await _post(client, mock_idp.mint_logout_token(sid="idp-session-a"))
