@@ -61,6 +61,8 @@ time to answer counts from that one.
 - Each thread of a chat has its own requests. Messages outside every thread belong together.
 - Everybody who is not staff is a client: also a sender nobody mapped.
   [Who is who in a chat](chat-sources.md#who-is-who-in-a-chat) says who counts as staff.
+- Mapping somebody as staff later does not close requests that are already open. Use **No reply needed**
+  for those.
 - Messages of bots and system messages are ignored.
 - When a source sends old history (`backfill`), messages that would be overdue already open nothing.
 
