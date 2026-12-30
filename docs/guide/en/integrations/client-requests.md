@@ -353,5 +353,6 @@ chats are those in all projects of the client.
 
 - `silent`: the issues changed, but nobody wrote in the chats you may open. The work went on, so perhaps
   you talked on the phone or somewhere else that Specivo does not record.
-- `no_recorded_chat`: no chat in the client's projects has this client. Such a client can be `silent` too.
-- A client is missing from the report when it has chats and you may open none of them.
+- `no_visible_chat` (**No chat you can open** on the page): the client has no chat that you may open. The
+  report does not say whether it has another one: a client all of whose chats are closed to you is listed
+  exactly like a client without a chat. Such a client can be `silent` too.

@@ -54,11 +54,11 @@
       {% for row in report["items"] %}
       <tr data-testid="activity-row"{% if row.silent %} data-silent{% endif %}>
         <th scope="row">{{ row.client.name }}
-          {% if row.no_recorded_chat %}<span class="sp-report-note" data-testid="activity-no-chat">{% trans %}No chat with this client is recorded{% endtrans %}</span>
+          {% if row.no_visible_chat %}<span class="sp-report-note" data-testid="activity-no-chat">{% trans %}No chat you can open{% endtrans %}</span>
           {% elif row.silent %}<span class="sp-report-note sp-report-note-silent" data-testid="activity-silent">{% trans %}Its issues changed, but nobody wrote in its chats{% endtrans %}</span>{% endif %}
         </th>
         {{ number(row.new_issues) }}{{ number(row.status_changes) }}{{ number(row.comments) }}{{ number(row.client_messages) }}{{ number(row.staff_messages) }}
-        <td>{% if row.last_message_at %}{{ row.last_message_at | localdt(user.timezone) }}{% else %}<span class="sp-text-muted"><span aria-hidden="true">–</span><span class="sp-visually-hidden">{% trans %}None{% endtrans %}</span></span>{% endif %}</td>
+        <td>{% if row.last_message_at %}<span data-testid="activity-last">{{ row.last_message_at | localdt(user.timezone) }}</span>{% else %}<span class="sp-text-muted"><span aria-hidden="true">–</span><span class="sp-visually-hidden">{% trans %}None{% endtrans %}</span></span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>

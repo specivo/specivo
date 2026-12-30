@@ -337,11 +337,13 @@ async def test_the_reports(client: AsyncClient, world: World, db_session: AsyncS
     assert made.status_code == 201, made.text
     await add_issue(db_session, world, "gate")
     silent = await report("author", report="client_activity")
-    assert "- Harbour Lines (" in silent and "[SILENT, no recorded chat]: 1 new issues" in silent
+    assert "- Harbour Lines (" in silent and "[SILENT, no chat you can open]: 1 new issues" in silent
     chat.client_id = made.json()["id"]
     await db_session.commit()
-    assert "Harbour Lines" in await report("author", report="client_activity")
-    assert "Harbour Lines" not in await report("agent", report="client_activity")
+    spoken = await report("author", report="client_activity")
+    assert "- Harbour Lines (" in spoken and "no chat you can open" not in spoken
+    # To somebody outside, as if the client had no chat.
+    assert await report("agent", report="client_activity") == silent
     for who in ("outsider", "other_member", "issues_only"):
         answer = await refused_fresh(
             db_session, world, who, specivo_conversation_report, project_key=KEY, report="requests"

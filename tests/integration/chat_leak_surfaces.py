@@ -156,11 +156,11 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         P + "/reports/client-activity/",
         params={"days": "30"},
-        shows=("lit:ACME Retail", "client"),
+        # The clients are listed whatever the chats are: that one has a chat is what only the rule can show.
+        shows=("lit:ACME Retail", "client", 'lit:"no_visible_chat":false'),
         count="items",
-        delta=1,
-        note="a client all of whose chats are hidden is left out of the report, on purpose: "
-        '"nobody wrote" would be a statement about them',
+        delta=0,
+        like_without=True,
     ),
     # --- clients and people ---
     Surface("clients.list", "api", "/api/v1/clients/", shows=("lit:ACME Retail",), like_without=True),
@@ -300,9 +300,10 @@ SURFACES: tuple[Surface, ...] = (
         "/projects/{key}/reports/client-activity/",
         params={"days": "30"},
         shows=("lit:ACME Retail", "client"),
-        count='times:data-testid="activity-row"',
+        # The rows are the same for everybody; those with a last message are the clients of chats the reader may open.
+        count='times:data-testid="activity-last"',
         delta=1,
-        note="as reports.client_activity: a client all of whose chats are hidden is left out",
+        like_without=True,
     ),
     # --- quotes on other items ---
     Surface(

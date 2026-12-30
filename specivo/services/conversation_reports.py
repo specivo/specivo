@@ -9,9 +9,10 @@ issues, status changes, comments) against the messages in the client's chats.
 Which issues are a client's: ``services/client_issues.py``. Its chats are those
 of every project it is linked to: what was said in another project was said.
 A client is ``silent`` when its issues changed and nobody wrote: perhaps the
-conversation happened somewhere else. Of a client all of whose chats are
-hidden from the reader the report says nothing, as "nobody wrote" would be a
-statement about them; one without any chat is ``no_recorded_chat`` too.
+conversation happened somewhere else. A client without a chat the reader may
+open is ``no_visible_chat``, and nothing else of its row tells whether it has
+one they may not open: leaving such a client out would, as the project's list
+of clients names it.
 
 The chats are in schema ``conv``, which core does not join: each side is asked
 once for all clients, and they meet here by client id.
@@ -131,22 +132,20 @@ async def client_activity(
     since = until - days * _DAY
     dedicated = await _clients(session, project)
     chats = await conversations.chat_activity.chats_of_clients(session, reader, await _projects_of(session, dedicated))
-    # One with chats none of which the reader may open is left out.
-    shown = {client: own for client in dedicated if (own := chats.get(client.id)) is None or own.open_ids}
-    open_ids = {client.id: own.open_ids for client, own in shown.items() if own is not None}
+    open_ids = {client_id: own.open_ids for client_id, own in chats.items()}
     said = await conversations.chat_activity.said_in(
         session, {i for ids in open_ids.values() for i in ids}, since, until
     )
     linked = await client_issues.linked_issues(session, project, open_ids, reader)
-    whole = any(dedicated[client] for client in shown)
+    whole = any(dedicated.values())
     changes = await _changes(
         session, project, reader, since, until, None if whole else {i for ids in linked.values() for i in ids}
     )
     items = []
-    for client, own in shown.items():
-        issues = changes.keys() if dedicated[client] else changes.keys() & linked.get(client.id, set())
+    for client, is_dedicated in dedicated.items():
+        issues = changes.keys() if is_dedicated else changes.keys() & linked.get(client.id, set())
         messages = [said[i] for i in open_ids.get(client.id, ()) if i in said]
-        items.append(_item(client, own, _Changes.total(changes[i] for i in issues), messages))
+        items.append(_item(client, chats.get(client.id), _Changes.total(changes[i] for i in issues), messages))
     items.sort(key=lambda item: (not item.silent, item.client.name.casefold()))
     return ClientActivityReport(days=days, since=since, until=until, items=items)
 
@@ -167,7 +166,7 @@ def _item(
         staff_messages=by_staff,
         last_message_at=chats.last_message_at if chats is not None else None,
         silent=bool(changes) and not by_client and not by_staff,
-        no_recorded_chat=chats is None,
+        no_visible_chat=chats is None,
     )
 
 
