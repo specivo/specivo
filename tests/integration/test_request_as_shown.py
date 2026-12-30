@@ -306,6 +306,58 @@ async def test_the_choice_to_copy_is_the_one_of_now(
     assert not checked and "This project is public" in text
 
 
+@pytest.mark.parametrize(
+    ("public", "access", "ticked", "why"),
+    [
+        (False, conversations.ACCESS_PROJECT, True, ""),
+        (False, conversations.ACCESS_MEMBERS, False, "This chat is open to its members only. "),
+        (True, conversations.ACCESS_PROJECT, False, "This project is public. "),
+        (True, conversations.ACCESS_MEMBERS, False, "This project is public. "),
+    ],
+)
+async def test_every_box_that_copies_chat_words_says_who_will_read_them(
+    client: AsyncClient,
+    world: World,
+    db_session: AsyncSession,
+    source: dict,
+    public: bool,
+    access: str,
+    ticked: bool,
+    why: str,
+) -> None:
+    """The dialog of a request, that of a message, and the part the latter reads anew; ticked only where it was."""
+    request = await one_request(client, world, source, SHOWN)
+    chat = await conversation_of(db_session, source)
+    assert chat is not None
+    chat.access, world.project.is_public = access, public
+    await db_session.commit()
+    dialogs = [
+        await get(client, world, "author", inbox_url(world, f"{request['id']}/dialog/issue/")),
+        await view(client, world, "author", "chat/1/"),
+        await view(client, world, "author", "chat/1/issue-copying/"),
+    ]
+    for page in dialogs:
+        assert page.status_code == 200
+        [box] = re.findall(r'<input[^>]* name="copy_quote"[^>]*>', page.text)
+        assert (" checked" in box, " disabled" in box) == (ticked, False)
+        [described_by] = re.findall(r'aria-describedby="([^" ]+)"', box)
+        [said] = re.findall(rf'<p [^>]*\bid="{described_by}"[^>]*>(.*?)</p>', page.text, re.DOTALL)
+        assert said.strip().startswith(f"{why}Everyone who can see the new issue will read the copied words."), said
+
+
+async def test_a_box_that_copies_nothing_names_no_readers(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await one_request(client, world, source, SHOWN)
+
+    async def hides(*args: object) -> bool:
+        return True
+
+    monkeypatch.setattr(conversations, "has_redactions", hides)
+    page = (await view(client, world, "author", "chat/1/issue-copying/")).text
+    assert " disabled" in page and "was hidden" in page and "will read the copied words" not in page
+
+
 async def test_the_filter_lists_chats_only(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
     source = await with_staff(client, db_session, world)
     chat = await conversation_of(db_session, source)

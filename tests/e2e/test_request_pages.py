@@ -103,6 +103,8 @@ def test_create_an_issue_from_the_inbox(admin_page: Page, api_client: httpx.Clie
     expect(subject).to_have_value("")
     expect(dialog.get_by_test_id("request-issue-copy-quote")).not_to_be_checked()
     expect(dialog.get_by_test_id("request-issue-copy-hint")).to_contain_text("open to its members only")
+    readers = "Everyone who can see the new issue will read the copied words."
+    expect(dialog.get_by_test_id("request-issue-copy-quote")).to_have_accessible_description(re.compile(readers))
     copying = dialog.get_by_test_id("request-issue-copy-quote")
     copying.check()
     expect(subject).to_have_value("The gate at berth 4 stays shut.")
