@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-29 21:40+0100\n"
+"POT-Creation-Date: 2026-12-30 16:07+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1221,7 +1221,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:79
 #: specivo/templates/themes/default/pages/issues/form.html:136
 #: specivo/templates/themes/default/pages/issues/list.html:146
-#: specivo/templates/themes/default/pages/meetings/_selection.html:171
+#: specivo/templates/themes/default/pages/meetings/_selection.html:168
 #: specivo/templates/themes/default/pages/meetings/form.html:98
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:81
 #: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:51
@@ -1466,7 +1466,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/conversations/list.html:44
 #: specivo/templates/themes/default/pages/decisions/form.html:62
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:75
-#: specivo/templates/themes/default/pages/meetings/_selection.html:159
+#: specivo/templates/themes/default/pages/meetings/_selection.html:156
 #: specivo/templates/themes/default/pages/meetings/form.html:38
 #: specivo/templates/themes/default/pages/timeline/_table.html:29
 #: specivo/templates/themes/default/pages/wiki/trash.html:34
@@ -2420,11 +2420,11 @@ msgstr ""
 msgid "You do not have permission to manage conversations"
 msgstr ""
 
-#: specivo/services/conversation_reports.py:89
+#: specivo/services/conversation_reports.py:90
 msgid "The period ends before it begins"
 msgstr ""
 
-#: specivo/services/conversation_reports.py:91
+#: specivo/services/conversation_reports.py:92
 #, python-format
 msgid "The period may not be longer than %(days)s days"
 msgstr ""
@@ -2722,14 +2722,14 @@ msgstr ""
 
 #: specivo/services/decision_pages.py:76
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:7
-#: specivo/templates/themes/default/pages/meetings/_selection.html:174
+#: specivo/templates/themes/default/pages/meetings/_selection.html:171
 #: specivo/templates/themes/default/pages/search.html:307
 msgid "Proposed"
 msgstr ""
 
 #: specivo/services/decision_pages.py:77
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:7
-#: specivo/templates/themes/default/pages/meetings/_selection.html:173
+#: specivo/templates/themes/default/pages/meetings/_selection.html:170
 #: specivo/templates/themes/default/pages/projects/settings.html:1385
 #: specivo/templates/themes/default/pages/search.html:307
 msgid "Accepted"
@@ -20013,7 +20013,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:47
 #: specivo/templates/themes/default/pages/meetings/_outcomes_dialog.html:31
 #: specivo/templates/themes/default/pages/meetings/_selection.html:70
-#: specivo/templates/themes/default/pages/meetings/_selection.html:146
+#: specivo/templates/themes/default/pages/meetings/_selection.html:143
 msgid "Create issue"
 msgstr ""
 
@@ -20454,41 +20454,43 @@ msgstr ""
 msgid "No message was changed yet."
 msgstr ""
 
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:4
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:5
 #, python-format
 msgid "Copy the message into the issue"
 msgid_plural "Copy the %(count)s messages above into the issue"
 msgstr[0] ""
 msgstr[1] ""
 
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:6
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:7
 msgid ""
 "Text in this chat was hidden, so its words are not copied into issues. "
 "The issue links to the message."
 msgstr ""
 
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:7
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:9
+msgid "This chat is open to its members only."
+msgstr ""
+
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:9
+#: specivo/templates/themes/default/pages/meetings/_selection.html:136
+msgid "This project is public."
+msgstr ""
+
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:10
+#: specivo/templates/themes/default/pages/meetings/_selection.html:137
+msgid "Everyone who can see the new issue will read the copied words."
+msgstr ""
+
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:11
 msgid ""
 "The issue links to the message either way; only people who may open the "
 "chat see it there."
 msgstr ""
 
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:8
-msgid ""
-"This project is public. Everyone who can see the new issue would read the"
-" copied words."
-msgstr ""
-
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:9
-msgid ""
-"This chat is open to its members only. Everyone who can see the new issue"
-" would read the copied words."
-msgstr ""
-
 #: specivo/templates/themes/default/pages/conversations/_issue_fields.html:15
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:93
 #: specivo/templates/themes/default/pages/meetings/_selection.html:119
-#: specivo/templates/themes/default/pages/meetings/_selection.html:195
+#: specivo/templates/themes/default/pages/meetings/_selection.html:192
 msgid "Assignee (optional)"
 msgstr ""
 
@@ -21302,7 +21304,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:33
-msgid "Nothing happened with clients in this period."
+msgid "This project has no active clients."
 msgstr ""
 
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:46
@@ -21322,7 +21324,7 @@ msgid "Last one"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:57
-msgid "No chat with this client is recorded"
+msgid "No chat you can open"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:58
@@ -22099,7 +22101,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/decisions/decision.html:63
 #: specivo/templates/themes/default/pages/decisions/form.html:68
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:79
-#: specivo/templates/themes/default/pages/meetings/_selection.html:163
+#: specivo/templates/themes/default/pages/meetings/_selection.html:160
 msgid "What was decided"
 msgstr ""
 
@@ -22191,7 +22193,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/decisions/list.html:88
 #: specivo/templates/themes/default/pages/issues/_activity.html:204
 #: specivo/templates/themes/default/pages/issues/detail.html:108
-#: specivo/templates/themes/default/pages/meetings/_selection.html:178
+#: specivo/templates/themes/default/pages/meetings/_selection.html:175
 #: specivo/templates/themes/default/pages/wiki/show.html:49
 msgid "Record decision"
 msgstr ""
@@ -22236,7 +22238,7 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/decisions/form.html:75
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:83
-#: specivo/templates/themes/default/pages/meetings/_selection.html:167
+#: specivo/templates/themes/default/pages/meetings/_selection.html:164
 msgid "Why (optional)"
 msgstr ""
 
@@ -25460,17 +25462,17 @@ msgid "Edit, then accept"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:88
-#: specivo/templates/themes/default/pages/meetings/_selection.html:190
+#: specivo/templates/themes/default/pages/meetings/_selection.html:187
 msgid "What needs doing"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:95
-#: specivo/templates/themes/default/pages/meetings/_selection.html:197
+#: specivo/templates/themes/default/pages/meetings/_selection.html:194
 msgid "Nobody yet"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:100
-#: specivo/templates/themes/default/pages/meetings/_selection.html:203
+#: specivo/templates/themes/default/pages/meetings/_selection.html:200
 msgid "Due date (optional)"
 msgstr ""
 
@@ -25716,42 +25718,33 @@ msgid ""
 "the meeting see them there."
 msgstr ""
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:137
-msgid ""
-"This meeting is open to its participants only. Everyone who can see the "
-"new issue would read the copied words, so the quote is not copied unless "
-"you tick the box."
+#: specivo/templates/themes/default/pages/meetings/_selection.html:136
+msgid "This meeting is open to its participants only."
 msgstr ""
 
 #: specivo/templates/themes/default/pages/meetings/_selection.html:138
-msgid ""
-"This project is public. Everyone who can see the new issue would read the"
-" copied words, so the quote is not copied unless you tick the box."
-msgstr ""
-
-#: specivo/templates/themes/default/pages/meetings/_selection.html:141
 msgid ""
 "The issue links back to the passages either way; only people who may open"
 " the meeting see them there."
 msgstr ""
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:154
+#: specivo/templates/themes/default/pages/meetings/_selection.html:151
 msgid "Record a decision"
 msgstr ""
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:157
+#: specivo/templates/themes/default/pages/meetings/_selection.html:154
 msgid "The selected passages become the decision's source."
 msgstr ""
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:186
+#: specivo/templates/themes/default/pages/meetings/_selection.html:183
 msgid "Add an action item"
 msgstr ""
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:200
+#: specivo/templates/themes/default/pages/meetings/_selection.html:197
 msgid "Add participants to the meeting to assign its action items."
 msgstr ""
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:208
+#: specivo/templates/themes/default/pages/meetings/_selection.html:205
 msgid "Add action item"
 msgstr ""
 

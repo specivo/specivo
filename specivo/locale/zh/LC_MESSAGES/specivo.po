@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-29 21:40+0100\n"
+"POT-Creation-Date: 2026-12-30 16:07+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -1206,7 +1206,7 @@ msgstr "您是管理员"
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:79
 #: specivo/templates/themes/default/pages/issues/form.html:136
 #: specivo/templates/themes/default/pages/issues/list.html:146
-#: specivo/templates/themes/default/pages/meetings/_selection.html:171
+#: specivo/templates/themes/default/pages/meetings/_selection.html:168
 #: specivo/templates/themes/default/pages/meetings/form.html:98
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:81
 #: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:51
@@ -1451,7 +1451,7 @@ msgstr "预计工时"
 #: specivo/templates/themes/default/pages/conversations/list.html:44
 #: specivo/templates/themes/default/pages/decisions/form.html:62
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:75
-#: specivo/templates/themes/default/pages/meetings/_selection.html:159
+#: specivo/templates/themes/default/pages/meetings/_selection.html:156
 #: specivo/templates/themes/default/pages/meetings/form.html:38
 #: specivo/templates/themes/default/pages/timeline/_table.html:29
 #: specivo/templates/themes/default/pages/wiki/trash.html:34
@@ -2405,11 +2405,11 @@ msgstr "你无权管理此项目"
 msgid "You do not have permission to manage conversations"
 msgstr "你无权管理对话"
 
-#: specivo/services/conversation_reports.py:89
+#: specivo/services/conversation_reports.py:90
 msgid "The period ends before it begins"
 msgstr "时间段的结束早于开始"
 
-#: specivo/services/conversation_reports.py:91
+#: specivo/services/conversation_reports.py:92
 #, python-format
 msgid "The period may not be longer than %(days)s days"
 msgstr "时间段不能超过 %(days)s 天"
@@ -2724,14 +2724,14 @@ msgstr "链接只能指向工作项或页面，不能指向评论"
 
 #: specivo/services/decision_pages.py:76
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:7
-#: specivo/templates/themes/default/pages/meetings/_selection.html:174
+#: specivo/templates/themes/default/pages/meetings/_selection.html:171
 #: specivo/templates/themes/default/pages/search.html:307
 msgid "Proposed"
 msgstr "已提议"
 
 #: specivo/services/decision_pages.py:77
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:7
-#: specivo/templates/themes/default/pages/meetings/_selection.html:173
+#: specivo/templates/themes/default/pages/meetings/_selection.html:170
 #: specivo/templates/themes/default/pages/projects/settings.html:1385
 #: specivo/templates/themes/default/pages/search.html:307
 msgid "Accepted"
@@ -20028,7 +20028,7 @@ msgstr "该消息会标记为请求，并由此工作项来处理。"
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:47
 #: specivo/templates/themes/default/pages/meetings/_outcomes_dialog.html:31
 #: specivo/templates/themes/default/pages/meetings/_selection.html:70
-#: specivo/templates/themes/default/pages/meetings/_selection.html:146
+#: specivo/templates/themes/default/pages/meetings/_selection.html:143
 msgid "Create issue"
 msgstr "创建工作项"
 
@@ -20470,40 +20470,42 @@ msgstr "此消息未更改过。"
 msgid "No message was changed yet."
 msgstr "还没有消息被更改。"
 
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:4
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:5
 #, python-format
 msgid "Copy the message into the issue"
 msgid_plural "Copy the %(count)s messages above into the issue"
 msgstr[0] "将上方的 %(count)s 条消息复制到工作项中"
 
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:6
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:7
 msgid ""
 "Text in this chat was hidden, so its words are not copied into issues. "
 "The issue links to the message."
 msgstr "此群聊中有文本被隐藏，因此其文字不会复制到工作项中。工作项会链接到该消息。"
 
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:7
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:9
+msgid "This chat is open to its members only."
+msgstr "此群聊仅对其成员开放。"
+
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:9
+#: specivo/templates/themes/default/pages/meetings/_selection.html:136
+msgid "This project is public."
+msgstr "此项目是公开的。"
+
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:10
+#: specivo/templates/themes/default/pages/meetings/_selection.html:137
+msgid "Everyone who can see the new issue will read the copied words."
+msgstr "所有能看到新工作项的人都会读到复制的文字。"
+
+#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:11
 msgid ""
 "The issue links to the message either way; only people who may open the "
 "chat see it there."
 msgstr "无论如何，工作项都会链接到该消息；只有可以打开该群聊的人员才能在工作项中看到它。"
 
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:8
-msgid ""
-"This project is public. Everyone who can see the new issue would read the"
-" copied words."
-msgstr "此项目是公开的。所有能看到新工作项的人都会读到复制的文字。"
-
-#: specivo/templates/themes/default/pages/conversations/_issue_copying.html:9
-msgid ""
-"This chat is open to its members only. Everyone who can see the new issue"
-" would read the copied words."
-msgstr "此群聊仅对其成员开放。所有能看到新工作项的人都会读到复制的文字。"
-
 #: specivo/templates/themes/default/pages/conversations/_issue_fields.html:15
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:93
 #: specivo/templates/themes/default/pages/meetings/_selection.html:119
-#: specivo/templates/themes/default/pages/meetings/_selection.html:195
+#: specivo/templates/themes/default/pages/meetings/_selection.html:192
 msgid "Assignee (optional)"
 msgstr "负责人（可选）"
 
@@ -21310,8 +21312,8 @@ msgid_plural "Last %(count)s days"
 msgstr[0] "最近 %(count)s 天"
 
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:33
-msgid "Nothing happened with clients in this period."
-msgstr "此时间段内没有与客户相关的动态。"
+msgid "This project has no active clients."
+msgstr "此项目没有活跃的客户。"
 
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:46
 msgid "Status changes"
@@ -21330,8 +21332,8 @@ msgid "Last one"
 msgstr "最近一条"
 
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:57
-msgid "No chat with this client is recorded"
-msgstr "没有记录与此客户的群聊"
+msgid "No chat you can open"
+msgstr "没有你可以打开的群聊"
 
 #: specivo/templates/themes/default/pages/conversations/client_activity.html:58
 msgid "Its issues changed, but nobody wrote in its chats"
@@ -22096,7 +22098,7 @@ msgstr "已取代。取代它的决策已被删除。"
 #: specivo/templates/themes/default/pages/decisions/decision.html:63
 #: specivo/templates/themes/default/pages/decisions/form.html:68
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:79
-#: specivo/templates/themes/default/pages/meetings/_selection.html:163
+#: specivo/templates/themes/default/pages/meetings/_selection.html:160
 msgid "What was decided"
 msgstr "决定内容"
 
@@ -22188,7 +22190,7 @@ msgstr "编辑决策"
 #: specivo/templates/themes/default/pages/decisions/list.html:88
 #: specivo/templates/themes/default/pages/issues/_activity.html:204
 #: specivo/templates/themes/default/pages/issues/detail.html:108
-#: specivo/templates/themes/default/pages/meetings/_selection.html:178
+#: specivo/templates/themes/default/pages/meetings/_selection.html:175
 #: specivo/templates/themes/default/pages/wiki/show.html:49
 msgid "Record decision"
 msgstr "记录决策"
@@ -22233,7 +22235,7 @@ msgstr "一两句人人都能据此行动的话。此处支持 Markdown。"
 
 #: specivo/templates/themes/default/pages/decisions/form.html:75
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:83
-#: specivo/templates/themes/default/pages/meetings/_selection.html:167
+#: specivo/templates/themes/default/pages/meetings/_selection.html:164
 msgid "Why (optional)"
 msgstr "理由（可选）"
 
@@ -25421,17 +25423,17 @@ msgid "Edit, then accept"
 msgstr "先编辑再接受"
 
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:88
-#: specivo/templates/themes/default/pages/meetings/_selection.html:190
+#: specivo/templates/themes/default/pages/meetings/_selection.html:187
 msgid "What needs doing"
 msgstr "需要做什么"
 
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:95
-#: specivo/templates/themes/default/pages/meetings/_selection.html:197
+#: specivo/templates/themes/default/pages/meetings/_selection.html:194
 msgid "Nobody yet"
 msgstr "暂无人"
 
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:100
-#: specivo/templates/themes/default/pages/meetings/_selection.html:203
+#: specivo/templates/themes/default/pages/meetings/_selection.html:200
 msgid "Due date (optional)"
 msgstr "截止日期（可选）"
 
@@ -25676,42 +25678,33 @@ msgid ""
 "the meeting see them there."
 msgstr "此转录稿的部分内容已被遮蔽，因此其文字不会复制到工作项中。工作项会获得指向这些段落的链接；只有能打开该会议的人才能在会议中看到它们。"
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:137
-msgid ""
-"This meeting is open to its participants only. Everyone who can see the "
-"new issue would read the copied words, so the quote is not copied unless "
-"you tick the box."
-msgstr "此会议仅对参与者开放。所有能看到新工作项的人都会读到复制的文字，因此除非你勾选此框，否则不会复制引用。"
+#: specivo/templates/themes/default/pages/meetings/_selection.html:136
+msgid "This meeting is open to its participants only."
+msgstr "此会议仅对参与者开放。"
 
 #: specivo/templates/themes/default/pages/meetings/_selection.html:138
-msgid ""
-"This project is public. Everyone who can see the new issue would read the"
-" copied words, so the quote is not copied unless you tick the box."
-msgstr "此项目是公开的。所有能看到新工作项的人都会读到复制的文字，因此除非你勾选此框，否则不会复制引用。"
-
-#: specivo/templates/themes/default/pages/meetings/_selection.html:141
 msgid ""
 "The issue links back to the passages either way; only people who may open"
 " the meeting see them there."
 msgstr "无论哪种情况，工作项都会链接回这些段落；只有能打开该会议的人才能在会议中看到它们。"
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:154
+#: specivo/templates/themes/default/pages/meetings/_selection.html:151
 msgid "Record a decision"
 msgstr "记录决策"
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:157
+#: specivo/templates/themes/default/pages/meetings/_selection.html:154
 msgid "The selected passages become the decision's source."
 msgstr "所选段落将成为该决策的来源。"
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:186
+#: specivo/templates/themes/default/pages/meetings/_selection.html:183
 msgid "Add an action item"
 msgstr "添加行动项"
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:200
+#: specivo/templates/themes/default/pages/meetings/_selection.html:197
 msgid "Add participants to the meeting to assign its action items."
 msgstr "向会议添加参与者后才能分配其行动项。"
 
-#: specivo/templates/themes/default/pages/meetings/_selection.html:208
+#: specivo/templates/themes/default/pages/meetings/_selection.html:205
 msgid "Add action item"
 msgstr "添加行动项"
 
@@ -34285,4 +34278,39 @@ msgstr "表单无效。"
 #~ "在 Settings 中打开 Webhooks 里的此仓库 "
 #~ "webhook，在“Let me select individual events”下勾选"
 #~ " Issues。"
+
+#~ msgid ""
+#~ "This project is public. Everyone who "
+#~ "can see the new issue would read"
+#~ " the copied words."
+#~ msgstr "此项目是公开的。所有能看到新工作项的人都会读到复制的文字。"
+
+#~ msgid ""
+#~ "This chat is open to its members"
+#~ " only. Everyone who can see the "
+#~ "new issue would read the copied "
+#~ "words."
+#~ msgstr "此群聊仅对其成员开放。所有能看到新工作项的人都会读到复制的文字。"
+
+#~ msgid "Nothing happened with clients in this period."
+#~ msgstr "此时间段内没有与客户相关的动态。"
+
+#~ msgid "No chat with this client is recorded"
+#~ msgstr "没有记录与此客户的群聊"
+
+#~ msgid ""
+#~ "This meeting is open to its "
+#~ "participants only. Everyone who can see"
+#~ " the new issue would read the "
+#~ "copied words, so the quote is not"
+#~ " copied unless you tick the box."
+#~ msgstr "此会议仅对参与者开放。所有能看到新工作项的人都会读到复制的文字，因此除非你勾选此框，否则不会复制引用。"
+
+#~ msgid ""
+#~ "This project is public. Everyone who "
+#~ "can see the new issue would read"
+#~ " the copied words, so the quote "
+#~ "is not copied unless you tick the"
+#~ " box."
+#~ msgstr "此项目是公开的。所有能看到新工作项的人都会读到复制的文字，因此除非你勾选此框，否则不会复制引用。"
 
