@@ -63,7 +63,9 @@ every_surface = pytest.mark.parametrize("surface", SURFACES, ids=lambda s: s.id)
 
 
 @pytest.fixture
-async def chats(client: AsyncClient, db_session: AsyncSession, no_ai_instance: AiGuard) -> ChatLeakWorld:
+async def chats(
+    client: AsyncClient, db_session: AsyncSession, no_ai_instance: AiGuard, steady_readings: None
+) -> ChatLeakWorld:
     """The world with a session of the agent: calls about the chat and others, then a comment."""
     cw = await build_chat_leak_world(client, db_session)
     agent, issue, now = cw.users[AGENT], cw.world.issues["Open"], utcnow()
