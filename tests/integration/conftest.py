@@ -12,13 +12,32 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core import valkey_memory
+from specivo.services import conversation_partitions
 from tests.integration.leak_world import MEETINGS_SOURCE, CanaryWorld, prepare
 from tests.integration.meeting_world import forget_audit_throttle
 
 
 @pytest.fixture
+def steady_readings(pinned_lookup_cache: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No reading kept in the process outlives the test before, or expires during this one.
+
+    The leak suites compare two answers to one request. The lists of trackers and statuses and the
+    health check's readings are kept for up to a minute: on a slow machine one ran out between the
+    two answers, which then differed for a reason that has nothing to do with the hidden item.
+    """
+    for module in (conversation_partitions, valkey_memory):
+        monkeypatch.setattr(module, "_last", None)
+        monkeypatch.setattr(module, "_clock", lambda: 0.0)
+
+
+@pytest.fixture
 async def canary(
-    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    steady_readings: None,
 ) -> CanaryWorld:
     """The canary world: a restricted meeting whose every field carries a canary string, and its readers."""
     await forget_audit_throttle()
