@@ -79,7 +79,11 @@ CHUNK, WALK_CHUNK = 6, 45
 
 @pytest.fixture
 async def chats(
-    client: AsyncClient, db_session: AsyncSession, no_ai_instance: AiGuard, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient,
+    db_session: AsyncSession,
+    no_ai_instance: AiGuard,
+    monkeypatch: pytest.MonkeyPatch,
+    steady_readings: None,
 ) -> ChatLeakWorld:
     monkeypatch.setattr(get_settings(), "search_rate_limit_per_minute", 100_000)
     return await build_chat_leak_world(client, db_session)

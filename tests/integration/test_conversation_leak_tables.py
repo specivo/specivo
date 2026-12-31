@@ -31,7 +31,9 @@ THEIRS = ("message", "revision", "transcript", "filename", "speaker", "username"
 
 
 @pytest.fixture
-async def chats(client: AsyncClient, db_session: AsyncSession, no_ai_instance: AiGuard) -> ChatLeakWorld:
+async def chats(
+    client: AsyncClient, db_session: AsyncSession, no_ai_instance: AiGuard, steady_readings: None
+) -> ChatLeakWorld:
     return await build_chat_leak_world(client, db_session)
 
 
